@@ -5,6 +5,8 @@
 !> Barotropic solver
 module MOM_barotropic
 
+#include "do_concurrent_compat.h"
+
 use MOM_checksums, only : chksum0
 use MOM_coms,      only : any_across_PEs
 use MOM_cpu_clock, only : cpu_clock_id, cpu_clock_begin, cpu_clock_end, CLOCK_ROUTINE
@@ -868,23 +870,34 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
 
   if (id_clock_pass_pre > 0) call cpu_clock_end(id_clock_pass_pre)
 !--- end setup for group halo update
+  !$omp target enter data map(alloc: q, DCor_u, DCor_v, f_4_u, f_4_v)
+  !$omp target enter data map(alloc: wt_u, wt_v, Iwt_u_tot, Iwt_v_tot, ubt_Cor, vbt_Cor)
+  !$omp target enter data map(alloc: gtot_E, gtot_W, gtot_N, gtot_S, BT_force_u, BT_force_v)
+  !$omp target enter data map(alloc: ubt, vbt, Cor_ref_u, Cor_ref_v)
+  !$omp target enter data map(alloc: u_accel_bt, v_accel_bt)
+  !$omp target enter data map(alloc: uhbt, vhbt, uhbt0, vhbt0)
+  !$omp target enter data map(alloc: av_rem_u, av_rem_v, bt_rem_u, bt_rem_v)
+  !$omp target enter data map(alloc: eta, eta_PF, eta_IC, eta_PF_1, d_eta_PF, dyn_coef_eta)
+  !$omp target enter data map(alloc: eta_src)
+  if (CS%linear_wave_drag) then
+    !$omp target enter data map(alloc: Rayleigh_u, Rayleigh_v)
+  endif
 
 !   Calculate the constant coefficients for the Coriolis force terms in the
 ! barotropic momentum equations.  This has to be done quite early to start
 ! the halo update that needs to be completed before the next calculations.
   if (CS%linearized_BT_PV) then
-    !$OMP parallel do default(shared)
-    do J=jsvf-2,jevf+1 ; do I=isvf-2,ievf+1
+    do concurrent (J=jsvf-2:jevf+1, I=isvf-2:ievf+1)
       q(I,J) = CS%q_D(I,j)
-    enddo ; enddo
-    !$OMP parallel do default(shared)
-    do j=jsvf-1,jevf+1 ; do I=isvf-2,ievf+1
+    enddo
+
+    do concurrent (j=jsvf-1:jevf+1, I=isvf-2:ievf+1)
       DCor_u(I,j) = CS%D_u_Cor(I,j)
-    enddo ; enddo
-    !$OMP parallel do default(shared)
-    do J=jsvf-2,jevf+1 ; do i=isvf-1,ievf+1
+    enddo
+
+    do concurrent (J=jsvf-2:jevf+1, i=isvf-1:ievf+1)
       DCor_v(i,J) = CS%D_v_Cor(i,J)
-    enddo ; enddo
+    enddo
   else
     q(:,:) = 0.0 ; DCor_u(:,:) = 0.0 ; DCor_v(:,:) = 0.0
     if (GV%Boussinesq) then
@@ -1002,8 +1015,23 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
   endif
 
   ! Zero out various wide-halo arrays.
-  !$OMP parallel do default(shared)
-  do j=CS%jsdw,CS%jedw ; do i=CS%isdw,CS%iedw
+  do concurrent (j=CS%jsdw:CS%jedw, I=CS%isdw-1:CS%iedw)
+    Cor_ref_u(I,j) = 0.0
+    BT_force_u(I,j) = 0.0
+    u_accel_bt(I,j) = 0.0
+    ubt(I,j) = 0.0 ; uhbt(I,j) = 0.0 ; uhbt0(I,j) = 0.0
+    bt_rem_u(I,j) = 0.0
+  enddo
+
+  do concurrent (J=CS%jsdw-1:CS%jedw, i=CS%isdw:CS%iedw)
+    Cor_ref_v(i,J) = 0.0
+    BT_force_v(i,J) = 0.0
+    v_accel_bt(i,J) = 0.0
+    vbt(i,J) = 0.0 ; vhbt(i,J) = 0.0 ; vhbt0(i,J) = 0.0
+    bt_rem_v(i,J) = 0.0
+  enddo
+
+  do concurrent (j=CS%jsdw:CS%jedw, i=CS%isdw:CS%iedw)
     gtot_E(i,j) = 0.0 ; gtot_W(i,j) = 0.0
     gtot_N(i,j) = 0.0 ; gtot_S(i,j) = 0.0
     eta(i,j) = 0.0
@@ -1015,18 +1043,19 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
       eta_IC(i,j) = 0.0
     endif
     if (CS%dynamic_psurf) dyn_coef_eta(i,j) = 0.0
-  enddo ; enddo
+  enddo
+
   !   The halo regions of various arrays need to be initialized to
   ! non-NaNs in case the neighboring domains are not part of the ocean.
   ! Otherwise a halo update later on fills in the correct values.
   !$OMP parallel do default(shared)
   do j=CS%jsdw,CS%jedw ; do I=CS%isdw-1,CS%iedw
-    Cor_ref_u(I,j) = 0.0 ; BT_force_u(I,j) = 0.0 ; ubt(I,j) = 0.0
+    ubt(I,j) = 0.0
     Datu(I,j) = 0.0 ; bt_rem_u(I,j) = 0.0 ; uhbt0(I,j) = 0.0
   enddo ; enddo
   !$OMP parallel do default(shared)
   do J=CS%jsdw-1,CS%jedw ; do i=CS%isdw,CS%iedw
-    Cor_ref_v(i,J) = 0.0 ; BT_force_v(i,J) = 0.0 ; vbt(i,J) = 0.0
+    vbt(i,J) = 0.0
     Datv(i,J) = 0.0 ; bt_rem_v(i,J) = 0.0 ; vhbt0(i,J) = 0.0
   enddo ; enddo
 
@@ -1047,40 +1076,41 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
   endif
 
   if (CS%linear_wave_drag) then
-    !$OMP parallel do default(shared)
-    do j=CS%jsdw,CS%jedw ; do I=CS%isdw-1,CS%iedw
+    do concurrent (j=CS%jsdw:CS%jedw, I=CS%isdw-1:CS%iedw)
       Rayleigh_u(I,j) = 0.0
-    enddo ; enddo
-    !$OMP parallel do default(shared)
-    do J=CS%jsdw-1,CS%jedw ; do i=CS%isdw,CS%iedw
+    enddo
+
+    do concurrent (J=CS%jsdw-1:CS%jedw, i=CS%isdw:CS%iedw)
       Rayleigh_v(i,J) = 0.0
-    enddo ; enddo
+    enddo
   endif
 
   ! Copy input arrays into their wide-halo counterparts.
   if (interp_eta_PF) then
-    !$OMP parallel do default(shared)
-    do j=G%jsd,G%jed ; do i=G%isd,G%ied ! Was "do j=Jsq,Jeq+1 ; do i=Isq,Ieq+1" but doing so breaks OBC. Not sure why?
+    do concurrent (j=G%jsd:G%jed, i=G%isd:G%ied) ! These bounds retain the input halos needed by OBCs.
       eta(i,j) = eta_in(i,j)
       eta_PF_1(i,j) = eta_PF_start(i,j)
       d_eta_PF(i,j) = eta_PF_in(i,j) - eta_PF_start(i,j)
-    enddo ; enddo
+    enddo
   else
-    !$OMP parallel do default(shared)
-    do j=G%jsd,G%jed ; do i=G%isd,G%ied !: Was "do j=Jsq,Jeq+1 ; do i=Isq,Ieq+1" but doing so breaks OBC. Not sure why?
+    do concurrent (j=G%jsd:G%jed, i=G%isd:G%ied) ! These bounds retain the input halos needed by OBCs.
       eta(i,j) = eta_in(i,j)
       eta_PF(i,j) = eta_PF_in(i,j)
-    enddo ; enddo
-  endif
-  if (integral_BT_cont) then
-    !$OMP parallel do default(shared)
-    do j=G%jsd,G%jed ; do i=G%isd,G%ied
-      eta_IC(i,j) = eta_in(i,j)
-    enddo ; enddo
+    enddo
   endif
 
-  !$OMP parallel do default(shared) private(visc_rem)
-  do k=1,nz ; do j=js,je ; do I=is-1,ie
+  if (integral_BT_cont) then
+    do concurrent (j=G%jsd:G%jed, i=G%isd:G%ied)
+      eta_IC(i,j) = eta_in(i,j)
+    enddo
+  endif
+  if (apply_OBCs .or. CS%debug .or. CS%id_eta_st > 0 &
+      .or. (.not.use_BT_cont .and. CS%Nonlinear_continuity)) then
+    ! Remaining host providers and diagnostics read eta.
+    !$omp target update from(eta)
+  endif
+
+  do concurrent (k=1:nz, j=js:je, I=is-1:ie) DO_LOCALITY(local(visc_rem))
     ! rem needs to be greater than visc_rem_u and 1-Instep/visc_rem_u.
     ! The 0.5 below is just for safety.
     ! NOTE: subroundoff is a negligible value used to prevent division by zero.
@@ -1091,73 +1121,109 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
     visc_rem = max(visc_rem, 1. - 0.5 * Instep / (visc_rem + subroundoff))
     visc_rem = max(visc_rem, 0.)
     wt_u(I,j,k) = CS%frhatu(I,j,k) * visc_rem
-  enddo ; enddo ; enddo
-  !$OMP parallel do default(shared) private(visc_rem)
-  do k=1,nz ; do J=js-1,je ; do i=is,ie
+  enddo
+
+  do concurrent (k=1:nz, J=js-1:je, i=is:ie) DO_LOCALITY(local(visc_rem))
     ! As above, rem must be greater than visc_rem_v and 1-Instep/visc_rem_v.
     visc_rem = min(visc_rem_v(I,j,k), 1.)
     visc_rem = max(visc_rem, 1. - 0.5 * Instep / (visc_rem + subroundoff))
     visc_rem = max(visc_rem, 0.)
     wt_v(i,J,k) = CS%frhatv(i,J,k) * visc_rem
-  enddo ; enddo ; enddo
+  enddo
 
   if (.not. CS%wt_uv_bug) then
-    do j=js,je ; do I=is-1,ie ; Iwt_u_tot(I,j) = wt_u(I,j,1) ; enddo ; enddo
-    do k=2,nz ; do j=js,je ; do I=is-1,ie
-      Iwt_u_tot(I,j) = Iwt_u_tot(I,j) + wt_u(I,j,k)
-    enddo ; enddo ; enddo
-    do j=js,je ; do I=is-1,ie
-      if (abs(Iwt_u_tot(I,j)) > 0.0 ) Iwt_u_tot(I,j) = G%mask2dCu(I,j) / Iwt_u_tot(I,j)
-    enddo ; enddo
-    do k=1,nz ; do j=js,je ; do I=is-1,ie
-      wt_u(I,j,k) = wt_u(I,j,k) * Iwt_u_tot(I,j)
-    enddo ; enddo ; enddo
+    do concurrent (j=js:je, I=is-1:ie)
+      Iwt_u_tot(I,j) = wt_u(I,j,1)
+    enddo
 
-    do J=js-1,je ; do i=is,ie ; Iwt_v_tot(i,J) = wt_v(i,J,1) ; enddo ; enddo
-    do k=2,nz ; do J=js-1,je ; do i=is,ie
-      Iwt_v_tot(i,J) = Iwt_v_tot(i,J) + wt_v(i,J,k)
-    enddo ; enddo ; enddo
-    do J=js-1,je ; do i=is,ie
+    do k=2,nz
+      do concurrent (j=js:je, I=is-1:ie)
+        Iwt_u_tot(I,j) = Iwt_u_tot(I,j) + wt_u(I,j,k)
+      enddo
+    enddo
+
+    do concurrent (j=js:je, I=is-1:ie)
+      if (abs(Iwt_u_tot(I,j)) > 0.0 ) Iwt_u_tot(I,j) = G%mask2dCu(I,j) / Iwt_u_tot(I,j)
+    enddo
+
+    do concurrent (k=1:nz, j=js:je, I=is-1:ie)
+      wt_u(I,j,k) = wt_u(I,j,k) * Iwt_u_tot(I,j)
+    enddo
+
+    do concurrent (J=js-1:je, i=is:ie)
+      Iwt_v_tot(i,J) = wt_v(i,J,1)
+    enddo
+
+    do k=2,nz
+      do concurrent (J=js-1:je, i=is:ie)
+        Iwt_v_tot(i,J) = Iwt_v_tot(i,J) + wt_v(i,J,k)
+      enddo
+    enddo
+
+    do concurrent (J=js-1:je, i=is:ie)
       if (abs(Iwt_v_tot(i,J)) > 0.0 ) Iwt_v_tot(i,J) = G%mask2dCv(i,J) / Iwt_v_tot(i,J)
-    enddo ; enddo
-    do k=1,nz ; do J=js-1,je ; do i=is,ie
+    enddo
+
+    do concurrent (k=1:nz, J=js-1:je, i=is:ie)
       wt_v(i,J,k) = wt_v(i,J,k) * Iwt_v_tot(i,J)
-    enddo ; enddo ; enddo
+    enddo
   endif
 
   !   Use u_Cor and v_Cor as the reference values for the Coriolis terms,
   ! including the viscous remnant.
-  !$OMP parallel do default(shared)
-  do j=js-1,je+1 ; do I=is-1,ie ; ubt_Cor(I,j) = 0.0 ; enddo ; enddo
-  !$OMP parallel do default(shared)
-  do J=js-1,je ; do i=is-1,ie+1 ; vbt_Cor(i,J) = 0.0 ; enddo ; enddo
-  !$OMP parallel do default(shared)
-  do j=js,je ; do k=1,nz ; do I=is-1,ie
-    ubt_Cor(I,j) = ubt_Cor(I,j) + wt_u(I,j,k) * U_Cor(I,j,k)
-  enddo ; enddo ; enddo
-  !$OMP parallel do default(shared)
-  do J=js-1,je ; do k=1,nz ; do i=is,ie
-    vbt_Cor(i,J) = vbt_Cor(i,J) + wt_v(i,J,k) * V_Cor(i,J,k)
-  enddo ; enddo ; enddo
+  do concurrent (j=js-1:je+1, I=is-1:ie)
+    ubt_Cor(I,j) = 0.0
+  enddo
+
+  do concurrent (J=js-1:je, i=is-1:ie+1)
+    vbt_Cor(i,J) = 0.0
+  enddo
+
+  do concurrent (j=js:je) DO_LOCALITY(local(k))
+    do k=1,nz
+      do concurrent (I=is-1:ie)
+        ubt_Cor(I,j) = ubt_Cor(I,j) + wt_u(I,j,k) * U_Cor(I,j,k)
+      enddo
+    enddo
+  enddo
+
+  do concurrent (J=js-1:je) DO_LOCALITY(local(k))
+    do k=1,nz
+      do concurrent (i=is:ie)
+        vbt_Cor(i,J) = vbt_Cor(i,J) + wt_v(i,J,k) * V_Cor(i,J,k)
+      enddo
+    enddo
+  enddo
 
   ! The gtot arrays are the effective layer-weighted reduced gravities for
   ! accelerations across the various faces, with names for the relative
   ! locations of the faces to the pressure point.  They will have their halos
   ! updated later on.
-  !$OMP parallel do default(shared)
-  do j=js,je
-    do k=1,nz ; do I=is-1,ie
-      gtot_E(i,j)   = gtot_E(i,j)   + pbce(i,j,k)   * wt_u(I,j,k)
-      gtot_W(i+1,j) = gtot_W(i+1,j) + pbce(i+1,j,k) * wt_u(I,j,k)
-    enddo ; enddo
+  do concurrent (j=js:je) DO_LOCALITY(local(k))
+    do k=1,nz
+      do concurrent (I=is-1:ie)
+        gtot_E(i,j)   = gtot_E(i,j)   + pbce(i,j,k)   * wt_u(I,j,k)
+        gtot_W(i+1,j) = gtot_W(i+1,j) + pbce(i+1,j,k) * wt_u(I,j,k)
+      enddo
+    enddo
   enddo
-  !$OMP parallel do default(shared)
-  do J=js-1,je
-    do k=1,nz ; do i=is,ie
-      gtot_N(i,j)   = gtot_N(i,j)   + pbce(i,j,k)   * wt_v(i,J,k)
-      gtot_S(i,j+1) = gtot_S(i,j+1) + pbce(i,j+1,k) * wt_v(i,J,k)
-    enddo ; enddo
+
+  do concurrent (J=js-1:je) DO_LOCALITY(local(k))
+    do k=1,nz
+      do concurrent (i=is:ie)
+        gtot_N(i,j)   = gtot_N(i,j)   + pbce(i,j,k)   * wt_v(i,J,k)
+        gtot_S(i,j+1) = gtot_S(i,j+1) + pbce(i,j+1,k) * wt_v(i,J,k)
+      enddo
+    enddo
   enddo
+
+  if (CS%debug) then
+    ! Only debug checksums still read host weights.
+    !$omp target update from(wt_u, wt_v)
+  endif
+  ! OBC adjustments and halos still use these host fields.
+  !$omp target update from(ubt_Cor, vbt_Cor)
+  !$omp target update from(gtot_E, gtot_W, gtot_N, gtot_S)
 
   if (CS%BT_OBC%u_OBCs_on_PE) then
     do j=js,je ; do I=is-1,ie
@@ -1192,6 +1258,10 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
     call complete_group_pass(CS%pass_q_DCor, CS%BT_Domain, clock=id_clock_pass_pre)
     if (id_clock_calc_pre > 0) call cpu_clock_begin(id_clock_calc_pre)
   endif
+  if (.not.CS%linearized_BT_PV) then
+    ! Nonlinear PV construction and its completed halo pass remain host-side.
+    !$omp target update to(q, DCor_u, DCor_v)
+  endif
 
   ! Calculate the open areas at the velocity points.
   ! The halo updates are needed before Datu is first used, either in set_up_BT_OBC or ubt_Cor.
@@ -1221,33 +1291,46 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
   ! Determine the difference between the sum of the layer fluxes and the
   ! barotropic fluxes found from the same input velocities.
   if (add_uh0) then
-    !$OMP parallel do default(shared)
-    do j=js,je ; do I=is-1,ie ; uhbt(I,j) = 0.0 ; ubt(I,j) = 0.0 ; enddo ; enddo
-    !$OMP parallel do default(shared)
-    do J=js-1,je ; do i=is,ie ; vhbt(i,J) = 0.0 ; vbt(i,J) = 0.0 ; enddo ; enddo
+    ! These layer fluxes and velocities are still supplied by host continuity.
+    !$omp target enter data map(to: uh0, vh0, u_uh0, v_vh0)
     if (CS%visc_rem_u_uh0) then
-      !$OMP parallel do default(shared)
-      do j=js,je ; do k=1,nz ; do I=is-1,ie
-        uhbt(I,j) = uhbt(I,j) + uh0(I,j,k)
-        ubt(I,j) = ubt(I,j) + wt_u(I,j,k) * u_uh0(I,j,k)
-      enddo ; enddo ; enddo
-      !$OMP parallel do default(shared)
-      do J=js-1,je ; do k=1,nz ; do i=is,ie
-        vhbt(i,J) = vhbt(i,J) + vh0(i,J,k)
-        vbt(i,J) = vbt(i,J) + wt_v(i,J,k) * v_vh0(i,J,k)
-      enddo ; enddo ; enddo
+      do concurrent (j=js:je) DO_LOCALITY(local(k))
+        do k=1,nz
+          do concurrent (I=is-1:ie)
+            uhbt(I,j) = uhbt(I,j) + uh0(I,j,k)
+            ubt(I,j) = ubt(I,j) + wt_u(I,j,k) * u_uh0(I,j,k)
+          enddo
+        enddo
+      enddo
+
+      do concurrent (J=js-1:je) DO_LOCALITY(local(k))
+        do k=1,nz
+          do concurrent (i=is:ie)
+            vhbt(i,J) = vhbt(i,J) + vh0(i,J,k)
+            vbt(i,J) = vbt(i,J) + wt_v(i,J,k) * v_vh0(i,J,k)
+          enddo
+        enddo
+      enddo
     else
-      !$OMP parallel do default(shared)
-      do j=js,je ; do k=1,nz ; do I=is-1,ie
-        uhbt(I,j) = uhbt(I,j) + uh0(I,j,k)
-        ubt(I,j) = ubt(I,j) + CS%frhatu(I,j,k) * u_uh0(I,j,k)
-      enddo ; enddo ; enddo
-      !$OMP parallel do default(shared)
-      do J=js-1,je ; do k=1,nz ; do i=is,ie
-        vhbt(i,J) = vhbt(i,J) + vh0(i,J,k)
-        vbt(i,J) = vbt(i,J) + CS%frhatv(i,J,k) * v_vh0(i,J,k)
-      enddo ; enddo ; enddo
+      do concurrent (j=js:je) DO_LOCALITY(local(k))
+        do k=1,nz
+          do concurrent (I=is-1:ie)
+            uhbt(I,j) = uhbt(I,j) + uh0(I,j,k)
+            ubt(I,j) = ubt(I,j) + CS%frhatu(I,j,k) * u_uh0(I,j,k)
+          enddo
+        enddo
+      enddo
+
+      do concurrent (J=js-1:je) DO_LOCALITY(local(k))
+        do k=1,nz
+          do concurrent (i=is:ie)
+            vhbt(i,J) = vhbt(i,J) + vh0(i,J,k)
+            vbt(i,J) = vbt(i,J) + CS%frhatv(i,J,k) * v_vh0(i,J,k)
+          enddo
+        enddo
+      enddo
     endif
+    !$omp target exit data map(release: uh0, vh0, u_uh0, v_vh0)
     if ((use_BT_cont .or. integral_BT_cont) .and. CS%adjust_BT_cont) then
       ! Use the additional input transports to broaden the fits
       ! over which the bt_cont_type applies.
@@ -1255,8 +1338,10 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
       ! Fill in the halo data for ubt, vbt, uhbt, and vhbt.
       if (id_clock_calc_pre > 0) call cpu_clock_end(id_clock_calc_pre)
       if (id_clock_pass_pre > 0) call cpu_clock_begin(id_clock_pass_pre)
+      !$omp target update from(ubt, vbt, uhbt, vhbt)
       call pass_vector(ubt, vbt, CS%BT_Domain, complete=.false., halo=1+ievf-ie)
       call pass_vector(uhbt, vhbt, CS%BT_Domain, complete=.true., halo=1+ievf-ie)
+      !$omp target update to(ubt, vbt, uhbt, vhbt)
       if (id_clock_pass_pre > 0) call cpu_clock_end(id_clock_pass_pre)
       if (id_clock_calc_pre > 0) call cpu_clock_begin(id_clock_calc_pre)
 
@@ -1268,34 +1353,41 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
                                         G, US, MS, 1+ievf-ie)
       endif
     endif
+  endif
+  ! Map only after all host adjustments to the continuity fits are complete.
+  if (use_BT_cont) then
+    !$omp target enter data map(to: BTCL_u, BTCL_v)
+  else
+    !$omp target enter data map(to: Datu, Datv)
+  endif
+  if (add_uh0) then
     if (integral_BT_cont) then
-      !$OMP parallel do default(shared)
-      do j=js,je ; do I=is-1,ie
+      do concurrent (j=js:je, I=is-1:ie)
         uhbt0(I,j) = uhbt(I,j) - find_uhbt(dt*ubt(I,j), BTCL_u(I,j)) * Idt
-      enddo ; enddo
-      !$OMP parallel do default(shared)
-      do J=js-1,je ; do i=is,ie
+      enddo
+
+      do concurrent (J=js-1:je, i=is:ie)
         vhbt0(i,J) = vhbt(i,J) - find_vhbt(dt*vbt(i,J), BTCL_v(i,J)) * Idt
-      enddo ; enddo
+      enddo
     elseif (use_BT_cont) then
-      !$OMP parallel do default(shared)
-      do j=js,je ; do I=is-1,ie
+      do concurrent (j=js:je, I=is-1:ie)
         uhbt0(I,j) = uhbt(I,j) - find_uhbt(ubt(I,j), BTCL_u(I,j))
-      enddo ; enddo
-      !$OMP parallel do default(shared)
-      do J=js-1,je ; do i=is,ie
+      enddo
+
+      do concurrent (J=js-1:je, i=is:ie)
         vhbt0(i,J) = vhbt(i,J) - find_vhbt(vbt(i,J), BTCL_v(i,J))
-      enddo ; enddo
+      enddo
     else
-      !$OMP parallel do default(shared)
-      do j=js,je ; do I=is-1,ie
+      do concurrent (j=js:je, I=is-1:ie)
         uhbt0(I,j) = uhbt(I,j) - Datu(I,j)*ubt(I,j)
-      enddo ; enddo
-      !$OMP parallel do default(shared)
-      do J=js-1,je ; do i=is,ie
+      enddo
+
+      do concurrent (J=js-1:je, i=is:ie)
         vhbt0(i,J) = vhbt(i,J) - Datv(i,J)*vbt(i,J)
-      enddo ; enddo
+      enddo
     endif
+    ! Supply host OBC corrections, source bounds and the following halo pass.
+    !$omp target update from(uhbt0, vhbt0)
     if (CS%BT_OBC%u_OBCs_on_PE) then  ! Zero out the reference transport at OBC points
       !$OMP parallel do default(shared)
       do j=js,je ; do I=is-1,ie ; if (CS%BT_OBC%u_OBC_type(I,j) /= 0) then
@@ -1308,13 +1400,29 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
         vhbt0(i,J) = 0.0
       endif ; enddo ; enddo
     endif
+    if (CS%BT_OBC%u_OBCs_on_PE .or. CS%BT_OBC%v_OBCs_on_PE) then
+      ! The device source bounds must see the host OBC reference-flux corrections.
+      !$omp target update to(uhbt0, vhbt0)
+    endif
   endif
 
 ! Calculate the initial barotropic velocities from the layer's velocities.
   call btstep_ubt_from_layer(U_in, V_in, wt_u, wt_v, ubt, vbt, G, GV, CS)
+  if (apply_OBCs .or. CS%use_filter &
+      .or. CS%debug .or. (CS%id_ubtdt > 0) .or. (CS%id_vbtdt > 0) &
+      .or. (CS%id_ubt_st > 0) .or. (CS%id_vbt_st > 0)) then
+    ! These remaining host consumers need the initial barotropic velocities.
+    !$omp target update from(ubt, vbt)
+  endif
 
   uhbt(:,:) = 0.0 ; vhbt(:,:) = 0.0
-  u_accel_bt(:,:) = 0.0 ; v_accel_bt(:,:) = 0.0
+  do concurrent (j=CS%jsdw:CS%jedw, I=CS%isdw-1:CS%iedw)
+    uhbt(I,j) = 0.0
+  enddo
+
+  do concurrent (J=CS%jsdw-1:CS%jedw, i=CS%isdw:CS%iedw)
+    vhbt(i,J) = 0.0
+  enddo
 
   if (apply_OBCs .or. (CS%id_ubtdt > 0)) then
     do j=js,je ; do I=is-1,ie ; ubt_st(I,j) = ubt(I,j) ; enddo ; enddo
@@ -1329,8 +1437,8 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
 ! between the accelerations due to the average of the layer equations and the
 ! barotropic calculation.
 
-  !$OMP parallel do default(shared)
-  do j=js,je ; do I=is-1,ie ; if (G%OBCmaskCu(I,j) > 0.0) then
+  !$omp target enter data map(to: forces%taux, forces%tauy)
+  do concurrent (j=js:je, I=is-1:ie) DO_LOCALITY(local(Htot_avg)) ; if (G%OBCmaskCu(I,j) > 0.0) then
     if (CS%nonlin_stress) then
       if (GV%Boussinesq) then
         Htot_avg = 0.5*(max(CS%bathyT(i,j)*GV%Z_to_H + eta(i,j), 0.0) + &
@@ -1354,9 +1462,9 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
     BT_force_u(I,j) = forces%taux(I,j) * GV%RZ_to_H * CS%IDatu(I,j)*visc_rem_u(I,j,1)
   else
     BT_force_u(I,j) = 0.0
-  endif ; enddo ; enddo
-  !$OMP parallel do default(shared)
-  do J=js-1,je ; do i=is,ie ; if (G%OBCmaskCv(i,J) > 0.0) then
+  endif ; enddo
+
+  do concurrent (J=js-1:je, i=is:ie) DO_LOCALITY(local(Htot_avg)) ; if (G%OBCmaskCv(i,J) > 0.0) then
     if (CS%nonlin_stress) then
       if (GV%Boussinesq) then
         Htot_avg = 0.5*(max(CS%bathyT(i,j)*GV%Z_to_H + eta(i,j), 0.0) + &
@@ -1380,42 +1488,59 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
     BT_force_v(i,J) = forces%tauy(i,J) * GV%RZ_to_H * CS%IDatv(i,J)*visc_rem_v(i,J,1)
   else
     BT_force_v(i,J) = 0.0
-  endif ; enddo ; enddo
+  endif ; enddo
   if (associated(taux_bot) .and. associated(tauy_bot)) then
-    !$OMP parallel do default(shared)
-    do j=js,je ; do I=is-1,ie ; if (G%mask2dCu(I,j) > 0.0) then
+    !$omp target enter data map(to: taux_bot, tauy_bot)
+    do concurrent (j=js:je, I=is-1:ie, G%mask2dCu(I,j) > 0.0)
       BT_force_u(I,j) = BT_force_u(I,j) - taux_bot(I,j) * GV%RZ_to_H * CS%IDatu(I,j)
-    endif ; enddo ; enddo
-    !$OMP parallel do default(shared)
-    do J=js-1,je ; do i=is,ie ; if (G%mask2dCv(i,J) > 0.0) then
+    enddo
+
+    do concurrent (J=js-1:je, i=is:ie, G%mask2dCv(i,J) > 0.0)
       BT_force_v(i,J) = BT_force_v(i,J) - tauy_bot(i,J) * GV%RZ_to_H * CS%IDatv(i,J)
-    endif ; enddo ; enddo
+    enddo
+    !$omp target exit data map(release: taux_bot, tauy_bot)
   endif
+  if (CS%nonlin_stress .and. CS%debug) then
+    ! The inverse depths otherwise have only device consumers after initialization.
+    !$omp target update from(CS%IDatu, CS%IDatv)
+  endif
+  !$omp target exit data map(release: forces%taux, forces%tauy)
 
   ! bc_accel_u & bc_accel_v are only available on the potentially
   ! non-symmetric computational domain.
-  !$OMP parallel do default(shared)
-  do j=js,je ; do k=1,nz ; do I=Isq,Ieq
-    BT_force_u(I,j) = BT_force_u(I,j) + wt_u(I,j,k) * bc_accel_u(I,j,k)
-  enddo ; enddo ; enddo
-  !$OMP parallel do default(shared)
-  do J=Jsq,Jeq ; do k=1,nz ; do i=is,ie
-    BT_force_v(i,J) = BT_force_v(i,J) + wt_v(i,J,k) * bc_accel_v(i,J,k)
-  enddo ; enddo ; enddo
+  do concurrent (j=js:je) DO_LOCALITY(local(k))
+    do k=1,nz
+      do concurrent (I=Isq:Ieq)
+        BT_force_u(I,j) = BT_force_u(I,j) + wt_u(I,j,k) * bc_accel_u(I,j,k)
+      enddo
+    enddo
+  enddo
+
+  do concurrent (J=Jsq:Jeq) DO_LOCALITY(local(k))
+    do k=1,nz
+      do concurrent (i=is:ie)
+        BT_force_v(i,J) = BT_force_v(i,J) + wt_v(i,J,k) * bc_accel_v(i,J,k)
+      enddo
+    enddo
+  enddo
 
   if (CS%gradual_BT_ICs) then
-    !$OMP parallel do default(shared)
-    do j=js,je ; do I=is-1,ie
+    !$omp target enter data map(to: CS%ubt_IC, CS%vbt_IC)
+    do concurrent (j=js:je, I=is-1:ie)
       BT_force_u(I,j) = BT_force_u(I,j) + (ubt(I,j) - CS%ubt_IC(I,j)) * Idt
       ubt(I,j) = CS%ubt_IC(I,j)
       if (abs(ubt(I,j)) < CS%vel_underflow) ubt(I,j) = 0.0
-    enddo ; enddo
-    !$OMP parallel do default(shared)
-    do J=js-1,je ; do i=is,ie
+    enddo
+
+    do concurrent (J=js-1:je, i=is:ie)
       BT_force_v(i,J) = BT_force_v(i,J) + (vbt(i,J) - CS%vbt_IC(i,J)) * Idt
       vbt(i,J) = CS%vbt_IC(i,J)
       if (abs(vbt(i,J)) < CS%vel_underflow) vbt(i,J) = 0.0
-    enddo ; enddo
+    enddo
+    !$omp target exit data map(release: CS%ubt_IC, CS%vbt_IC)
+    if (CS%use_filter .or. CS%debug .or. CS%id_ubt_st > 0 .or. CS%id_vbt_st > 0) then
+      !$omp target update from(ubt, vbt)
+    endif
   endif
 
   ! Compute instantaneous tidal velocities and apply frequency-dependent drag.
@@ -1427,9 +1552,10 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
   endif
 
   if (CS%use_filter .and. CS%linear_freq_drag) then
+    ! Filter accumulation and frequency-dependent drag remain host providers.
     call wave_drag_calc(ufilt, vfilt, Drag_u, Drag_v, G, CS%Drag_CS)
-    !$OMP do
-    do j=js,je ; do I=is-1,ie
+    !$omp target enter data map(to: Drag_u, Drag_v)
+    do concurrent (j=js:je, I=is-1:ie) DO_LOCALITY(local(Htot))
       Htot = 0.5 * (eta(i,j) + eta(i+1,j))
       if (GV%Boussinesq) &
         Htot = Htot + 0.5*GV%Z_to_H * (CS%bathyT(i,j) + CS%bathyT(i+1,j))
@@ -1439,9 +1565,9 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
       else
         Drag_u(I,j) = 0.0
       endif
-    enddo ; enddo
-    !$OMP do
-    do J=js-1,je ; do i=is,ie
+    enddo
+
+    do concurrent (J=js-1:je, i=is:ie) DO_LOCALITY(local(Htot))
       Htot = 0.5 * (eta(i,j) + eta(i,j+1))
       if (GV%Boussinesq) &
         Htot = Htot + 0.5*GV%Z_to_H * (CS%bathyT(i,j) + CS%bathyT(i,j+1))
@@ -1451,22 +1577,22 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
       else
         Drag_v(i,J) = 0.0
       endif
-    enddo ; enddo
+    enddo
   endif
 
   ! Mask out the forcing at OBC points
   if (CS%BT_OBC%u_OBCs_on_PE) then
-    !$OMP do
-    do j=js,je ; do I=is-1,ie
+    do concurrent (j=js:je, I=is-1:ie)
       BT_force_u(I,j) = CS%OBCmask_u(I,j) * BT_force_u(I,j)
-    enddo ; enddo
+    enddo
   endif
   if (CS%BT_OBC%v_OBCs_on_PE) then
-    !$OMP do
-    do J=js-1,je ; do i=is,ie
+    do concurrent (J=js-1:je, i=is:ie)
       BT_force_v(i,J) = CS%OBCmask_v(i,J) * BT_force_v(i,J)
-    enddo ; enddo
+    enddo
   endif
+  ! The following non-symmetric and wide-halo passes remain host-side.
+  !$omp target update from(BT_force_u, BT_force_v)
 
   if ((Isq > is-1) .or. (Jsq > js-1)) then
     ! Non-symmetric memory is being used, so the edge values need to be
@@ -1498,6 +1624,9 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
 
   ! Determine the weighted Coriolis parameters for the neighboring velocities.
   call btstep_find_Cor(q, DCor_u, DCor_v, f_4_u, f_4_v, isvf, ievf, jsvf, jevf, CS)
+  if (CS%debug) then
+    !$omp target update from(q, DCor_u, DCor_v)
+  endif
 
 ! Complete the previously initiated message passing.
   if (id_clock_calc_pre > 0) call cpu_clock_end(id_clock_calc_pre)
@@ -1520,19 +1649,24 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
     if (CS%ua_polarity(i,j) < 0.0) call swap(gtot_E(i,j), gtot_W(i,j))
     if (CS%va_polarity(i,j) < 0.0) call swap(gtot_N(i,j), gtot_S(i,j))
   enddo ; enddo
+  ! Publish completed halos and host polarity corrections before device consumers.
+  !$omp target update to(gtot_E, gtot_W, gtot_N, gtot_S)
 
-  !$OMP parallel do default(shared)
-  do j=js,je ; do I=is-1,ie
+  ! The completed host halo pass has updated the reference velocities.
+  !$omp target update to(ubt_Cor, vbt_Cor)
+  do concurrent (j=js:je, I=is-1:ie)
     Cor_ref_u(I,j) =  &
         (((f_4_u(4,I,j) * vbt_Cor(i+1,j)) + (f_4_u(1,I,j) * vbt_Cor(i  ,j-1))) + &
          ((f_4_u(3,I,j) * vbt_Cor(i  ,j)) + (f_4_u(2,I,j) * vbt_Cor(i+1,j-1))))
-  enddo ; enddo
-  !$OMP parallel do default(shared)
-  do J=js-1,je ; do i=is,ie
+  enddo
+
+  do concurrent (J=js-1:je, i=is:ie)
     Cor_ref_v(i,J) = -1.0 * &
         (((f_4_v(1,i,J) * ubt_Cor(I-1,j)) + (f_4_v(4,i,J) * ubt_Cor(I  ,j+1))) + &
          ((f_4_v(2,i,J) * ubt_Cor(I  ,j)) + (f_4_v(3,i,J) * ubt_Cor(I-1,j+1))))
-  enddo ; enddo
+  enddo
+  ! Supply the following host halo pass, not a computational host consumer.
+  !$omp target update from(Cor_ref_u, Cor_ref_v)
 
   ! Now start new halo updates.
   if (nonblock_setup) then
@@ -1544,38 +1678,54 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
   endif
   if (id_clock_pass_pre > 0) call cpu_clock_end(id_clock_pass_pre)
   if (id_clock_calc_pre > 0) call cpu_clock_begin(id_clock_calc_pre)
-  !$OMP parallel default(shared) private(u_max_cor,uint_cor,v_max_cor,vint_cor,eta_cor_max,Htot)
-  !$OMP do
-  do j=js-1,je+1 ; do I=is-1,ie ; av_rem_u(I,j) = 0.0 ; enddo ; enddo
-  !$OMP do
-  do J=js-1,je ; do i=is-1,ie+1 ; av_rem_v(i,J) = 0.0 ; enddo ; enddo
-  !$OMP do
-  do j=js,je ; do k=1,nz ; do I=is-1,ie
-    av_rem_u(I,j) = av_rem_u(I,j) + CS%frhatu(I,j,k) * visc_rem_u(I,j,k)
-  enddo ; enddo ; enddo
-  !$OMP do
-  do J=js-1,je ; do k=1,nz ; do i=is,ie
-    av_rem_v(i,J) = av_rem_v(i,J) + CS%frhatv(i,J,k) * visc_rem_v(i,J,k)
-  enddo ; enddo ; enddo
+  do concurrent (j=js-1:je+1, I=is-1:ie)
+    av_rem_u(I,j) = 0.0
+  enddo
+
+  do concurrent (J=js-1:je, i=is-1:ie+1)
+    av_rem_v(i,J) = 0.0
+  enddo
+
+  do concurrent (j=js:je) DO_LOCALITY(local(k))
+    do k=1,nz
+      do concurrent (I=is-1:ie)
+        av_rem_u(I,j) = av_rem_u(I,j) + CS%frhatu(I,j,k) * visc_rem_u(I,j,k)
+      enddo
+    enddo
+  enddo
+
+  do concurrent (J=js-1:je) DO_LOCALITY(local(k))
+    do k=1,nz
+      do concurrent (i=is:ie)
+        av_rem_v(i,J) = av_rem_v(i,J) + CS%frhatv(i,J,k) * visc_rem_v(i,J,k)
+      enddo
+    enddo
+  enddo
+
   if (CS%strong_drag) then
-    !$OMP do
-    do j=js,je ; do I=is-1,ie
+    do concurrent (j=js:je, I=is-1:ie)
       bt_rem_u(I,j) = G%mask2dCu(I,j) * &
          ((nstep * av_rem_u(I,j)) / (1.0 + (nstep-1)*av_rem_u(I,j)))
-    enddo ; enddo
-    !$OMP do
-    do J=js-1,je ; do i=is,ie
+    enddo
+
+    do concurrent (J=js-1:je, i=is:ie)
       bt_rem_v(i,J) = G%mask2dCv(i,J) * &
          ((nstep * av_rem_v(i,J)) / (1.0 + (nstep-1)*av_rem_v(i,J)))
-    enddo ; enddo
+    enddo
+    if (CS%rescale_strong_drag) then
+      !$omp target update from(av_rem_u, av_rem_v)
+    endif
   else
-    !$OMP do
+    ! Keep the fractional power on the host: CPU and GPU pow implementations
+    ! do not give bitwise-identical results. Revisit when reproducible pow is available.
+    !$omp target update from(av_rem_u, av_rem_v)
+    !$OMP parallel do default(shared)
     do j=js,je ; do I=is-1,ie
       bt_rem_u(I,j) = 0.0
       if (G%mask2dCu(I,j) * av_rem_u(I,j) > 0.0) &
         bt_rem_u(I,j) = G%mask2dCu(I,j) * (av_rem_u(I,j)**Instep)
     enddo ; enddo
-    !$OMP do
+    !$OMP parallel do default(shared)
     do J=js-1,je ; do i=is,ie
       bt_rem_v(i,J) = 0.0
       if (G%mask2dCv(i,J) * av_rem_v(i,J) > 0.0) &
@@ -1583,8 +1733,12 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
     enddo ; enddo
   endif
   if (CS%linear_wave_drag) then
-    !$OMP do
-    do j=js,je ; do I=is-1,ie ; if (G%mask2dCu(I,j) * CS%lin_drag_u(I,j) > 0.0) then
+    if (.not.CS%strong_drag) then
+      ! Return the unchanged host fractional-power result to its device consumer.
+      !$omp target update to(bt_rem_u, bt_rem_v)
+    endif
+    do concurrent (j=js:je, I=is-1:ie, G%mask2dCu(I,j) * CS%lin_drag_u(I,j) > 0.0) &
+        DO_LOCALITY(local(Htot))
       Htot = 0.5 * (eta(i,j) + eta(i+1,j))
       if (GV%Boussinesq) &
         Htot = Htot + 0.5*GV%Z_to_H * (CS%bathyT(i,j) + CS%bathyT(i+1,j))
@@ -1594,9 +1748,10 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
         bt_rem_u(I,j) = bt_rem_u(I,j) * (Htot / (Htot + CS%lin_drag_u(I,j) * dtbt))
         Rayleigh_u(I,j) = CS%lin_drag_u(I,j) / Htot
       endif
-    endif ; enddo ; enddo
-    !$OMP do
-    do J=js-1,je ; do i=is,ie ; if (G%mask2dCv(i,J) * CS%lin_drag_v(i,J) > 0.0) then
+    enddo
+
+    do concurrent (J=js-1:je, i=is:ie, G%mask2dCv(i,J) * CS%lin_drag_v(i,J) > 0.0) &
+        DO_LOCALITY(local(Htot))
       Htot = 0.5 * (eta(i,j) + eta(i,j+1))
       if (GV%Boussinesq) &
         Htot = Htot + 0.5*GV%Z_to_H * (CS%bathyT(i,j) + CS%bathyT(i,j+1))
@@ -1606,10 +1761,15 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
         bt_rem_v(i,J) = bt_rem_v(i,J) * (Htot / (Htot + CS%lin_drag_v(i,J) * dtbt))
         Rayleigh_v(i,J) = CS%lin_drag_v(i,J) / Htot
       endif
-    endif ; enddo ; enddo
+    enddo
+  endif
+  if (CS%strong_drag .or. CS%linear_wave_drag) then
+    ! OBC corrections and the following halo exchanges still use host storage.
+    !$omp target update from(bt_rem_u, bt_rem_v)
   endif
 
   ! Avoid changing the velocities at OBC points due to non-OBC calculations.
+  !$OMP parallel default(shared)
   if (CS%BT_OBC%u_OBCs_on_PE) then
     !$OMP do
     do j=js,je ; do I=is-1,ie ; if (CS%BT_OBC%u_OBC_type(I,j) /= 0) then
@@ -1622,12 +1782,16 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
       bt_rem_v(i,J) = 1.0
     endif ; enddo ; enddo
   endif
+  !$OMP end parallel
 
   ! Set the mass source, after first initializing the halos to 0.
-  !$OMP do
-  do j=jsvf-1,jevf+1 ; do i=isvf-1,ievf+1 ; eta_src(i,j) = 0.0 ; enddo ; enddo
+  do concurrent (j=jsvf-1:jevf+1, i=isvf-1:ievf+1)
+    eta_src(i,j) = 0.0
+  enddo
+
   if (CS%bound_BT_corr) then ; if ((use_BT_Cont.or.integral_BT_cont) .and. CS%BT_cont_bounds) then
-    do j=js,je ; do i=is,ie ; if (G%mask2dT(i,j) > 0.0) then
+    do concurrent (j=js:je, i=is:ie, G%mask2dT(i,j) > 0.0) &
+        DO_LOCALITY(local(uint_cor, vint_cor, u_max_cor, v_max_cor, eta_cor_max, Htot))
       if (CS%eta_cor(i,j) > 0.0) then
         !   Limit the source (outward) correction to be a fraction the mass that
         ! can be transported out of the cell by velocities with a CFL number of CFL_cor.
@@ -1656,16 +1820,16 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
 
         CS%eta_cor(i,j) = max(CS%eta_cor(i,j), -max(0.0,Htot))
       endif
-    endif ; enddo ; enddo
-  else ; do j=js,je ; do i=is,ie
-    if (abs(CS%eta_cor(i,j)) > dt*CS%eta_cor_bound(i,j)) &
+    enddo
+  else
+    do concurrent (j=js:je, i=is:ie, abs(CS%eta_cor(i,j)) > dt*CS%eta_cor_bound(i,j))
       CS%eta_cor(i,j) = sign(dt*CS%eta_cor_bound(i,j), CS%eta_cor(i,j))
-  enddo ; enddo ; endif ; endif
-  !$OMP do
-  do j=js,je ; do i=is,ie
+    enddo
+  endif ; endif
+
+  do concurrent (j=js:je, i=is:ie)
     eta_src(i,j) = G%mask2dT(i,j) * (Instep * CS%eta_cor(i,j))
-  enddo ; enddo
-  !$OMP end parallel
+  enddo
 
   if (CS%dynamic_psurf) then
     ice_is_rigid = (associated(forces%rigidity_ice_u) .and. &
@@ -1674,42 +1838,67 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
     if (ice_is_rigid .and. use_BT_cont) &
       call BT_cont_to_face_areas(BT_cont, Datu, Datv, G, US, MS, halo=0)
     if (ice_is_rigid) then
+      if (use_BT_cont) then
+        ! BT_cont_to_face_areas above remains a host provider.
+        !$omp target enter data map(to: Datu, Datv)
+      endif
+      !$omp target enter data map(to: forces%rigidity_ice_u, forces%rigidity_ice_v)
       if (GV%Boussinesq) then
         H_to_Z = GV%H_to_Z
       else
         H_to_Z = GV%H_to_RZ / CS%Rho_BT_lin
       endif
-      !$OMP parallel do default(shared) private(Idt_max2,H_eff_dx2,dyn_coef_max,ice_strength)
-      do j=js,je ; do i=is,ie
-      ! First determine the maximum stable value for dyn_coef_eta.
+      do concurrent (j=js:je, i=is:ie) DO_LOCALITY(local(Idt_max2, H_eff_dx2, dyn_coef_max, ice_strength))
+        ! First determine the maximum stable value for dyn_coef_eta.
 
-      !   This estimate of the maximum stable time step is pretty accurate for
-      ! gravity waves, but it is a conservative estimate since it ignores the
-      ! stabilizing effect of the bottom drag.
-      Idt_max2 = 0.5 * (dgeo_de * (1.0 + 2.0*CS%bebt)) * (G%IareaT(i,j) * &
-            (((gtot_E(i,j) * (Datu(I,j)*G%IdxCu(I,j))) + &
-              (gtot_W(i,j) * (Datu(I-1,j)*G%IdxCu(I-1,j)))) + &
-             ((gtot_N(i,j) * (Datv(i,J)*G%IdyCv(i,J))) + &
-              (gtot_S(i,j) * (Datv(i,J-1)*G%IdyCv(i,J-1))))) + &
-            ((G%Coriolis2Bu(I,J) + G%Coriolis2Bu(I-1,J-1)) + &
-             (G%Coriolis2Bu(I-1,J) + G%Coriolis2Bu(I,J-1))) * CS%BT_Coriolis_scale**2 )
-      H_eff_dx2 = max(H_min_dyn * ((G%IdxT(i,j)**2) + (G%IdyT(i,j)**2)), &
-                      G%IareaT(i,j) * &
-                        (((Datu(I,j)*G%IdxCu(I,j)) + (Datu(I-1,j)*G%IdxCu(I-1,j))) + &
-                         ((Datv(i,J)*G%IdyCv(i,J)) + (Datv(i,J-1)*G%IdyCv(i,J-1))) ) )
-      dyn_coef_max = CS%const_dyn_psurf * max(0.0, 1.0 - dtbt**2 * Idt_max2) / &
-                     (dtbt**2 * H_eff_dx2)
+        !   This estimate of the maximum stable time step is pretty accurate for
+        ! gravity waves, but it is a conservative estimate since it ignores the
+        ! stabilizing effect of the bottom drag.
+        Idt_max2 = 0.5 * (dgeo_de * (1.0 + 2.0*CS%bebt)) * (G%IareaT(i,j) * &
+              (((gtot_E(i,j) * (Datu(I,j)*G%IdxCu(I,j))) + &
+                (gtot_W(i,j) * (Datu(I-1,j)*G%IdxCu(I-1,j)))) + &
+               ((gtot_N(i,j) * (Datv(i,J)*G%IdyCv(i,J))) + &
+                (gtot_S(i,j) * (Datv(i,J-1)*G%IdyCv(i,J-1))))) + &
+              ((G%Coriolis2Bu(I,J) + G%Coriolis2Bu(I-1,J-1)) + &
+               (G%Coriolis2Bu(I-1,J) + G%Coriolis2Bu(I,J-1))) * CS%BT_Coriolis_scale**2 )
+        H_eff_dx2 = max(H_min_dyn * ((G%IdxT(i,j)**2) + (G%IdyT(i,j)**2)), &
+                        G%IareaT(i,j) * &
+                          (((Datu(I,j)*G%IdxCu(I,j)) + (Datu(I-1,j)*G%IdxCu(I-1,j))) + &
+                           ((Datv(i,J)*G%IdyCv(i,J)) + (Datv(i,J-1)*G%IdyCv(i,J-1))) ) )
+        dyn_coef_max = CS%const_dyn_psurf * max(0.0, 1.0 - dtbt**2 * Idt_max2) / &
+                       (dtbt**2 * H_eff_dx2)
 
-      ! ice_strength has units of [L2 Z-1 T-2 ~> m s-2]. rigidity_ice_[uv] has units of [L4 Z-1 T-1 ~> m3 s-1].
-      ice_strength = ((forces%rigidity_ice_u(I,j) + forces%rigidity_ice_u(I-1,j)) + &
-                      (forces%rigidity_ice_v(i,J) + forces%rigidity_ice_v(i,J-1))) / &
-                      (CS%ice_strength_length**2 * dtbt)
+        ! ice_strength has units of [L2 Z-1 T-2 ~> m s-2]. rigidity_ice_[uv] has units of [L4 Z-1 T-1 ~> m3 s-1].
+        ice_strength = ((forces%rigidity_ice_u(I,j) + forces%rigidity_ice_u(I-1,j)) + &
+                        (forces%rigidity_ice_v(i,J) + forces%rigidity_ice_v(i,J-1))) / &
+                        (CS%ice_strength_length**2 * dtbt)
 
-      ! Units of dyn_coef: [L2 T-2 H-1 ~> m s-2 or m4 s-2 kg-1]
-      dyn_coef_eta(i,j) = min(dyn_coef_max, ice_strength * H_to_Z)
-    enddo ; enddo ; endif
+        ! Units of dyn_coef: [L2 T-2 H-1 ~> m s-2 or m4 s-2 kg-1]
+        dyn_coef_eta(i,j) = min(dyn_coef_max, ice_strength * H_to_Z)
+      enddo
+      !$omp target exit data map(release: forces%rigidity_ice_u, forces%rigidity_ice_v)
+      if (use_BT_cont) then
+        !$omp target exit data map(release: Datu, Datv)
+      endif
+    endif
   endif
 
+  ! Supply the host halo pass with the completed device pressure/input copies.
+  if (interp_eta_PF) then
+    !$omp target update from(eta_PF_1, d_eta_PF)
+  else
+    !$omp target update from(eta_PF)
+  endif
+  if (integral_BT_cont) then
+    !$omp target update from(eta_IC)
+  endif
+  if (CS%linear_wave_drag) then
+    !$omp target update from(Rayleigh_u, Rayleigh_v)
+  endif
+  if (CS%dynamic_psurf) then
+    !$omp target update from(dyn_coef_eta)
+  endif
+  !$omp target update from(eta_src)
   if (id_clock_calc_pre > 0) call cpu_clock_end(id_clock_calc_pre)
   if (id_clock_pass_pre > 0) call cpu_clock_begin(id_clock_pass_pre)
   if (nonblock_setup) then
@@ -1872,6 +2061,35 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
   endif
 
   ! March the barotropic solver through all of its time steps.
+  ! Host drag, OBC and halo processing has updated these fields.
+  !$omp target update to(BT_force_u, BT_force_v)
+  !$omp target update to(Cor_ref_u, Cor_ref_v)
+  !$omp target update to(uhbt0, vhbt0)
+  !$omp target update to(bt_rem_u, bt_rem_v)
+  !$omp target update to(eta_src)
+  if (CS%linear_wave_drag) then
+    !$omp target update to(Rayleigh_u, Rayleigh_v)
+  endif
+  if (.not.use_BT_cont) then
+    !$omp target update to(Datu, Datv)
+  endif
+  if (interp_eta_PF) then
+    !$omp target update to(eta_PF_1, d_eta_PF)
+  else
+    !$omp target update to(eta_PF)
+  endif
+  if (integral_BT_cont) then
+    !$omp target update to(eta_IC)
+  endif
+  if (CS%dynamic_psurf) then
+    !$omp target update to(dyn_coef_eta)
+  endif
+  !$omp target enter data map(alloc: eta_sum, eta_wtd, ubt_wtd, vbt_wtd, &
+  !$omp PFu_avg, PFv_avg, Coru_avg, Corv_avg, LDu_avg, LDv_avg, e_anom)
+  !$omp target enter data map(to: eta_out, uhbtav, vhbtav, accel_layer_u, accel_layer_v)
+  if (find_etaav) then
+    !$omp target enter data map(to: etaav)
+  endif
   call btstep_timeloop(eta, ubt, vbt, uhbt0, Datu, BTCL_u, vhbt0, Datv, BTCL_v, eta_IC, &
                 eta_PF_1, d_eta_PF, eta_src, dyn_coef_eta, uhbtav, vhbtav, u_accel_bt, v_accel_bt, &
                 f_4_u, f_4_v, bt_rem_u, bt_rem_v, &
@@ -1884,20 +2102,27 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
   if (id_clock_calc > 0) call cpu_clock_end(id_clock_calc)
   if (id_clock_calc_post > 0) call cpu_clock_begin(id_clock_calc_post)
 
-  if (find_etaav) then ; do j=js,je ; do i=is,ie
-    etaav(i,j) = eta_sum(i,j) * I_sum_wt_accel
-  enddo ; enddo ; endif
-  do j=js-1,je+1 ; do i=is-1,ie+1 ; e_anom(i,j) = 0.0 ; enddo ; enddo
+  if (find_etaav) then
+    do concurrent (j=js:je, i=is:ie)
+      etaav(i,j) = eta_sum(i,j) * I_sum_wt_accel
+    enddo
+    !$omp target update from(etaav)
+  endif
+  do concurrent (j=js-1:je+1, i=is-1:ie+1)
+    e_anom(i,j) = 0.0
+  enddo
   if (interp_eta_PF) then
-    do j=js,je ; do i=is,ie
+    do concurrent (j=js:je, i=is:ie)
       e_anom(i,j) = dgeo_de * (0.5 * (eta(i,j) + eta_in(i,j)) - &
                                (eta_PF_1(i,j) + 0.5*d_eta_PF(i,j)))
-    enddo ; enddo
+    enddo
   else
-    do j=js,je ; do i=is,ie
+    do concurrent (j=js:je, i=is:ie)
       e_anom(i,j) = dgeo_de * (0.5 * (eta(i,j) + eta_in(i,j)) - eta_PF(i,j))
-    enddo ; enddo
+    enddo
   endif
+  ! The following OBC adjustments and halo pass remain host-side.
+  !$omp target update from(e_anom)
   if (apply_OBCs) then
     ! This block of code may be unnecessary because e_anom is only used for accelerations that
     ! are then recalculated at OBC points.
@@ -1919,13 +2144,15 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
   endif
 
   ! Note that it is possible that eta_out and eta_in are the same array.
-  do j=js,je ; do i=is,ie
+  do concurrent (j=js:je, i=is:ie)
     eta_out(i,j) = eta_wtd(i,j) * I_sum_wt_eta
-  enddo ; enddo
+  enddo
+  !$omp target update from(eta_out)
 
   ! Accumulator is updated at the end of every baroclinic time step.
   ! Harmonic analysis will not be performed of a field that is not registered.
   if (associated(CS%HA_CSp) .and. find_etaav) then
+    !$omp target update from(ubt, vbt)
     call HA_accum('ubt', ubt, CS%Time, G, CS%HA_CSp)
     call HA_accum('vbt', vbt, CS%Time, G, CS%HA_CSp)
   endif
@@ -1937,47 +2164,54 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
   else
     if (find_etaav) call do_group_pass(CS%pass_etaav, G%Domain)
     call do_group_pass(CS%pass_e_anom, G%Domain)
+    !$omp target update to(e_anom)
   endif
   if (id_clock_pass_post > 0) call cpu_clock_end(id_clock_pass_post)
   if (id_clock_calc_post > 0) call cpu_clock_begin(id_clock_calc_post)
 
   ! Find or store the weighted time-mean velocities and transports.
   if (CS%answer_date < 20190101) then
-    do j=js,je ; do I=is-1,ie
+    do concurrent (j=js:je, I=is-1:ie)
       CS%ubtav(I,j) = CS%ubtav(I,j) * I_sum_wt_trans
       uhbtav(I,j) = uhbtav(I,j) * I_sum_wt_trans
       ubt_wtd(I,j) = ubt_wtd(I,j) * I_sum_wt_vel
-    enddo ; enddo
+    enddo
 
-    do J=js-1,je ; do i=is,ie
+    do concurrent (J=js-1:je, i=is:ie)
       CS%vbtav(i,J) = CS%vbtav(i,J) * I_sum_wt_trans
       vhbtav(i,J) = vhbtav(i,J) * I_sum_wt_trans
       vbt_wtd(i,J) = vbt_wtd(i,J) * I_sum_wt_vel
-    enddo ; enddo
+    enddo
   endif
 
   if (CS%use_filter .and. CS%linear_freq_drag) then ! Apply frequency-dependent drag
-    !$OMP do
-    do j=js,je ; do I=is-1,ie
+    do concurrent (j=js:je, I=is-1:ie)
       u_accel_bt(I,j) = u_accel_bt(I,j) - Drag_u(I,j)
-    enddo ; enddo
-    !$OMP do
-    do J=js-1,je ; do i=is,ie
-      v_accel_bt(i,J) = v_accel_bt(i,J) - Drag_v(i,J)
-    enddo ; enddo
+    enddo
 
-    if ((CS%id_LDu_bt > 0) .or. (associated(ADp%bt_lwd_u))) then ; do j=js,je ; do I=is-1,ie
-      LDu_avg(I,j) = LDu_avg(I,j) - Drag_u(I,j)
-    enddo ; enddo ; endif
-    if ((CS%id_LDv_bt > 0) .or. (associated(ADp%bt_lwd_v))) then ; do J=js-1,je ; do i=is,ie
-      LDv_avg(i,J) = LDv_avg(i,J) - Drag_v(i,J)
-    enddo ; enddo ; endif
+    do concurrent (J=js-1:je, i=is:ie)
+      v_accel_bt(i,J) = v_accel_bt(i,J) - Drag_v(i,J)
+    enddo
+
+    if ((CS%id_LDu_bt > 0) .or. (associated(ADp%bt_lwd_u))) then
+      do concurrent (j=js:je, I=is-1:ie)
+        LDu_avg(I,j) = LDu_avg(I,j) - Drag_u(I,j)
+      enddo
+    endif
+    if ((CS%id_LDv_bt > 0) .or. (associated(ADp%bt_lwd_v))) then
+      do concurrent (J=js-1:je, i=is:ie)
+        LDv_avg(i,J) = LDv_avg(i,J) - Drag_v(i,J)
+      enddo
+    endif
+    !$omp target exit data map(release: Drag_u, Drag_v)
   endif
 
   if (id_clock_calc_post > 0) call cpu_clock_end(id_clock_calc_post)
   if (id_clock_pass_post > 0) call cpu_clock_begin(id_clock_pass_post)
+  !$omp target update from(CS%ubtav, CS%vbtav, uhbtav, vhbtav)
   if (G%nonblocking_updates) then
     call complete_group_pass(CS%pass_e_anom, G%Domain)
+    !$omp target update to(e_anom)
     if (find_etaav) call start_group_pass(CS%pass_etaav, G%Domain)
     call start_group_pass(CS%pass_ubta_uhbta, G%DoMain)
   else
@@ -1987,6 +2221,7 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
   if (id_clock_calc_post > 0) call cpu_clock_begin(id_clock_calc_post)
 
   if (CS%strong_drag .and. CS%rescale_strong_drag) then
+    !$omp target update from(u_accel_bt, v_accel_bt)
     do j=js,je ; do I=is-1,ie
       if (G%mask2dCu(I,j) * av_rem_u(I,j) > 0.0) &
         u_accel_bt(I,j) = u_accel_bt(I,j) * min(bt_rem_u(I,j)**nstep / av_rem_u(I,j), 1.0)
@@ -1995,13 +2230,16 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
       if (G%mask2dCv(i,J) * av_rem_v(i,J) > 0.0) &
         v_accel_bt(i,J) = v_accel_bt(i,J) * min(bt_rem_v(i,J)**nstep / av_rem_v(i,J), 1.0)
     enddo ; enddo
+    !$omp target update to(u_accel_bt, v_accel_bt)
   endif
 
   ! Now calculate each layer's accelerations.
   call btstep_layer_accel(dt, u_accel_bt, v_accel_bt, pbce, gtot_E, gtot_W, gtot_N, gtot_S, &
                           e_anom, G, GV, CS, accel_layer_u, accel_layer_v)
+  !$omp target update from(accel_layer_u, accel_layer_v)
 
   if (apply_OBCs) then
+    !$omp target update from(u_accel_bt, v_accel_bt, ubt_wtd, vbt_wtd)
     ! Correct the accelerations at OBC velocity points, but only in the
     ! symmetric-memory computational domain, not in the wide halo regions.
     if (CS%BT_OBC%u_OBCs_on_PE) then ; do j=js,je ; do I=is-1,ie
@@ -2016,12 +2254,43 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
         do k=1,nz ; accel_layer_v(i,J,k) = v_accel_bt(i,J) ; enddo
       endif
     enddo ; enddo ; endif
+    !$omp target update to(u_accel_bt, v_accel_bt, accel_layer_u, accel_layer_v)
   endif
 
   if (id_clock_calc_post > 0) call cpu_clock_end(id_clock_calc_post)
 
   ! Calculate diagnostic quantities.
   if (query_averaging_enabled(CS%diag)) then
+    if (CS%id_PFu_bt > 0 .or. associated(ADp%bt_pgf_u)) then
+      !$omp target update from(PFu_avg)
+    endif
+    if (CS%id_PFv_bt > 0 .or. associated(ADp%bt_pgf_v)) then
+      !$omp target update from(PFv_avg)
+    endif
+    if (CS%id_Coru_bt > 0 .or. associated(ADp%bt_cor_u)) then
+      !$omp target update from(Coru_avg)
+    endif
+    if (CS%id_Corv_bt > 0 .or. associated(ADp%bt_cor_v)) then
+      !$omp target update from(Corv_avg)
+    endif
+    if (CS%id_LDu_bt > 0 .or. associated(ADp%bt_lwd_u)) then
+      !$omp target update from(LDu_avg)
+    endif
+    if (CS%id_LDv_bt > 0 .or. associated(ADp%bt_lwd_v)) then
+      !$omp target update from(LDv_avg)
+    endif
+    if (CS%id_uaccel > 0) then
+      !$omp target update from(u_accel_bt)
+    endif
+    if (CS%id_vaccel > 0) then
+      !$omp target update from(v_accel_bt)
+    endif
+    if (CS%gradual_BT_ICs .or. CS%id_ubtdt > 0 .or. CS%id_ubt > 0) then
+      !$omp target update from(ubt_wtd)
+    endif
+    if (CS%gradual_BT_ICs .or. CS%id_vbtdt > 0 .or. CS%id_vbt > 0) then
+      !$omp target update from(vbt_wtd)
+    endif
 
     if (CS%gradual_BT_ICs) then
       do j=js,je ; do I=is-1,ie ; CS%ubt_IC(I,j) = ubt_wtd(I,j) ; enddo ; enddo
@@ -2114,7 +2383,10 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
     if (CS%id_uaccel > 0) call post_data(CS%id_uaccel, u_accel_bt(IsdB:IedB,jsd:jed), CS%diag)
     if (CS%id_vaccel > 0) call post_data(CS%id_vaccel, v_accel_bt(isd:ied,JsdB:JedB), CS%diag)
 
-    if (CS%id_eta_cor > 0) call post_data(CS%id_eta_cor, CS%eta_cor, CS%diag)
+    if (CS%id_eta_cor > 0) then
+      !$omp target update from(CS%eta_cor)
+      call post_data(CS%id_eta_cor, CS%eta_cor, CS%diag)
+    endif
     if (CS%id_eta_bt > 0) call post_data(CS%id_eta_bt, eta_out, CS%diag) ! - G%Z_ref?
     if (CS%id_gtotn > 0) call post_data(CS%id_gtotn, gtot_N(isd:ied,jsd:jed), CS%diag)
     if (CS%id_gtots > 0) call post_data(CS%id_gtots, gtot_S(isd:ied,jsd:jed), CS%diag)
@@ -2258,8 +2530,35 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
     if (find_etaav) call complete_group_pass(CS%pass_etaav, G%Domain)
     call complete_group_pass(CS%pass_ubta_uhbta, G%Domain)
   endif
+  !$omp target update to(CS%ubtav, CS%vbtav, uhbtav, vhbtav)
+  if (find_etaav) then
+    !$omp target update to(etaav)
+  endif
 
   deallocate(wt_vel, wt_eta, wt_trans, wt_accel, wt_accel2)
+  !$omp target exit data map(release: eta, eta_PF, eta_IC, eta_PF_1, d_eta_PF, dyn_coef_eta)
+  !$omp target exit data map(release: eta_src)
+  if (CS%linear_wave_drag) then
+    !$omp target exit data map(release: Rayleigh_u, Rayleigh_v)
+  endif
+  !$omp target exit data map(release: u_accel_bt, v_accel_bt)
+  !$omp target exit data map(release: ubt, vbt, Cor_ref_u, Cor_ref_v)
+  !$omp target exit data map(release: uhbt, vhbt, uhbt0, vhbt0)
+  !$omp target exit data map(release: av_rem_u, av_rem_v, bt_rem_u, bt_rem_v)
+  !$omp target exit data map(release: eta_sum, eta_wtd, ubt_wtd, vbt_wtd, &
+  !$omp PFu_avg, PFv_avg, Coru_avg, Corv_avg, LDu_avg, LDv_avg, e_anom)
+  !$omp target exit data map(release: eta_out, uhbtav, vhbtav, accel_layer_u, accel_layer_v)
+  if (find_etaav) then
+    !$omp target exit data map(release: etaav)
+  endif
+  !$omp target exit data map(release: q, DCor_u, DCor_v, f_4_u, f_4_v)
+  !$omp target exit data map(release: wt_u, wt_v, Iwt_u_tot, Iwt_v_tot, ubt_Cor, vbt_Cor)
+  !$omp target exit data map(release: gtot_E, gtot_W, gtot_N, gtot_S, BT_force_u, BT_force_v)
+  if (use_BT_cont) then
+    !$omp target exit data map(release: BTCL_u, BTCL_v)
+  else
+    !$omp target exit data map(release: Datu, Datv)
+  endif
 
 end subroutine btstep
 
@@ -2490,6 +2789,8 @@ subroutine btstep_timeloop(eta, ubt, vbt, uhbt0, Datu, BTCL_u, vhbt0, Datv, BTCL
   logical :: do_hifreq_output  ! If true, output occurs every barotropic step.
   logical :: do_ave   ! If true, diagnostics are enabled on this step.
   logical :: evolving_face_areas
+  logical :: eta_is_submerged ! Whether the ordered host warning scan is needed.
+  logical :: submerged(SZIW_(CS),SZJW_(CS)) ! Wet points with eta below the bottom.
   logical :: v_first  ! If true, update the v-velocity first with the present loop iteration
   logical :: integral_BT_cont ! If true, update the barotropic continuity equation directly
                       ! from the initial condition using the time-integrated barotropic velocity.
@@ -2550,45 +2851,55 @@ subroutine btstep_timeloop(eta, ubt, vbt, uhbt0, Datu, BTCL_u, vhbt0, Datv, BTCL
     dtbt_diag = dt/(nstep+nfilter) ! Note that this is not dtbt.
   endif
 
+  !$omp target enter data map(to: wt_vel, wt_eta, wt_accel, wt_trans, wt_accel2)
+  ! These transports are local scratch, distinct from btstep's reference-flux scratch.
+  !$omp target enter data map(alloc: uhbt, vhbt, ubt_prev, vbt_prev, ubt_trans, vbt_trans, &
+  !$omp PFu, PFv, Cor_u, Cor_v, eta_pred, p_surf_dyn, ubt_int, vbt_int, uhbt_int, vhbt_int, &
+  !$omp ubt_int_prev, vbt_int_prev, uhbt_int_prev, vhbt_int_prev, cfl_ltd_vol, submerged)
+
   ! Zero out the arrays for various time-averaged quantities.
   if (find_etaav) then
-    !$OMP do
-    do j=jsvf-1,jevf+1 ; do i=isvf-1,ievf+1
+    do concurrent (j=jsvf-1:jevf+1, i=isvf-1:ievf+1)
       eta_sum(i,j) = 0.0 ; eta_wtd(i,j) = 0.0
-    enddo ; enddo
+    enddo
   else
-    !$OMP do
-    do j=jsvf-1,jevf+1 ; do i=isvf-1,ievf+1
+    do concurrent (j=jsvf-1:jevf+1, i=isvf-1:ievf+1)
       eta_wtd(i,j) = 0.0
-    enddo ; enddo
+    enddo
   endif
-  !$OMP do
-  do j=js,je ; do I=is-1,ie
+  do concurrent (j=js:je, I=is-1:ie)
     CS%ubtav(I,j) = 0.0 ; uhbtav(I,j) = 0.0
     PFu_avg(I,j) = 0.0 ; Coru_avg(I,j) = 0.0
     LDu_avg(I,j) = 0.0 ; ubt_wtd(I,j) = 0.0
-  enddo ; enddo
-  !$OMP do
-  do j=jsvf-1,jevf+1 ; do I=isvf-1,ievf
+  enddo
+
+  do concurrent (j=jsvf-1:jevf+1, I=isvf-1:ievf)
     ubt_trans(I,j) = 0.0
-  enddo ; enddo
-  !$OMP do
-  do J=js-1,je ; do i=is,ie
+  enddo
+
+  do concurrent (J=js-1:je, i=is:ie)
     CS%vbtav(i,J) = 0.0 ; vhbtav(i,J) = 0.0
     PFv_avg(i,J) = 0.0 ; Corv_avg(i,J) = 0.0
     LDv_avg(i,J) = 0.0 ; vbt_wtd(i,J) = 0.0
-  enddo ; enddo
-  !$OMP do
-  do J=jsvf-1,jevf ; do i=isvf-1,ievf+1
+  enddo
+
+  do concurrent (J=jsvf-1:jevf, i=isvf-1:ievf+1)
     vbt_trans(i,J) = 0.0
-  enddo ; enddo
+  enddo
   if (integral_BT_cont) then
-    ubt_int(:,:) = 0.0 ; uhbt_int(:,:) = 0.0
-    vbt_int(:,:) = 0.0 ; vhbt_int(:,:) = 0.0
+    do concurrent (j=CS%jsdw:CS%jedw, I=CS%isdw-1:CS%iedw)
+      ubt_int(I,j) = 0.0 ; uhbt_int(I,j) = 0.0
+    enddo
+
+    do concurrent (J=CS%jsdw-1:CS%jedw, i=CS%isdw:CS%iedw)
+      vbt_int(i,J) = 0.0 ; vhbt_int(i,J) = 0.0
+    enddo
   endif
 
-  p_surf_dyn(:,:) = 0.0
-  cfl_ltd_vol(:,:) = huge( GV%Z_to_H )
+  do concurrent (j=CS%jsdw:CS%jedw, i=CS%isdw:CS%iedw)
+    p_surf_dyn(i,j) = 0.0
+    cfl_ltd_vol(i,j) = huge( GV%Z_to_H )
+  enddo
   if (CS%bt_limit_integral_transport) then
     ! Issue warnings if there are unphysical values of the initial sea surface height or total water column mass.
     if (GV%Boussinesq) then
@@ -2629,7 +2940,21 @@ subroutine btstep_timeloop(eta, ubt, vbt, uhbt0, Datu, BTCL_u, vhbt0, Datv, BTCL
     ! Update the range of valid points, either by doing a halo update or by marching inward.
     if ((iev - stencil < ie) .or. (jev - stencil < je)) then
       if (id_clock_calc > 0) call cpu_clock_end(id_clock_calc)
+      !$omp target update from(eta, ubt, vbt)
+      if (integral_BT_cont) then
+        !$omp target update from(ubt_int, vbt_int)
+        if (CS%integral_OBCs) then
+          !$omp target update from(uhbt_int, vhbt_int)
+        endif
+      endif
       call do_group_pass(CS%pass_eta_ubt, CS%BT_Domain, clock=id_clock_pass_step)
+      !$omp target update to(eta, ubt, vbt)
+      if (integral_BT_cont) then
+        !$omp target update to(ubt_int, vbt_int)
+        if (CS%integral_OBCs) then
+          !$omp target update to(uhbt_int, vhbt_int)
+        endif
+      endif
       isv = isvf ; iev = ievf ; jsv = jsvf ; jev = jevf
       if (id_clock_calc > 0) call cpu_clock_begin(id_clock_calc)
     else
@@ -2638,28 +2963,31 @@ subroutine btstep_timeloop(eta, ubt, vbt, uhbt0, Datu, BTCL_u, vhbt0, Datv, BTCL
     endif
 
     ! Store the previous velocities for time-filtered transports and OBCs.
-    do j=jsv,jev ; do I=isv-2,iev+1
+    do concurrent (j=jsv:jev, I=isv-2:iev+1)
       ubt_prev(I,j) = ubt(I,j)
-    enddo ; enddo
-    do J=jsv-2,jev+1 ; do i=isv,iev
+    enddo
+
+    do concurrent (J=jsv-2:jev+1, i=isv:iev)
       vbt_prev(i,J) = vbt(i,J)
-    enddo ; enddo
+    enddo
 
     if (integral_BT_cont) then
-      !$OMP parallel do default(shared)
-      do j=jsv-1,jev+1 ; do I=isv-2,iev+1
+      do concurrent (j=jsv-1:jev+1, I=isv-2:iev+1)
         uhbt_int_prev(I,j) = uhbt_int(I,j)
-      enddo ; enddo
-      !$OMP parallel do default(shared)
-      do J=jsv-2,jev+1 ; do i=isv-1,iev+1
+      enddo
+
+      do concurrent (J=jsv-2:jev+1, i=isv-1:iev+1)
         vhbt_int_prev(i,J) = vhbt_int(i,J)
-      enddo ; enddo
+      enddo
     endif
 
     ! Do a predictor step update of eta
     if (evolving_face_areas) then
-      if ((n>1) .and. (mod(n-1,CS%Nonlin_cont_update_period) == 0)) &
+      if ((n>1) .and. (mod(n-1,CS%Nonlin_cont_update_period) == 0)) then
+        !$omp target update from(eta)
         call find_face_areas(Datu, Datv, G, GV, US, CS, MS, 1+iev-ie, eta)
+        !$omp target update to(Datu, Datv)
+      endif
     endif
 
     if (CS%dynamic_psurf .or. (.not.CS%BT_project_velocity)) then
@@ -2672,10 +3000,9 @@ subroutine btstep_timeloop(eta, ubt, vbt, uhbt0, Datu, BTCL_u, vhbt0, Datv, BTCL
     if (interp_eta_PF) then
       ! Interpolate the effective surface pressure in time
       wt_end = n*Instep  ! This could be (n-0.5)*Instep.
-      !$OMP parallel do default(shared)
-      do j=jsv-1,jev+1 ; do i=isv-1,iev+1
+      do concurrent (j=jsv-1:jev+1, i=isv-1:iev+1)
         eta_PF(i,j) = eta_PF_1(i,j) + wt_end*d_eta_PF(i,j)
-      enddo ; enddo
+      enddo
     endif
 
     v_first = (MOD(n+G%first_direction,2)==1)
@@ -2727,19 +3054,18 @@ subroutine btstep_timeloop(eta, ubt, vbt, uhbt0, Datu, BTCL_u, vhbt0, Datv, BTCL
         ! Only the sink is accounted for: if diverent motion occurs at the beginning of the BT cycling but the volume
         ! was due only to a +ve source being applied gradually, then the instantaneous eta could drop below the bottom.
         if (GV%Boussinesq) then
-          do j=jsv,jev ; do i=isv,iev
+          do concurrent (j=jsv:jev, i=isv:iev)
             cfl_ltd_vol(i,j) = ( CS%maxCFL_BT_cont * G%areaT(i,j) ) * &
                       max( 0., ( GV%Z_to_H*G%bathyT(i,j) + eta_IC(i,j) ) + nstep * min( 0., eta_src(i,j) ) )
-          enddo ; enddo
+          enddo
         else
-          do j=jsv,jev ; do i=isv,iev
+          do concurrent (j=jsv:jev, i=isv:iev)
             cfl_ltd_vol(i,j) = ( CS%maxCFL_BT_cont * G%areaT(i,j) ) * &
                       max( 0., eta_IC(i,j) + nstep * min( 0., eta_src(i,j) ) )
-          enddo ; enddo
+          enddo
         endif
       endif
-      !$OMP do schedule(static)
-      do j=jsv,jev ; do I=isv-1,iev
+      do concurrent (j=jsv:jev, I=isv-1:iev)
         ubt_trans(I,j) = trans_wt1*ubt(I,j) + trans_wt2*ubt_prev(I,j)
         ubt_int_prev(I,j) = ubt_int(I,j) ! Store the previous integrated velocity so it can be reset by at OBC points
         ubt_int(I,j) = ubt_int(I,j) + dtbt * ubt_trans(I,j)
@@ -2747,10 +3073,9 @@ subroutine btstep_timeloop(eta, ubt, vbt, uhbt0, Datu, BTCL_u, vhbt0, Datv, BTCL
         uhbt_int(I,j) = max( -cfl_ltd_vol(i+1,j), min( uhbt_int(I,j), cfl_ltd_vol(i,j) ) )
         ! Estimate the mass flux within a single timestep to take the filtered average.
         uhbt(I,j) = (uhbt_int(I,j) - uhbt_int_prev(I,j)) * Idtbt
-      enddo ; enddo
-      !$OMP end do nowait
-      !$OMP do schedule(static)
-      do J=jsv-1,jev ; do i=isv,iev
+      enddo
+
+      do concurrent (J=jsv-1:jev, i=isv:iev)
         vbt_trans(i,J) = trans_wt1*vbt(i,J) + trans_wt2*vbt_prev(i,J)
         vbt_int_prev(i,J) = vbt_int(i,J) ! Store the previous integrated velocity so it can be reset by at OBC points
         vbt_int(i,J) = vbt_int(i,J) + dtbt * vbt_trans(i,J)
@@ -2758,36 +3083,36 @@ subroutine btstep_timeloop(eta, ubt, vbt, uhbt0, Datu, BTCL_u, vhbt0, Datv, BTCL
         vhbt_int(i,J) = max( -cfl_ltd_vol(i,j+1), min( vhbt_int(i,J), cfl_ltd_vol(i,j) ) )
         ! Estimate the mass flux within a single timestep to take the filtered average.
         vhbt(i,J) = (vhbt_int(i,J) - vhbt_int_prev(i,J)) * Idtbt
-      enddo ; enddo
+      enddo
     elseif (use_BT_cont) then
-      !$OMP do schedule(static)
-      do j=jsv,jev ; do I=isv-1,iev
+      do concurrent (j=jsv:jev, I=isv-1:iev)
         ubt_trans(I,j) = trans_wt1*ubt(I,j) + trans_wt2*ubt_prev(I,j)
         uhbt(I,j) = find_uhbt(ubt_trans(I,j), BTCL_u(I,j)) + uhbt0(I,j)
-      enddo ; enddo
-      !$OMP end do nowait
-      !$OMP do schedule(static)
-      do J=jsv-1,jev ; do i=isv,iev
+      enddo
+
+      do concurrent (J=jsv-1:jev, i=isv:iev)
         vbt_trans(i,J) = trans_wt1*vbt(i,J) + trans_wt2*vbt_prev(i,J)
         vhbt(i,J) = find_vhbt(vbt_trans(i,J), BTCL_v(i,J)) + vhbt0(i,J)
-      enddo ; enddo
+      enddo
     else
-      !$OMP do schedule(static)
-      do j=jsv,jev ; do I=isv-1,iev
+      do concurrent (j=jsv:jev, I=isv-1:iev)
         ubt_trans(I,j) = trans_wt1*ubt(I,j) + trans_wt2*ubt_prev(I,j)
         uhbt(I,j) = Datu(I,j)*ubt_trans(I,j) + uhbt0(I,j)
-      enddo ; enddo
-      !$OMP end do nowait
-      !$OMP do schedule(static)
-      do J=jsv-1,jev ; do i=isv,iev
+      enddo
+
+      do concurrent (J=jsv-1:jev, i=isv:iev)
         vbt_trans(i,J) = trans_wt1*vbt(i,J) + trans_wt2*vbt_prev(i,J)
         vhbt(i,J) = Datv(i,J)*vbt_trans(i,J) + vhbt0(i,J)
-      enddo ; enddo
+      enddo
     endif
 
     ! This might need to be moved outside of the OMP do loop directives.
     if (CS%debug_bt) then
       write(mesg,'("BT vel update ",I0)') n
+      !$omp target update from(PFu, PFv, Cor_u, Cor_v, ubt, vbt, ubt_trans, vbt_trans, uhbt, vhbt)
+      if (integral_BT_cont) then
+        !$omp target update from(uhbt_int, vhbt_int)
+      endif
       debug_halo = 0 ; if  (CS%debug_wide_halos) debug_halo = iev - ie
       call uvchksum(trim(mesg)//" PF[uv]", PFu, PFv, CS%debug_BT_HI, haloshift=debug_halo, &
                     symmetric=.true., unscale=US%L_T_to_m_s*US%s_to_T)
@@ -2810,38 +3135,51 @@ subroutine btstep_timeloop(eta, ubt, vbt, uhbt0, Datu, BTCL_u, vhbt0, Datv, BTCL
 
     ! Apply open boundary condition considerations to revise the updated velocities and transports.
     if (CS%BT_OBC%u_OBCs_on_PE) then
-      !$OMP single
+      !$omp target update from(ubt, uhbt, ubt_trans, eta, ubt_prev)
+      if (integral_BT_cont) then
+        !$omp target update from(ubt_int, ubt_int_prev, uhbt_int, uhbt_int_prev)
+      endif
       call apply_u_velocity_OBCs(ubt, uhbt, ubt_trans, eta, SpV_col_avg, ubt_prev, BT_OBC, &
              G, MS, GV, US, CS, iev-ie, dtbt, CS%bebt, use_BT_cont, integral_BT_cont, n*dtbt, &
              Datu, BTCL_u, uhbt0, ubt_int, ubt_int_prev, uhbt_int, uhbt_int_prev)
-      !$OMP end single
+      !$omp target update to(ubt, uhbt, ubt_trans)
+      if (integral_BT_cont) then
+        !$omp target update to(ubt_int, uhbt_int)
+      endif
     endif
 
     if (CS%BT_OBC%v_OBCs_on_PE) then
-      !$OMP single
+      !$omp target update from(vbt, vhbt, vbt_trans, eta, vbt_prev)
+      if (integral_BT_cont) then
+        !$omp target update from(vbt_int, vbt_int_prev, vhbt_int, vhbt_int_prev)
+      endif
       call apply_v_velocity_OBCs(vbt, vhbt, vbt_trans, eta, SpV_col_avg, vbt_prev, BT_OBC, &
              G, MS, GV, US, CS, iev-ie, dtbt, CS%bebt, use_BT_cont, integral_BT_cont, n*dtbt, &
              Datv, BTCL_v, vhbt0, vbt_int, vbt_int_prev, vhbt_int, vhbt_int_prev)
-      !$OMP end single
+      !$omp target update to(vbt, vhbt, vbt_trans)
+      if (integral_BT_cont) then
+        !$omp target update to(vbt_int, vhbt_int)
+      endif
     endif
 
     ! Contribute to the running sums of the transports and velocities.
-    !$OMP do
-    do j=js,je ; do I=is-1,ie
+    do concurrent (j=js:je, I=is-1:ie)
       CS%ubtav(I,j) = CS%ubtav(I,j) + wt_trans(n) * ubt_trans(I,j)
       uhbtav(I,j) = uhbtav(I,j) + wt_trans(n) * uhbt(I,j)
       ubt_wtd(I,j) = ubt_wtd(I,j) + wt_vel(n) * ubt(I,j)
-    enddo ; enddo
-    !$OMP end do nowait
-    !$OMP do
-    do J=js-1,je ; do i=is,ie
+    enddo
+
+    do concurrent (J=js-1:je, i=is:ie)
       CS%vbtav(i,J) = CS%vbtav(i,J) + wt_trans(n) * vbt_trans(i,J)
       vhbtav(i,J) = vhbtav(i,J) + wt_trans(n) * vhbt(i,J)
       vbt_wtd(i,J) = vbt_wtd(i,J) + wt_vel(n) * vbt(i,J)
-    enddo ; enddo
-    !$OMP end do nowait
+    enddo
 
     if (CS%debug_bt) then
+      !$omp target update from(uhbt, vhbt)
+      if (integral_BT_cont) then
+        !$omp target update from(uhbt_int, vhbt_int)
+      endif
       call uvchksum("BT [uv]hbt just after OBC", uhbt, vhbt, CS%debug_BT_HI, haloshift=debug_halo, &
                     symmetric=.true., unscale=US%s_to_T*US%L_to_m**2*GV%H_to_m)
       if (integral_BT_cont) &
@@ -2859,8 +3197,9 @@ subroutine btstep_timeloop(eta, ubt, vbt, uhbt0, Datu, BTCL_u, vhbt0, Datv, BTCL
           eta_cor_multiplier = nstep
         endif
       endif
-      !$OMP do
-      do j=jsv,jev ; do i=isv,iev
+      eta_is_submerged = .false.
+      do concurrent (j=jsv:jev, i=isv:iev) &
+          DO_LOCALITY(local(eta_acc) reduce(.or.: eta_is_submerged))
         eta(i,j) = (eta_IC(i,j) + eta_cor_multiplier*eta_src(i,j)) + CS%IareaT_OBCmask(i,j) * &
                    ((uhbt_int(I-1,j) - uhbt_int(I,j)) + (vhbt_int(i,J-1) - vhbt_int(i,J)))
         ! eta_acc contains the magnitude of the largest term in the above expression which
@@ -2872,107 +3211,121 @@ subroutine btstep_timeloop(eta, ubt, vbt, uhbt0, Datu, BTCL_u, vhbt0, Datv, BTCL
              -G%mask2dT(i,j) * eta_acc * epsilon(eta_acc) * 2. ) &
           eta(i,j) = max( eta(i,j), -GV%Z_to_H*G%bathyT(i,j) )
         eta_wtd(i,j) = eta_wtd(i,j) + eta(i,j) * wt_eta(n)
-        if ((eta(i,j) < -GV%Z_to_H*G%bathyT(i,j)) .and. (G%mask2dT(i,j) > 0.0)) then
-          write(mesg,'(ES24.16," vs. ",ES24.16, " at ", ES12.4, ES12.4, i7, i7)') GV%H_to_m*eta(i,j), &
-               -US%Z_to_m*G%bathyT(i,j), G%geoLonT(i,j), G%geoLatT(i,j), i + G%HI%idg_offset, j + G%HI%jdg_offset
-          if (CS%bt_limit_integral_transport) &
-            call MOM_error(FATAL, "btstep: eta has dropped below bathyT: "//trim(mesg))
-        endif
-      enddo ; enddo
+        submerged(i,j) = (eta(i,j) < -GV%Z_to_H*G%bathyT(i,j)) &
+            .and. (G%mask2dT(i,j) > 0.0)
+        eta_is_submerged = eta_is_submerged .or. submerged(i,j)
+      enddo
+      if (eta_is_submerged) then
+        !$omp target update from(eta, submerged)
+        do j=jsv,jev ; do i=isv,iev
+          if (submerged(i,j)) then
+            write(mesg,'(ES24.16," vs. ",ES24.16, " at ", ES12.4, ES12.4, i7, i7)') GV%H_to_m*eta(i,j), &
+                 -US%Z_to_m*G%bathyT(i,j), G%geoLonT(i,j), G%geoLatT(i,j), i + G%HI%idg_offset, j + G%HI%jdg_offset
+            if (CS%bt_limit_integral_transport) &
+              call MOM_error(FATAL, "btstep: eta has dropped below bathyT: "//trim(mesg))
+          endif
+        enddo ; enddo
+      endif
     else
-      !$OMP do
-      do j=jsv,jev ; do i=isv,iev
+      do concurrent (j=jsv:jev, i=isv:iev)
         eta(i,j) = (eta(i,j) + eta_src(i,j)) + (dtbt * CS%IareaT_OBCmask(i,j)) * &
                    ((uhbt(I-1,j) - uhbt(I,j)) + (vhbt(i,J-1) - vhbt(i,J)))
         eta_wtd(i,j) = eta_wtd(i,j) + eta(i,j) * wt_eta(n)
-      enddo ; enddo
+      enddo
     endif
 
     if (CS%debug_bt) then
       write(mesg,'("BT step ",I0)') n
+      !$omp target update from(ubt, vbt, eta)
       call uvchksum(trim(mesg)//" [uv]bt", ubt, vbt, CS%debug_BT_HI, haloshift=debug_halo, &
                     symmetric=.true., unscale=US%L_T_to_m_s)
       call hchksum(eta, trim(mesg)//" eta", CS%debug_BT_HI, haloshift=debug_halo, unscale=GV%H_to_MKS)
     endif
 
     ! Issue warnings if there are unphysical values of the sea surface height or total water column mass.
+    eta_is_submerged = .false.
     if (GV%Boussinesq) then
-      do j=js,je ; do i=is,ie
-        if ((eta(i,j) < -GV%Z_to_H*G%bathyT(i,j)) .and. (G%mask2dT(i,j) > 0.0)) then
-          write(mesg,'(ES24.16," vs. ",ES24.16, " at ", ES12.4, ES12.4, i7, i7)') GV%H_to_m*eta(i,j), &
-               -US%Z_to_m*G%bathyT(i,j), G%geoLonT(i,j), G%geoLatT(i,j), i + G%HI%idg_offset, j + G%HI%jdg_offset
-          if (CS%bt_limit_integral_transport) &
-            call MOM_error(FATAL, "btstep: eta has dropped below bathyT: "//trim(mesg))
-          if (err_count < 2) &
-            call MOM_error(WARNING, "btstep: eta has dropped below bathyT: "//trim(mesg), all_print=.true.)
-          err_count = err_count + 1
-        endif
-      enddo ; enddo
+      do concurrent (j=js:je, i=is:ie) DO_LOCALITY(reduce(.or.: eta_is_submerged))
+        eta_is_submerged = eta_is_submerged &
+            .or. ((eta(i,j) < -GV%Z_to_H*G%bathyT(i,j)) &
+              .and. (G%mask2dT(i,j) > 0.0))
+      enddo
     else
-      do j=js,je ; do i=is,ie
-        if ((eta(i,j) < 0.0) .and. (G%mask2dT(i,j) > 0.0)) then
-          write(mesg,'(" at ", ES12.4, ES12.4, i7, i7)') &
-              G%geoLonT(i,j), G%geoLatT(i,j), i + G%HI%idg_offset, j + G%HI%jdg_offset
-          if (CS%bt_limit_integral_transport) &
-            call MOM_error(FATAL, "btstep: negative eta in a non-Boussinesq barotropic solver "//trim(mesg))
-          if (err_count < 2) &
-            call MOM_error(WARNING, "btstep: negative eta in a non-Boussinesq barotropic solver "//&
-                trim(mesg), all_print=.true.)
-          err_count = err_count + 1
-        endif
-      enddo ; enddo
+      do concurrent (j=js:je, i=is:ie) DO_LOCALITY(reduce(.or.: eta_is_submerged))
+        eta_is_submerged = eta_is_submerged &
+            .or. ((eta(i,j) < 0.0) &
+              .and. (G%mask2dT(i,j) > 0.0))
+      enddo
+    endif
+    if (eta_is_submerged) then
+      !$omp target update from(eta)
+      if (GV%Boussinesq) then
+        do j=js,je ; do i=is,ie
+          if ((eta(i,j) < -GV%Z_to_H*G%bathyT(i,j)) .and. (G%mask2dT(i,j) > 0.0)) then
+            write(mesg,'(ES24.16," vs. ",ES24.16, " at ", ES12.4, ES12.4, i7, i7)') GV%H_to_m*eta(i,j), &
+                 -US%Z_to_m*G%bathyT(i,j), G%geoLonT(i,j), G%geoLatT(i,j), i + G%HI%idg_offset, j + G%HI%jdg_offset
+            if (CS%bt_limit_integral_transport) &
+              call MOM_error(FATAL, "btstep: eta has dropped below bathyT: "//trim(mesg))
+            if (err_count < 2) &
+              call MOM_error(WARNING, "btstep: eta has dropped below bathyT: "//trim(mesg), all_print=.true.)
+            err_count = err_count + 1
+          endif
+        enddo ; enddo
+      else
+        do j=js,je ; do i=is,ie
+          if ((eta(i,j) < 0.0) .and. (G%mask2dT(i,j) > 0.0)) then
+            write(mesg,'(" at ", ES12.4, ES12.4, i7, i7)') &
+                G%geoLonT(i,j), G%geoLatT(i,j), i + G%HI%idg_offset, j + G%HI%jdg_offset
+            if (CS%bt_limit_integral_transport) &
+              call MOM_error(FATAL, "btstep: negative eta in a non-Boussinesq barotropic solver "//trim(mesg))
+            if (err_count < 2) &
+              call MOM_error(WARNING, "btstep: negative eta in a non-Boussinesq barotropic solver "//&
+                  trim(mesg), all_print=.true.)
+            err_count = err_count + 1
+          endif
+        enddo ; enddo
+      endif
     endif
 
     ! Accumulate some diagnostics of time-averaged barotropic accelerations.
     if (do_ave) then
       if ((CS%id_PFu_bt > 0) .or. associated(ADp%bt_pgf_u)) then
-        !$OMP do
-        do j=js,je ; do I=is-1,ie
+        do concurrent (j=js:je, I=is-1:ie)
           PFu_avg(I,j)  = PFu_avg(I,j) + wt_accel2(n) * PFu(I,j)
-        enddo ; enddo
-        !$OMP end do nowait
+        enddo
       endif
       if ((CS%id_PFv_bt > 0) .or. associated(ADp%bt_pgf_v)) then
-        !$OMP do
-        do J=js-1,je ; do i=is,ie
+        do concurrent (J=js-1:je, i=is:ie)
           PFv_avg(i,J)  = PFv_avg(i,J) + wt_accel2(n) * PFv(i,J)
-        enddo ; enddo
-        !$OMP end do nowait
+        enddo
       endif
       if ((CS%id_Coru_bt > 0) .or. associated(ADp%bt_cor_u)) then
-        !$OMP do
-        do j=js,je ; do I=is-1,ie
+        do concurrent (j=js:je, I=is-1:ie)
           Coru_avg(I,j) = Coru_avg(I,j) + wt_accel2(n) * Cor_u(I,j)
-        enddo ; enddo
-        !$OMP end do nowait
+        enddo
       endif
       if ((CS%id_Corv_bt > 0) .or. associated(ADp%bt_cor_v)) then
-        !$OMP do
-        do J=js-1,je ; do i=is,ie
+        do concurrent (J=js-1:je, i=is:ie)
           Corv_avg(i,J) = Corv_avg(i,J) + wt_accel2(n) * Cor_v(i,J)
-        enddo ; enddo
-        !$OMP end do nowait
+        enddo
       endif
 
       if (CS%linear_wave_drag) then
         if ((CS%id_LDu_bt > 0) .or. (associated(ADp%bt_lwd_u))) then
-          !$OMP do
-          do j=js,je ; do I=is-1,ie
+          do concurrent (j=js:je, I=is-1:ie)
             LDu_avg(I,j) = LDu_avg(I,j) - wt_accel2(n) * (ubt(I,j) * Rayleigh_u(I,j))
-          enddo ; enddo
-          !$OMP end do nowait
+          enddo
         endif
         if ((CS%id_LDv_bt > 0) .or. (associated(ADp%bt_lwd_v))) then
-          !$OMP do
-          do J=js-1,je ; do i=is,ie
+          do concurrent (J=js-1:je, i=is:ie)
             LDv_avg(i,J) = LDv_avg(i,J) - wt_accel2(n) * (vbt(i,J) * Rayleigh_v(i,J))
-          enddo ; enddo
-          !$OMP end do nowait
+          enddo
         endif
       endif
     endif
 
     if (do_hifreq_output) then
+      !$omp target update from(ubt, vbt, eta, eta_pred, eta_PF, uhbt, vhbt)
       ! Note that this compresses the time so that all of the timesteps, including those in the
       ! extra timesteps for filtering, fit within dt.
       time_step_end = time_bt_start + real_to_time(n*dtbt_diag, unscale=US%T_to_s)
@@ -3005,6 +3358,11 @@ subroutine btstep_timeloop(eta, ubt, vbt, uhbt0, Datu, BTCL_u, vhbt0, Datv, BTCL
 
   ! Reset the time information in the diag type.
   if (do_hifreq_output) call enable_averaging(time_int_in, time_end_in, CS%diag)
+
+  !$omp target exit data map(release: wt_vel, wt_eta, wt_accel, wt_trans, wt_accel2)
+  !$omp target exit data map(release: uhbt, vhbt, ubt_prev, vbt_prev, ubt_trans, vbt_trans, &
+  !$omp PFu, PFv, Cor_u, Cor_v, eta_pred, p_surf_dyn, ubt_int, vbt_int, uhbt_int, vhbt_int, &
+  !$omp ubt_int_prev, vbt_int_prev, uhbt_int_prev, vhbt_int_prev, cfl_ltd_vol, submerged)
 
 end subroutine btstep_timeloop
 
@@ -3041,35 +3399,33 @@ subroutine btstep_find_Cor(q, DCor_u, DCor_v, f_4_u, f_4_v, isvf, ievf, jsvf, je
   integer :: i, j
 
   if (CS%Sadourny) then
-    !$OMP parallel do default(shared)
-    do J=jsvf-1,jevf ; do i=isvf-1,ievf+1
+    do concurrent (J=jsvf-1:jevf, i=isvf-1:ievf+1)
       f_4_v(1,i,J) = CS%OBCmask_v(i,J) * DCor_u(I-1,j) * q(I-1,J)
       f_4_v(2,i,J) = CS%OBCmask_v(i,J) * DCor_u(I,j) * q(I,J)
       f_4_v(4,i,J) = CS%OBCmask_v(i,J) * DCor_u(I,j+1) * q(I,J)
       f_4_v(3,i,J) = CS%OBCmask_v(i,J) * DCor_u(I-1,j+1) * q(I-1,J)
-    enddo ; enddo
-    !$OMP parallel do default(shared)
-    do j=jsvf-1,jevf+1 ; do I=isvf-1,ievf
+    enddo
+
+    do concurrent (j=jsvf-1:jevf+1, I=isvf-1:ievf)
       f_4_u(4,I,j) = CS%OBCmask_u(I,j) * DCor_v(i+1,J) * q(I,J)
       f_4_u(3,I,j) = CS%OBCmask_u(I,j) * DCor_v(i,J) * q(I,J)
       f_4_u(1,I,j) = CS%OBCmask_u(I,j) * DCor_v(i,J-1) * q(I,J-1)
       f_4_u(2,I,j) = CS%OBCmask_u(I,j) * DCor_v(i+1,J-1) * q(I,J-1)
-    enddo ; enddo
+    enddo
   else  !### if (CS%answer_date < 20250601) then  ! Uncomment this later.
-    !$OMP parallel do default(shared)
-    do J=jsvf-1,jevf ; do i=isvf-1,ievf+1
+    do concurrent (J=jsvf-1:jevf, i=isvf-1:ievf+1)
       f_4_v(1,i,J) = CS%OBCmask_v(i,J) * DCor_u(I-1,j) * ((q(I,J) + q(I-1,J-1)) + q(I-1,J)) / 3.0
       f_4_v(2,i,J) = CS%OBCmask_v(i,J) * DCor_u(I,j) * (q(I,J) + (q(I-1,J) + q(I,J-1))) / 3.0
       f_4_v(4,i,J) = CS%OBCmask_v(i,J) * DCor_u(I,j+1) * (q(I,J) + (q(I-1,J) + q(I,J+1))) / 3.0
       f_4_v(3,i,J) = CS%OBCmask_v(i,J) * DCor_u(I-1,j+1) * ((q(I,J) + q(I-1,J+1)) + q(I-1,J)) / 3.0
-    enddo ; enddo
-    !$OMP parallel do default(shared)
-    do j=jsvf-1,jevf+1 ; do I=isvf-1,ievf
+    enddo
+
+    do concurrent (j=jsvf-1:jevf+1, I=isvf-1:ievf)
       f_4_u(4,I,j) = CS%OBCmask_u(I,j) * DCor_v(i+1,J) * (q(I,J) + (q(I+1,J) + q(I,J-1))) / 3.0
       f_4_u(3,I,j) = CS%OBCmask_u(I,j) * DCor_v(i,J) * (q(I,J) + (q(I-1,J) + q(I,J-1))) / 3.0
       f_4_u(1,I,j) = CS%OBCmask_u(I,j) * DCor_v(i,J-1) * ((q(I,J) + q(I-1,J-1)) + q(I,J-1)) / 3.0
       f_4_u(2,I,j) = CS%OBCmask_u(I,j) * DCor_v(i+1,J-1) * ((q(I,J) + q(I+1,J-1)) + q(I,J-1)) / 3.0
-    enddo ; enddo
+    enddo
   ! else
   !   C1_3 = 1.0 / 3.0
   !   !$OMP parallel do default(shared)
@@ -3106,7 +3462,7 @@ subroutine truncate_velocities(ubt, vbt, dt, G, CS, isv, iev, jsv, jev)
   integer :: i, j
 
   if (CS%clip_velocity) then
-    do j=jsv,jev ; do I=isv-1,iev
+    do concurrent (j=jsv:jev, I=isv-1:iev)
       if ((ubt(I,j) * (dt * G%dy_Cu(I,j))) * G%IareaT(i+1,j) < -CS%CFL_trunc) then
         ! Add some error reporting later.
         ubt(I,j) = (-0.95*CS%CFL_trunc) * (G%areaT(i+1,j) / (dt * G%dy_Cu(I,j)))
@@ -3114,8 +3470,9 @@ subroutine truncate_velocities(ubt, vbt, dt, G, CS, isv, iev, jsv, jev)
         ! Add some error reporting later.
         ubt(I,j) = (0.95*CS%CFL_trunc) * (G%areaT(i,j) / (dt * G%dy_Cu(I,j)))
       endif
-    enddo ; enddo
-    do J=jsv-1,jev ; do i=isv,iev
+    enddo
+
+    do concurrent (J=jsv-1:jev, i=isv:iev)
       if ((vbt(i,J) * (dt * G%dx_Cv(i,J))) * G%IareaT(i,j+1) < -CS%CFL_trunc) then
         ! Add some error reporting later.
         vbt(i,J) = (-0.9*CS%CFL_trunc) * (G%areaT(i,j+1) / (dt * G%dx_Cv(i,J)))
@@ -3123,7 +3480,7 @@ subroutine truncate_velocities(ubt, vbt, dt, G, CS, isv, iev, jsv, jev)
         ! Add some error reporting later.
         vbt(i,J) = (0.9*CS%CFL_trunc) * (G%areaT(i,j) / (dt * G%dx_Cv(i,J)))
       endif
-    enddo ; enddo
+    enddo
   endif
 
 end subroutine truncate_velocities
@@ -3193,47 +3550,41 @@ subroutine btloop_eta_predictor(n, dtbt, ubt, vbt, eta, ubt_int, vbt_int, uhbt, 
 
   integer :: i, j
 
-  !$OMP parallel default(shared)
   if (integral_BT_cont) then
-    !$OMP do
-    do j=jsv-1,jev+1 ; do I=isv-2,iev+1
+    do concurrent (j=jsv-1:jev+1, I=isv-2:iev+1)
       uhbt_int(I,j) = find_uhbt(ubt_int(I,j) + dtbt*ubt(I,j), BTCL_u(I,j)) + n*dtbt*uhbt0(I,j)
-    enddo ; enddo
-    !$OMP end do nowait
-    !$OMP do
-    do J=jsv-2,jev+1 ; do i=isv-1,iev+1
+    enddo
+
+    do concurrent (J=jsv-2:jev+1, i=isv-1:iev+1)
       vhbt_int(i,J) = find_vhbt(vbt_int(i,J) + dtbt*vbt(i,J), BTCL_v(i,J)) + n*dtbt*vhbt0(i,J)
-    enddo ; enddo
-    !$OMP do
-    do j=jsv-1,jev+1 ; do i=isv-1,iev+1
+    enddo
+
+    do concurrent (j=jsv-1:jev+1, i=isv-1:iev+1)
       eta_pred(i,j) = (eta_IC(i,j) + n*eta_src(i,j)) + CS%IareaT_OBCmask(i,j) * &
                  ((uhbt_int(I-1,j) - uhbt_int(I,j)) + (vhbt_int(i,J-1) - vhbt_int(i,J)))
-    enddo ; enddo
+    enddo
   elseif (use_BT_cont) then
-    !$OMP do
-    do j=jsv-1,jev+1 ; do I=isv-2,iev+1
+    do concurrent (j=jsv-1:jev+1, I=isv-2:iev+1)
       uhbt(I,j) = find_uhbt(ubt(I,j), BTCL_u(I,j)) + uhbt0(I,j)
-    enddo ; enddo
-    !$OMP do
-    do J=jsv-2,jev+1 ; do i=isv-1,iev+1
+    enddo
+
+    do concurrent (J=jsv-2:jev+1, i=isv-1:iev+1)
       vhbt(i,J) = find_vhbt(vbt(i,J), BTCL_v(i,J)) + vhbt0(i,J)
-    enddo ; enddo
-    !$OMP do
-    do j=jsv-1,jev+1 ; do i=isv-1,iev+1
+    enddo
+
+    do concurrent (j=jsv-1:jev+1, i=isv-1:iev+1)
       eta_pred(i,j) = (eta(i,j) + eta_src(i,j)) + (dtbt * CS%IareaT_OBCmask(i,j)) * &
                  ((uhbt(I-1,j) - uhbt(I,j)) + (vhbt(i,J-1) - vhbt(i,J)))
-    enddo ; enddo
+    enddo
   else
-    !$OMP do
-    do j=jsv-1,jev+1 ; do i=isv-1,iev+1
+    do concurrent (j=jsv-1:jev+1, i=isv-1:iev+1)
       eta_pred(i,j) = (eta(i,j) + eta_src(i,j)) + (dtbt * CS%IareaT_OBCmask(i,j)) * &
           (((Datu(I-1,j)*ubt(I-1,j) + uhbt0(I-1,j)) - &
             (Datu(I,j)*ubt(I,j) + uhbt0(I,j))) + &
            ((Datv(i,J-1)*vbt(i,J-1) + vhbt0(i,J-1)) - &
             (Datv(i,J)*vbt(i,J) + vhbt0(i,J))))
-    enddo ; enddo
+    enddo
   endif
-  !$OMP end parallel
 
 end subroutine btloop_eta_predictor
 
@@ -3299,28 +3650,22 @@ subroutine btloop_find_PF(PFu, PFv, isv, iev, jsv, jev, eta_PF_BT, eta_PF, &
     is_v = isv ; ie_v = iev ; js_u = jsv-1 ; je_u = jev+1
   endif
 
-  !$OMP do schedule(static)
-  do j=js_u,je_u ; do I=isv-1,iev
+  do concurrent (j=js_u:je_u, I=isv-1:iev)
     PFu(I,j) = (((eta_PF_BT(i,j)-eta_PF(i,j))*gtot_E(i,j)) - &
                 ((eta_PF_BT(i+1,j)-eta_PF(i+1,j))*gtot_W(i+1,j))) * &
                 dgeo_de * CS%IdxCu(I,j)
-  enddo ; enddo
-  !$OMP end do nowait
+  enddo
 
-  !$OMP do schedule(static)
-  do J=jsv-1,jev ; do i=is_v,ie_v
+  do concurrent (J=jsv-1:jev, i=is_v:ie_v)
     PFv(i,J) = (((eta_PF_BT(i,j)-eta_PF(i,j))*gtot_N(i,j)) - &
                 ((eta_PF_BT(i,j+1)-eta_PF(i,j+1))*gtot_S(i,j+1))) * &
                 dgeo_de * CS%IdyCv(i,J)
-  enddo ; enddo
-  !$OMP end do nowait
+  enddo
 
   if (find_etaav .and. (abs(wt_accel2_n) > 0.0)) then
-    !$OMP do
-    do j=G%jsc,G%jec ; do i=G%isc,G%iec
+    do concurrent (j=G%jsc:G%jec, i=G%isc:G%iec)
       eta_sum(i,j) = eta_sum(i,j) + wt_accel2_n * eta_PF_BT(i,j)
-    enddo ; enddo
-    !$OMP end do nowait
+    enddo
   endif
 
 end subroutine btloop_find_PF
@@ -3364,21 +3709,17 @@ subroutine btloop_add_dyn_PF(PFu, PFv, eta_pred, eta, dyn_coef_eta, p_surf_dyn, 
   endif
 
   ! Use the change in eta to estimate the flow divergence and dynamic pressure.
-  !$OMP do
-  do j=jsv-1,jev+1 ; do i=isv-1,iev+1
+  do concurrent (j=jsv-1:jev+1, i=isv-1:iev+1)
     p_surf_dyn(i,j) = dyn_coef_eta(i,j) * (eta_pred(i,j) - eta(i,j))
-  enddo ; enddo
+  enddo
 
-  !$OMP do schedule(static)
-  do j=js_u,je_u ; do I=isv-1,iev
+  do concurrent (j=js_u:je_u, I=isv-1:iev)
     PFu(I,j) = PFu(I,j) + (p_surf_dyn(i,j) - p_surf_dyn(i+1,j)) * CS%IdxCu(I,j)
-  enddo ; enddo
-  !$OMP end do nowait
-  !$OMP do schedule(static)
-  do J=jsv-1,jev ; do i=is_v,ie_v
+  enddo
+
+  do concurrent (J=jsv-1:jev, i=is_v:ie_v)
     PFv(i,J) = PFv(i,J) + (p_surf_dyn(i,j) - p_surf_dyn(i,j+1)) * CS%IdyCv(i,J)
-  enddo ; enddo
-  !$OMP end do nowait
+  enddo
 
 end subroutine btloop_add_dyn_PF
 
@@ -3435,46 +3776,40 @@ subroutine btloop_update_v(dtbt, ubt, vbt, v_accel_bt, &
   ! Local variables
   logical :: use_bracket_bug
   integer :: i, j
+  real :: vel_underflow ! A velocity that is small enough to zero out [L T-1 ~> m s-1].
 
   use_bracket_bug = .false. ; if (present(Cor_bracket_bug)) use_bracket_bug = Cor_bracket_bug
+  vel_underflow = CS%vel_underflow
 
   ! The bracket bug only applies if v is second, use ioff to check.
   if (use_bracket_bug) then
-   !$OMP do schedule(static)
-   do J=Js_v,Je_v ; do i=is_v,ie_v
+   do concurrent (J=Js_v:Je_v, i=is_v:ie_v)
      Cor_v(i,J) = -1.0*(((f_4_v(1,i,J) * ubt(I-1,j)) + (f_4_v(2,i,J) * ubt(I,j))) + &
              ((f_4_v(4,i,J) * ubt(I,j+1)) + (f_4_v(3,i,J) * ubt(I-1,j+1)))) - Cor_ref_v(i,J)
-   enddo ; enddo
-   !$OMP end do nowait
+   enddo
   else
-   !$OMP do schedule(static)
-   do J=Js_v,Je_v ; do i=is_v,ie_v
+   do concurrent (J=Js_v:Je_v, i=is_v:ie_v)
      Cor_v(i,J) = -1.0*(((f_4_v(1,i,J) * ubt(I-1,j)) + (f_4_v(4,i,J) * ubt(I,j+1))) + &
              ((f_4_v(2,i,J) * ubt(I,j)) + (f_4_v(3,i,J) * ubt(I-1,j+1)))) - Cor_ref_v(i,J)
-   enddo ; enddo
-   !$OMP end do nowait
+   enddo
   endif
 
-  !$OMP do schedule(static)
   ! This updates the v-velocity, except at OBC points.
-  do J=Js_v,Je_v ; do i=is_v,ie_v
+  do concurrent (J=Js_v:Je_v, i=is_v:ie_v)
     vbt(i,J) = bt_rem_v(i,J) * (vbt(i,J) + &
          dtbt * ((BT_force_v(i,J) + Cor_v(i,J)) + PFv(i,J)))
-    if (abs(vbt(i,J)) < CS%vel_underflow) vbt(i,J) = 0.0
-  enddo ; enddo
-  !$OMP end do nowait
+    if (abs(vbt(i,J)) < vel_underflow) vbt(i,J) = 0.0
+  enddo
 
   if (CS%linear_wave_drag) then
-    !$OMP do schedule(static)
-    do J=Js_v,Je_v ; do i=is_v,ie_v
+    do concurrent (J=Js_v:Je_v, i=is_v:ie_v)
       v_accel_bt(i,J) = v_accel_bt(i,J) + wt_accel_n * &
           ((Cor_v(i,J) + PFv(i,J)) - vbt(i,J)*Rayleigh_v(i,J))
-    enddo ; enddo
+    enddo
   else
-    !$OMP do schedule(static)
-    do J=Js_v,Je_v ; do i=is_v,ie_v
+    do concurrent (J=Js_v:Je_v, i=is_v:ie_v)
       v_accel_bt(i,J) = v_accel_bt(i,J) + wt_accel_n * (Cor_v(i,J) + PFv(i,J))
-    enddo ; enddo
+    enddo
   endif
 
 end subroutine btloop_update_v
@@ -3529,32 +3864,29 @@ subroutine btloop_update_u(dtbt, ubt, vbt, u_accel_bt, &
 
   ! Local variables
   integer :: i, j
+  real :: vel_underflow ! A velocity that is small enough to zero out [L T-1 ~> m s-1].
 
-  !$OMP do schedule(static)
-  do j=js_u,je_u ; do I=Is_u,Ie_u
+  vel_underflow = CS%vel_underflow
+
+  do concurrent (j=js_u:je_u, I=Is_u:Ie_u)
     Cor_u(I,j) = (((f_4_u(4,I,j) * vbt(i+1,J)) + (f_4_u(1,I,j) * vbt(i,J-1))) + &
                   ((f_4_u(3,I,j) * vbt(i,J)) + (f_4_u(2,I,j) * vbt(i+1,J-1)))) - &
                  Cor_ref_u(I,j)
 
     ubt(I,j) = bt_rem_u(I,j) * (ubt(I,j) + &
          dtbt * ((BT_force_u(I,j) + Cor_u(I,j)) + PFu(I,j)))
-    if (abs(ubt(I,j)) < CS%vel_underflow) ubt(I,j) = 0.0
-  enddo ; enddo
-  !$OMP end do nowait
+    if (abs(ubt(I,j)) < vel_underflow) ubt(I,j) = 0.0
+  enddo
 
   if (CS%linear_wave_drag) then
-    !$OMP do schedule(static)
-    do j=js_u,je_u ; do I=Is_u,Ie_u
+    do concurrent (j=js_u:je_u, I=Is_u:Ie_u)
       u_accel_bt(I,j) = u_accel_bt(I,j) + wt_accel_n * &
           ((Cor_u(I,j) + PFu(I,j)) - ubt(I,j)*Rayleigh_u(I,j))
-    enddo ; enddo
-    !$OMP end do nowait
+    enddo
   else
-    !$OMP do schedule(static)
-    do j=js_u,je_u ; do I=Is_u,Ie_u
+    do concurrent (j=js_u:je_u, I=Is_u:Ie_u)
       u_accel_bt(I,j) = u_accel_bt(I,j) + wt_accel_n * (Cor_u(I,j) + PFu(I,j))
-    enddo ; enddo
-    !$OMP end do nowait
+    enddo
   endif
 
 end subroutine btloop_update_u
@@ -3578,28 +3910,42 @@ subroutine btstep_ubt_from_layer(U_in, V_in, wt_u, wt_v, ubt, vbt,  G, GV, CS)
 
   ! Local variables
   integer :: i, j, k, is, ie, js, je, nz
+  real :: vel_underflow ! A velocity that is small enough to zero out [L T-1 ~> m s-1].
 
   is = G%isc ; ie = G%iec ; js = G%jsc ; je = G%jec ; nz = GV%ke
+  vel_underflow = CS%vel_underflow
 
-  ubt(:,:) = 0.0 ; vbt(:,:) = 0.0
+  do concurrent (j=CS%jsdw:CS%jedw, i=CS%isdw-1:CS%iedw)
+    ubt(i,j) = 0.0
+  enddo
 
-  !$OMP parallel do default(shared)
-  do j=js,je ; do k=1,nz ; do I=is-1,ie
-    ubt(I,j) = ubt(I,j) + wt_u(I,j,k) * U_in(I,j,k)
-  enddo ; enddo ; enddo
-  !$OMP parallel do default(shared)
-  do J=js-1,je ; do k=1,nz ; do i=is,ie
-    vbt(i,J) = vbt(i,J) + wt_v(i,J,k) * V_in(i,J,k)
-  enddo ; enddo ;  enddo
+  do concurrent (j=CS%jsdw-1:CS%jedw, i=CS%isdw:CS%iedw)
+    vbt(i,j) = 0.0
+  enddo
 
-  !$OMP parallel do default(shared)
-  do j=js,je ; do I=is-1,ie
-    if (abs(ubt(I,j)) < CS%vel_underflow) ubt(I,j) = 0.0
-  enddo ; enddo
-  !$OMP parallel do default(shared)
-  do J=js-1,je ; do i=is,ie
-    if (abs(vbt(i,J)) < CS%vel_underflow) vbt(i,J) = 0.0
-  enddo ; enddo
+  do concurrent (j=js:je) DO_LOCALITY(local(k))
+    do k=1,nz
+      do concurrent (I=is-1:ie)
+        ubt(I,j) = ubt(I,j) + wt_u(I,j,k) * U_in(I,j,k)
+      enddo
+    enddo
+
+    do concurrent (I=is-1:ie)
+      if (abs(ubt(I,j)) < vel_underflow) ubt(I,j) = 0.0
+    enddo
+  enddo
+
+  do concurrent (J=js-1:je) DO_LOCALITY(local(k))
+    do k=1,nz
+      do concurrent (i=is:ie)
+        vbt(i,J) = vbt(i,J) + wt_v(i,J,k) * V_in(i,J,k)
+      enddo
+    enddo
+
+    do concurrent (i=is:ie)
+      if (abs(vbt(i,J)) < vel_underflow) vbt(i,J) = 0.0
+    enddo
+  enddo
 
 end subroutine btstep_ubt_from_layer
 
@@ -3661,20 +4007,18 @@ subroutine btstep_layer_accel(dt, u_accel_bt, v_accel_bt, pbce, gtot_E, gtot_W, 
   accel_underflow = CS%vel_underflow * Idt
 
   ! Now calculate each layer's accelerations.
-  !$OMP parallel do default(shared)
-  do k=1,nz
-    do j=js,je ; do I=is-1,ie
-      accel_layer_u(I,j,k) = (u_accel_bt(I,j) - &
-           (((pbce(i+1,j,k) - gtot_W(i+1,j)) * e_anom(i+1,j)) - &
-            ((pbce(i,j,k) - gtot_E(i,j)) * e_anom(i,j))) * CS%IdxCu(I,j) )
-      if (abs(accel_layer_u(I,j,k)) < accel_underflow) accel_layer_u(I,j,k) = 0.0
-    enddo ; enddo
-    do J=js-1,je ; do i=is,ie
-      accel_layer_v(i,J,k) = (v_accel_bt(i,J) - &
-           (((pbce(i,j+1,k) - gtot_S(i,j+1)) * e_anom(i,j+1)) - &
-            ((pbce(i,j,k) - gtot_N(i,j)) * e_anom(i,j))) * CS%IdyCv(i,J) )
-      if (abs(accel_layer_v(i,J,k)) < accel_underflow) accel_layer_v(i,J,k) = 0.0
-    enddo ; enddo
+  do concurrent (k=1:nz, j=js:je, I=is-1:ie)
+    accel_layer_u(I,j,k) = (u_accel_bt(I,j) - &
+         (((pbce(i+1,j,k) - gtot_W(i+1,j)) * e_anom(i+1,j)) - &
+           ((pbce(i,j,k) - gtot_E(i,j)) * e_anom(i,j))) * CS%IdxCu(I,j) )
+    if (abs(accel_layer_u(I,j,k)) < accel_underflow) accel_layer_u(I,j,k) = 0.0
+  enddo
+
+  do concurrent (k=1:nz, J=js-1:je, i=is:ie)
+    accel_layer_v(i,J,k) = (v_accel_bt(i,J) - &
+         (((pbce(i,j+1,k) - gtot_S(i,j+1)) * e_anom(i,j+1)) - &
+           ((pbce(i,j,k) - gtot_N(i,j)) * e_anom(i,j))) * CS%IdyCv(i,J) )
+    if (abs(accel_layer_v(i,J,k)) < accel_underflow) accel_layer_v(i,J,k) = 0.0
   enddo
 
 end subroutine btstep_layer_accel
@@ -4786,13 +5130,15 @@ subroutine btcalc(h, G, GV, CS, h_u, h_v, may_use_default, OBC)
                     scalar_pair=.true.)
     call hchksum(h, "btcalc h", G%HI, haloshift=1, unscale=GV%H_to_MKS)
   endif
+  ! Publish the completed host layer fractions to their owner mapping.
+  !$omp target update to(CS%frhatu, CS%frhatv)
 
 end subroutine btcalc
 
 !> The function find_uhbt determines the zonal transport for a given velocity, or with
 !! INTEGRAL_BT_CONT=True it determines the time-integrated zonal transport for a given
 !! time-integrated velocity.
-function find_uhbt(u, BTC) result(uhbt)
+pure function find_uhbt(u, BTC) result(uhbt)
   real, intent(in) :: u    !< The local zonal velocity [L T-1 ~> m s-1] or time integrated velocity [L ~> m]
   type(local_BT_cont_u_type), intent(in) :: BTC !< A structure containing various fields that
                            !! allow the barotropic transports to be calculated consistently
@@ -4817,7 +5163,7 @@ end function find_uhbt
 
 !> The function find_duhbt_du determines the marginal zonal face area for a given velocity, or
 !! with INTEGRAL_BT_CONT=True for a given time-integrated velocity.
-function find_duhbt_du(u, BTC) result(duhbt_du)
+pure function find_duhbt_du(u, BTC) result(duhbt_du)
   real, intent(in) :: u    !< The local zonal velocity [L T-1 ~> m s-1] or time integrated velocity [L ~> m]
   type(local_BT_cont_u_type), intent(in) :: BTC !< A structure containing various fields that
                            !! allow the barotropic transports to be calculated consistently
@@ -4926,7 +5272,7 @@ end function uhbt_to_ubt
 !> The function find_vhbt determines the meridional transport for a given velocity, or with
 !! INTEGRAL_BT_CONT=True it determines the time-integrated meridional transport for a given
 !! time-integrated velocity.
-function find_vhbt(v, BTC) result(vhbt)
+pure function find_vhbt(v, BTC) result(vhbt)
   real, intent(in) :: v    !< The local meridional velocity [L T-1 ~> m s-1] or time integrated velocity [L ~> m]
   type(local_BT_cont_v_type), intent(in) :: BTC !< A structure containing various fields that
                            !! allow the barotropic transports to be calculated consistently
@@ -4950,7 +5296,7 @@ end function find_vhbt
 
 !> The function find_dvhbt_dv determines the marginal meridional face area for a given velocity, or
 !! with INTEGRAL_BT_CONT=True for a given time-integrated velocity.
-function find_dvhbt_dv(v, BTC) result(dvhbt_dv)
+pure function find_dvhbt_dv(v, BTC) result(dvhbt_dv)
   real, intent(in) :: v    !< The local meridional velocity [L T-1 ~> m s-1] or time integrated velocity [L ~> m]
   type(local_BT_cont_v_type), intent(in) :: BTC !< A structure containing various fields that
                            !! allow the barotropic transports to be calculated consistently
@@ -5442,8 +5788,7 @@ subroutine bt_mass_source(h, eta, set_cor, G, GV, CS)
   type(barotropic_CS),                intent(inout) :: CS    !< Barotropic control structure
 
   ! Local variables
-  real :: h_tot(SZI_(G))      ! The sum of the layer thicknesses [H ~> m or kg m-2].
-  real :: eta_h(SZI_(G))      ! The free surface height determined from
+  real :: eta_h(SZI_(G),SZJ_(G)) ! The free surface height determined from
                               ! the sum of the layer thicknesses [H ~> m or kg m-2].
   real :: d_eta               ! The difference between estimates of the total
                               ! thicknesses [H ~> m or kg m-2].
@@ -5456,31 +5801,36 @@ subroutine bt_mass_source(h, eta, set_cor, G, GV, CS)
 
   is = G%isc ; ie = G%iec ; js = G%jsc ; je = G%jec ; nz = GV%ke
 
-  !$OMP parallel do default(shared) private(eta_h,h_tot,d_eta)
-  do j=js,je
-    do i=is,ie ; h_tot(i) = h(i,j,1) ; enddo
+  !$omp target data map(alloc: eta_h)
+  do concurrent (j=js:je) DO_LOCALITY(local(k))
     if (GV%Boussinesq) then
-      do i=is,ie ; eta_h(i) = h(i,j,1) - G%bathyT(i,j)*GV%Z_to_H ; enddo
+      do concurrent (i=is:ie)
+        eta_h(i,j) = h(i,j,1) - G%bathyT(i,j)*GV%Z_to_H
+      enddo
     else
-      do i=is,ie ; eta_h(i) = h(i,j,1) ; enddo
+      do concurrent (i=is:ie)
+        eta_h(i,j) = h(i,j,1)
+      enddo
     endif
-    do k=2,nz ; do i=is,ie
-      eta_h(i) = eta_h(i) + h(i,j,k)
-      h_tot(i) = h_tot(i) + h(i,j,k)
-    enddo ; enddo
+    do k=2,nz
+      do concurrent (i=is:ie)
+        eta_h(i,j) = eta_h(i,j) + h(i,j,k)
+      enddo
+    enddo
 
     if (set_cor) then
-      do i=is,ie
-        d_eta = eta_h(i) - eta(i,j)
+      do concurrent (i=is:ie) DO_LOCALITY(local(d_eta))
+        d_eta = eta_h(i,j) - eta(i,j)
         CS%eta_cor(i,j) = d_eta
       enddo
     else
-      do i=is,ie
-        d_eta = eta_h(i) - eta(i,j)
+      do concurrent (i=is:ie) DO_LOCALITY(local(d_eta))
+        d_eta = eta_h(i,j) - eta(i,j)
         CS%eta_cor(i,j) = CS%eta_cor(i,j) + d_eta
       enddo
     endif
   enddo
+  !$omp end target data
 
 end subroutine bt_mass_source
 
@@ -6428,6 +6778,10 @@ subroutine barotropic_init(u, v, h, Time, G, GV, US, param_file, diag, CS, &
   if (CS%id_frhatu1 > 0) allocate(CS%frhatu1(IsdB:IedB,jsd:jed,nz), source=0.)
   if (CS%id_frhatv1 > 0) allocate(CS%frhatv1(isd:ied,JsdB:JedB,nz), source=0.)
 
+  ! Refresh the initialized container before attaching its resident components.
+  !$omp target update to(CS)
+  ! btcalc publishes its layer fractions, including during this initialization.
+  !$omp target enter data map(to: CS%frhatu, CS%frhatv)
   if (.NOT.query_initialized(CS%ubtav,"ubtav",restart_CS) .or. &
       .NOT.query_initialized(CS%vbtav,"vbtav",restart_CS)) then
     call btcalc(h, G, GV, CS, may_use_default=.true.)
@@ -6494,6 +6848,21 @@ subroutine barotropic_init(u, v, h, Time, G, GV, US, param_file, diag, CS, &
   if (dtbt_input <= 0.0) &
     id_clock_sync = cpu_clock_id('(Ocean BT global synch)', grain=CLOCK_ROUTINE)
 
+  !$omp target enter data map(to: CS%IdxCu, CS%IdyCv)
+  !$omp target enter data map(to: CS%OBCmask_u, CS%OBCmask_v)
+  !$omp target enter data map(to: CS%IareaT_OBCmask, CS%ubtav, CS%vbtav)
+  !$omp target enter data map(to: CS%eta_cor, CS%IareaT)
+  if (allocated(CS%eta_cor_bound)) then
+    !$omp target enter data map(to: CS%eta_cor_bound)
+  endif
+  !$omp target enter data map(to: CS%IDatu, CS%IDatv, CS%bathyT, CS%dy_Cu, CS%dx_Cv)
+  if (CS%linear_wave_drag) then
+    !$omp target enter data map(to: CS%lin_drag_u, CS%lin_drag_v)
+  endif
+  if (CS%linearized_BT_PV) then
+    !$omp target enter data map(to: CS%q_D, CS%D_u_Cor, CS%D_v_Cor)
+  endif
+
 end subroutine barotropic_init
 
 !> Copies ubtav and vbtav from private type into arrays
@@ -6522,6 +6891,22 @@ end subroutine barotropic_get_tav
 !> Clean up the barotropic control structure.
 subroutine barotropic_end(CS)
   type(barotropic_CS), intent(inout) :: CS  !< Control structure to clear out.
+
+  !$omp target exit data map(release: CS%OBCmask_u, CS%OBCmask_v)
+  !$omp target exit data map(release: CS%IdxCu, CS%IdyCv)
+  !$omp target exit data map(release: CS%frhatu, CS%frhatv)
+  !$omp target exit data map(release: CS%IareaT_OBCmask, CS%ubtav, CS%vbtav)
+  !$omp target exit data map(release: CS%eta_cor, CS%IareaT)
+  if (allocated(CS%eta_cor_bound)) then
+    !$omp target exit data map(release: CS%eta_cor_bound)
+  endif
+  !$omp target exit data map(release: CS%IDatu, CS%IDatv, CS%bathyT, CS%dy_Cu, CS%dx_Cv)
+  if (allocated(CS%lin_drag_u)) then
+    !$omp target exit data map(release: CS%lin_drag_u, CS%lin_drag_v)
+  endif
+  if (allocated(CS%q_D)) then
+    !$omp target exit data map(release: CS%q_D, CS%D_u_Cor, CS%D_v_Cor)
+  endif
 
   call destroy_BT_OBC(CS%BT_OBC)
 

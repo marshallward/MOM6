@@ -639,7 +639,9 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
   ! Calculate the relative layer weights for determining barotropic quantities.
   if (.not.BT_cont_BT_thick) &
     call btcalc(h, G, GV, CS%barotropic_CSp, OBC=CS%OBC)
+  !$omp target data map(to: h, eta)
   call bt_mass_source(h, eta, .true., G, GV, CS%barotropic_CSp)
+  !$omp end target data
 
   SpV_avg(:,:) = 0.0
   if ((.not.GV%Boussinesq) .and. associated(CS%OBC)) then
@@ -686,10 +688,19 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
   if (showCallTree) call callTree_enter("btstep(), MOM_barotropic.F90")
   ! This is the predictor step call to btstep.
   ! The CS%ADp argument here stores the weights for certain integrated diagnostics.
+  ! These inputs are still host-produced; visc_rem already has an RK2 owner mapping.
+  !$omp target data map(to: u_inst, v_inst, u_av, v_av, u_bc_accel, v_bc_accel, CS%pbce, eta, CS%eta_PF)
+  if (associated(eta_PF_start)) then
+    !$omp target enter data map(to: eta_PF_start)
+  endif
   call btstep(u_inst, v_inst, eta, dt, u_bc_accel, v_bc_accel, forces, CS%pbce, CS%eta_PF, u_av, v_av, &
               CS%u_accel_bt, CS%v_accel_bt, eta_pred, CS%uhbt, CS%vhbt, G, GV, US, &
               CS%barotropic_CSp, CS%visc_rem_u, CS%visc_rem_v, SpV_avg, CS%ADp, CS%OBC, CS%BT_cont, &
               eta_PF_start, taux_bot, tauy_bot, uh_ptr, vh_ptr, u_ptr, v_ptr)
+  if (associated(eta_PF_start)) then
+    !$omp target exit data map(release: eta_PF_start)
+  endif
+  !$omp end target data
   if (showCallTree) call callTree_leave("btstep()")
   call cpu_clock_end(id_clock_btstep)
 
@@ -836,7 +847,9 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
   ! eta_cor = ...                 (hidden inside CS%barotropic_CSp)
   if (CS%BT_adj_corr_mass_src) then
     call cpu_clock_begin(id_clock_btcalc)
+    !$omp target data map(to: hp, eta_pred)
     call bt_mass_source(hp, eta_pred, .false., G, GV, CS%barotropic_CSp)
+    !$omp end target data
     call cpu_clock_end(id_clock_btcalc)
   endif
 
@@ -952,10 +965,18 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
 
   if (showCallTree) call callTree_enter("btstep(), MOM_barotropic.F90")
   ! This is the corrector step call to btstep.
+  !$omp target data map(to: u_inst, v_inst, u_av, v_av, u_bc_accel, v_bc_accel, CS%pbce, eta, CS%eta_PF)
+  if (associated(eta_PF_start)) then
+    !$omp target enter data map(to: eta_PF_start)
+  endif
   call btstep(u_inst, v_inst, eta, dt, u_bc_accel, v_bc_accel, forces, CS%pbce, CS%eta_PF, u_av, v_av, &
               CS%u_accel_bt, CS%v_accel_bt, eta_pred, CS%uhbt, CS%vhbt, G, GV, US, &
               CS%barotropic_CSp, CS%visc_rem_u, CS%visc_rem_v, SpV_avg, CS%ADp, CS%OBC, CS%BT_cont, &
               eta_PF_start, taux_bot, tauy_bot, uh_ptr, vh_ptr, u_ptr, v_ptr, etaav=eta_av)
+  if (associated(eta_PF_start)) then
+    !$omp target exit data map(release: eta_PF_start)
+  endif
+  !$omp end target data
   if (CS%id_deta_dt>0) then
     do j=js,je ; do i=is,ie ; deta_dt(i,j) = (eta_pred(i,j) - eta(i,j))*Idt_bc ; enddo ; enddo
   endif
@@ -1661,6 +1682,7 @@ subroutine initialize_dyn_split_RK2(u, v, h, tv, uh, vh, eta, Time, G, GV, US, p
   ! Copy eta into an output array.
   do j=js,je ; do i=is,ie ; eta(i,j) = CS%eta(i,j) ; enddo ; enddo
 
+  !$omp target enter data map(alloc: CS%barotropic_CSp)
   call barotropic_init(u, v, h, Time, G, GV, US, param_file, diag, &
                        CS%barotropic_CSp, restart_CS, calc_dtbt, CS%BT_cont, &
                        CS%OBC, CS%SAL_CSp, HA_CSp)
@@ -1963,6 +1985,7 @@ subroutine end_dyn_split_RK2(CS)
   deallocate(CS%PressureForce_CSp)
 
   call barotropic_end(CS%barotropic_CSp)
+  !$omp target exit data map(delete: CS%barotropic_CSp)
 
   call vertvisc_end(CS%vertvisc_CSp)
   deallocate(CS%vertvisc_CSp)
