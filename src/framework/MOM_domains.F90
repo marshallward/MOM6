@@ -17,6 +17,7 @@ use MOM_domain_infra,     only : pass_var_start, pass_var_complete
 use MOM_domain_infra,     only : pass_vector_start, pass_vector_complete
 use MOM_domain_infra,     only : create_group_pass, do_group_pass
 use MOM_domain_infra,     only : start_group_pass, complete_group_pass
+use MOM_domain_infra,     only : group_pass_uses_device
 use MOM_domain_infra,     only : rescale_comp_data, global_field, redistribute_array, broadcast_domain
 use MOM_domain_infra,     only : MOM_thread_affinity_set, set_MOM_thread_affinity
 use MOM_domain_infra,     only : AGRID, BGRID_NE, CGRID_NE, SCALAR_PAIR
@@ -49,6 +50,7 @@ public :: pass_var, pass_vector, fill_symmetric_edges, broadcast
 public :: pass_var_start, pass_var_complete, pass_vector_start, pass_vector_complete
 !  Multi-variable group communication routines and type
 public :: create_group_pass, do_group_pass, group_pass_type, start_group_pass, complete_group_pass
+public :: group_pass_uses_device
 !  Global reduction routines
 public :: sum_across_PEs, min_across_PEs, max_across_PEs
 public :: global_field, redistribute_array, broadcast_domain

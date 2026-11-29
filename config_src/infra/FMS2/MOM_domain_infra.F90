@@ -55,6 +55,7 @@ public :: deallocate_MOM_domain, get_global_shape, compute_block_extent, compute
 public :: pass_var, pass_vector, fill_symmetric_edges, rescale_comp_data
 public :: pass_var_start, pass_var_complete, pass_vector_start, pass_vector_complete
 public :: create_group_pass, do_group_pass, start_group_pass, complete_group_pass
+public :: group_pass_uses_device
 public :: redistribute_array, broadcast_domain, same_domain, global_field
 public :: get_simple_array_i_ind, get_simple_array_j_ind
 public :: MOM_thread_affinity_set, set_MOM_thread_affinity
@@ -963,6 +964,15 @@ subroutine set_group_pass_device(group, use_device)
   endif
   group%policy_set = .true.
 end subroutine set_group_pass_device
+
+
+!> Return whether this backend exchanges the group's device-resident fields.
+pure logical function group_pass_uses_device(group)
+  type(group_pass_type), intent(in) :: group
+    !< Group whose effective residency policy is queried.
+
+  group_pass_uses_device = group%use_device
+end function group_pass_uses_device
 
 
 !> create_var_group_pass_2d sets up a group of two-dimensional array halo updates.

@@ -25,6 +25,7 @@ use MOM_domains,           only : To_South, To_West, To_All, CGRID_NE, SCALAR_PA
 use MOM_domains,           only : To_North, To_East, Omit_Corners
 use MOM_domains,           only : create_group_pass, do_group_pass, group_pass_type
 use MOM_domains,           only : start_group_pass, complete_group_pass, pass_var, pass_vector
+use MOM_domains,           only : group_pass_uses_device
 use MOM_debugging,         only : hchksum, uvchksum, query_debugging_checks
 use MOM_error_handler,     only : MOM_error, MOM_mesg, FATAL, WARNING, is_root_pe
 use MOM_error_handler,     only : MOM_set_verbosity, callTree_showQuery
@@ -407,6 +408,8 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
   real :: Idt_bc    ! Inverse of the baroclinic timestep [T-1 ~> s-1]
   logical :: dyn_p_surf
   logical :: debug_redundant  ! If true, check redundant values on PE boundaries when debugging
+  logical :: device_visc_rem
+    !< The remnant group exchanges device fields without host staging.
   logical :: BT_cont_BT_thick ! If true, use the BT_cont_type to estimate the
                               ! relative weightings of the layers in calculating
                               ! the barotropic accelerations.
@@ -511,7 +514,9 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
   call cpu_clock_begin(id_clock_pass)
   call create_group_pass(CS%pass_eta, eta, G%Domain, halo=1)
   call create_group_pass(CS%pass_visc_rem, CS%visc_rem_u, CS%visc_rem_v, G%Domain, &
-                         To_All+SCALAR_PAIR, CGRID_NE, halo=max(1,cont_stencil))
+                         To_All+SCALAR_PAIR, CGRID_NE, halo=max(1,cont_stencil), &
+                         use_device=.not.G%nonblocking_updates)
+  device_visc_rem = group_pass_uses_device(CS%pass_visc_rem)
   call create_group_pass(CS%pass_uvp, up, vp, G%Domain, halo=max(1,cont_stencil))
   call create_group_pass(CS%pass_uv, u_inst, v_inst, G%Domain, halo=max(2,cont_stencil))
 
@@ -642,9 +647,10 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
 
 
   call cpu_clock_begin(id_clock_pass)
-  ! Remnants are device-produced, but halo exchange and downstream consumers
-  ! still use host storage until device-aware communication is enabled.
-  !$omp target update from(CS%visc_rem_u, CS%visc_rem_v)
+  ! Host-only backends and nonblocking groups retain explicit staging.
+  if (.not.device_visc_rem) then
+    !$omp target update from(CS%visc_rem_u, CS%visc_rem_v)
+  endif
   if (G%nonblocking_updates) then
     call complete_group_pass(CS%pass_eta, G%Domain)
     call start_group_pass(CS%pass_visc_rem, G%Domain)
@@ -676,7 +682,9 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
 
   if (G%nonblocking_updates) &
     call complete_group_pass(CS%pass_visc_rem, G%Domain, clock=id_clock_pass)
-  !$omp target update to(CS%visc_rem_u, CS%visc_rem_v)
+  if (.not.device_visc_rem) then
+    !$omp target update to(CS%visc_rem_u, CS%visc_rem_v)
+  endif
 
 ! u_accel_bt = layer accelerations due to barotropic solver
   if (associated(CS%BT_cont) .or. CS%BT_use_layer_fluxes) then
@@ -826,9 +834,13 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
   endif
   call cpu_clock_end(id_clock_vertvisc)
 
-  !$omp target update from(CS%visc_rem_u, CS%visc_rem_v)
+  if (.not.device_visc_rem) then
+    !$omp target update from(CS%visc_rem_u, CS%visc_rem_v)
+  endif
   call do_group_pass(CS%pass_visc_rem, G%Domain, clock=id_clock_pass)
-  !$omp target update to(CS%visc_rem_u, CS%visc_rem_v)
+  if (.not.device_visc_rem) then
+    !$omp target update to(CS%visc_rem_u, CS%visc_rem_v)
+  endif
   if (G%nonblocking_updates) then
     call complete_group_pass(CS%pass_uvp, G%Domain, clock=id_clock_pass)
   else
@@ -1103,9 +1115,13 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
     h_av(i,j,k) = h(i,j,k)
   enddo ; enddo ; enddo
 
-  !$omp target update from(CS%visc_rem_u, CS%visc_rem_v)
+  if (.not.device_visc_rem) then
+    !$omp target update from(CS%visc_rem_u, CS%visc_rem_v)
+  endif
   call do_group_pass(CS%pass_visc_rem, G%Domain, clock=id_clock_pass)
-  !$omp target update to(CS%visc_rem_u, CS%visc_rem_v)
+  if (.not.device_visc_rem) then
+    !$omp target update to(CS%visc_rem_u, CS%visc_rem_v)
+  endif
   if (G%nonblocking_updates) then
     call complete_group_pass(CS%pass_uv, G%Domain, clock=id_clock_pass)
   else

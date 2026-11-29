@@ -2553,11 +2553,14 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
     enddo ; enddo ; enddo
   endif
   if (associated(ADp%visc_rem_u)) then
+    ! Device halo exchange leaves host remnants stale; publish for this host diagnostic.
+    !$omp target update from(visc_rem_u)
     do k=1,nz ; do j=js,je ; do I=is-1,ie
       ADp%visc_rem_u(I,j,k) = visc_rem_u(I,j,k)
     enddo ; enddo ; enddo
   endif
   if (associated(ADp%visc_rem_v)) then
+    !$omp target update from(visc_rem_v)
     do k=1,nz ; do J=js-1,je ; do i=is,ie
       ADp%visc_rem_v(i,J,k) = visc_rem_v(i,J,k)
     enddo ; enddo ; enddo
