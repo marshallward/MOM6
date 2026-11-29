@@ -476,6 +476,9 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
   if (associated(CS%BT_cont)) BT_cont_BT_thick = &
     (allocated(CS%BT_cont%h_u) .and. allocated(CS%BT_cont%h_v))
 
+  ! Porous-face geometry is read-only throughout this RK2 step.
+  !$omp target enter data map(to: pbv%por_face_areaU, pbv%por_face_areaV)
+
   ! Continuity produces these fields; barotropic device consumers borrow one step-wide mapping.
   ! Fit packing/halo exchange and layer-thickness host consumers retain explicit publication.
   if (associated(CS%BT_cont)) then
@@ -1294,6 +1297,8 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
     !$omp CS%BT_cont%vBT_SS, CS%BT_cont%vBT_NN)
     !$omp target exit data map(release: CS%BT_cont)
   endif
+
+  !$omp target exit data map(release: pbv%por_face_areaU, pbv%por_face_areaV)
 
   if (showCallTree) call callTree_leave("step_MOM_dyn_split_RK2()")
 
