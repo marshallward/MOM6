@@ -1270,6 +1270,15 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
   elseif (use_BT_cont) then
     call set_local_BT_cont_types(BT_cont, BTCL_u, BTCL_v, G, US, MS, CS%BT_Domain, 1+ievf-ie)
   else
+    !$omp target enter data map(alloc: Datu, Datv)
+    do concurrent (j=CS%jsdw:CS%jedw, I=CS%isdw-1:CS%iedw)
+      Datu(I,j) = 0.0
+    enddo
+
+    do concurrent (J=CS%jsdw-1:CS%jedw, i=CS%isdw:CS%iedw)
+      Datv(i,J) = 0.0
+    enddo
+
     if (CS%Nonlinear_continuity) then
       call find_face_areas(Datu, Datv, G, GV, US, CS, MS, 1, eta)
     else
@@ -1280,6 +1289,10 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
   ! Set up fields related to the open boundary conditions.  These calls include halo updates that
   ! must occur on all PEs when there are open boundary conditions anywhere.
   if (apply_OBCs) then
+    if (.not.use_BT_cont) then
+      ! Supply the host OBC consumer before its setup calls.
+      !$omp target update from(Datu, Datv)
+    endif
     if (nonblock_setup .and. apply_OBC_flather .and. .not.GV%Boussinesq) &
       call complete_group_pass(CS%pass_SpV_avg, CS%BT_domain)
 
@@ -1357,8 +1370,6 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
   ! Map only after all host adjustments to the continuity fits are complete.
   if (use_BT_cont) then
     !$omp target enter data map(to: BTCL_u, BTCL_v)
-  else
-    !$omp target enter data map(to: Datu, Datv)
   endif
   if (add_uh0) then
     if (integral_BT_cont) then
@@ -1643,14 +1654,14 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
     call do_group_pass(CS%pass_gtot, CS%BT_Domain)
     call do_group_pass(CS%pass_ubt_Cor, G%Domain)
   endif
+  ! Publish the completed host halo exchange before the device polarity correction.
+  !$omp target update to(gtot_E, gtot_W, gtot_N, gtot_S)
   ! The various elements of gtot are positive definite but directional, so use
   ! the polarity arrays to sort out when the directions have shifted.
-  do j=jsvf-1,jevf+1 ; do i=isvf-1,ievf+1
+  do concurrent (j=jsvf-1:jevf+1, i=isvf-1:ievf+1)
     if (CS%ua_polarity(i,j) < 0.0) call swap(gtot_E(i,j), gtot_W(i,j))
     if (CS%va_polarity(i,j) < 0.0) call swap(gtot_N(i,j), gtot_S(i,j))
-  enddo ; enddo
-  ! Publish completed halos and host polarity corrections before device consumers.
-  !$omp target update to(gtot_E, gtot_W, gtot_N, gtot_S)
+  enddo
 
   ! The completed host halo pass has updated the reference velocities.
   !$omp target update to(ubt_Cor, vbt_Cor)
@@ -1669,6 +1680,10 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
   !$omp target update from(Cor_ref_u, Cor_ref_v)
 
   ! Now start new halo updates.
+  if (.not.use_BT_cont .and. .not.apply_OBCs) then
+    ! Supply the host face-area halo exchange (OBC setup already requested its readback).
+    !$omp target update from(Datu, Datv)
+  endif
   if (nonblock_setup) then
     if (.not.use_BT_cont) &
       call start_group_pass(CS%pass_Dat_uv, CS%BT_Domain)
@@ -1835,13 +1850,17 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
     ice_is_rigid = (associated(forces%rigidity_ice_u) .and. &
                     associated(forces%rigidity_ice_v))
     H_min_dyn = CS%Dmin_dyn_psurf
-    if (ice_is_rigid .and. use_BT_cont) &
+    if (ice_is_rigid .and. use_BT_cont) then
+      !$omp target enter data map(alloc: Datu, Datv)
+      ! Continuity still produces these face-area fits on the host.
+      !$omp target data map(to: BT_cont)
+      !$omp target data map(to: BT_cont%FA_u_EE, BT_cont%FA_u_E0, BT_cont%FA_u_W0, BT_cont%FA_u_WW, &
+      !$omp BT_cont%FA_v_NN, BT_cont%FA_v_N0, BT_cont%FA_v_S0, BT_cont%FA_v_SS)
       call BT_cont_to_face_areas(BT_cont, Datu, Datv, G, US, MS, halo=0)
+      !$omp end target data
+      !$omp end target data
+    endif
     if (ice_is_rigid) then
-      if (use_BT_cont) then
-        ! BT_cont_to_face_areas above remains a host provider.
-        !$omp target enter data map(to: Datu, Datv)
-      endif
       !$omp target enter data map(to: forces%rigidity_ice_u, forces%rigidity_ice_v)
       if (GV%Boussinesq) then
         H_to_Z = GV%H_to_Z
@@ -2394,10 +2413,22 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
       call post_data(CS%id_eta_cor, CS%eta_cor, CS%diag)
     endif
     if (CS%id_eta_bt > 0) call post_data(CS%id_eta_bt, eta_out, CS%diag) ! - G%Z_ref?
-    if (CS%id_gtotn > 0) call post_data(CS%id_gtotn, gtot_N(isd:ied,jsd:jed), CS%diag)
-    if (CS%id_gtots > 0) call post_data(CS%id_gtots, gtot_S(isd:ied,jsd:jed), CS%diag)
-    if (CS%id_gtote > 0) call post_data(CS%id_gtote, gtot_E(isd:ied,jsd:jed), CS%diag)
-    if (CS%id_gtotw > 0) call post_data(CS%id_gtotw, gtot_W(isd:ied,jsd:jed), CS%diag)
+    if (CS%id_gtotn > 0) then
+      !$omp target update from(gtot_N)
+      call post_data(CS%id_gtotn, gtot_N(isd:ied,jsd:jed), CS%diag)
+    endif
+    if (CS%id_gtots > 0) then
+      !$omp target update from(gtot_S)
+      call post_data(CS%id_gtots, gtot_S(isd:ied,jsd:jed), CS%diag)
+    endif
+    if (CS%id_gtote > 0) then
+      !$omp target update from(gtot_E)
+      call post_data(CS%id_gtote, gtot_E(isd:ied,jsd:jed), CS%diag)
+    endif
+    if (CS%id_gtotw > 0) then
+      !$omp target update from(gtot_W)
+      call post_data(CS%id_gtotw, gtot_W(isd:ied,jsd:jed), CS%diag)
+    endif
     if (CS%id_ubt > 0) call post_data(CS%id_ubt, ubt_wtd(IsdB:IedB,jsd:jed), CS%diag)
     if (CS%id_vbt > 0) call post_data(CS%id_vbt, vbt_wtd(isd:ied,JsdB:JedB), CS%diag)
     if (CS%id_ubtav > 0) call post_data(CS%id_ubtav, CS%ubtav, CS%diag)
@@ -2990,9 +3021,14 @@ subroutine btstep_timeloop(eta, ubt, vbt, uhbt0, Datu, BTCL_u, vhbt0, Datv, BTCL
     ! Do a predictor step update of eta
     if (evolving_face_areas) then
       if ((n>1) .and. (mod(n-1,CS%Nonlin_cont_update_period) == 0)) then
-        !$omp target update from(eta)
         call find_face_areas(Datu, Datv, G, GV, US, CS, MS, 1+iev-ie, eta)
-        !$omp target update to(Datu, Datv)
+        ! Only the host velocity OBCs need the updated face areas.
+        if (CS%BT_OBC%u_OBCs_on_PE) then
+          !$omp target update from(Datu)
+        endif
+        if (CS%BT_OBC%v_OBCs_on_PE) then
+          !$omp target update from(Datv)
+        endif
       endif
     endif
 
@@ -4105,15 +4141,23 @@ subroutine set_dtbt(G, GV, US, CS, pbce, gtot_est, BT_cont, eta, SSH_add, Time)
   use_BT_cont = .false.
   if (present(BT_cont)) use_BT_cont = (associated(BT_cont))
 
+  !$omp target enter data map(alloc: Datu, Datv)
   if (use_BT_cont) then
+    ! Continuity still produces these face-area fits on the host.
+    !$omp target data map(to: BT_cont)
+    !$omp target data map(to: BT_cont%FA_u_EE, BT_cont%FA_u_E0, BT_cont%FA_u_W0, BT_cont%FA_u_WW, &
+    !$omp BT_cont%FA_v_NN, BT_cont%FA_v_N0, BT_cont%FA_v_S0, BT_cont%FA_v_SS)
     call BT_cont_to_face_areas(BT_cont, Datu, Datv, G, US, MS, halo=0)
+    !$omp end target data
+    !$omp end target data
   elseif (CS%Nonlinear_continuity .and. present(eta)) then
+    ! set_dtbt receives this free surface from the host dynamics.
+    !$omp target data map(to: eta)
     call find_face_areas(Datu, Datv, G, GV, US, CS, MS, 0, eta=eta)
+    !$omp end target data
   else
     call find_face_areas(Datu, Datv, G, GV, US, CS, MS, 0, add_max=add_SSH)
   endif
-  ! Face-area construction remains a host provider until its kernels are ported.
-  !$omp target enter data map(to: Datu, Datv)
   !$omp target enter data map(alloc: gtot_E, gtot_W, gtot_N, gtot_S, Idt_max2_field)
 
   det_de = 0.0
@@ -5732,19 +5776,20 @@ subroutine BT_cont_to_face_areas(BT_cont, Datu, Datv, G, US, MS, halo)
   is = G%isc ; ie = G%iec ; js = G%jsc ; je = G%jec
   hs = 1 ; if (present(halo)) hs = max(halo,0)
 
-  do j=js-hs,je+hs ; do I=is-1-hs,ie+hs
+  do concurrent (j=js-hs:je+hs, I=is-1-hs:ie+hs)
     Datu(I,j) = max(BT_cont%FA_u_EE(I,j), BT_cont%FA_u_E0(I,j), &
                     BT_cont%FA_u_W0(I,j), BT_cont%FA_u_WW(I,j))
-  enddo ; enddo
-  do J=js-1-hs,je+hs ; do i=is-hs,ie+hs
+  enddo
+
+  do concurrent (J=js-1-hs:je+hs, i=is-hs:ie+hs)
     Datv(i,J) = max(BT_cont%FA_v_NN(i,J), BT_cont%FA_v_N0(i,J), &
                     BT_cont%FA_v_S0(i,J), BT_cont%FA_v_SS(i,J))
-  enddo ; enddo
+  enddo
 
 end subroutine BT_cont_to_face_areas
 
 !> Swap the values of two real variables
-subroutine swap(a,b)
+pure subroutine swap(a,b)
   real, intent(inout) :: a !< The first variable to be swapped [arbitrary units]
   real, intent(inout) :: b !< The second variable to be swapped [arbitrary units]
   real :: tmp ! A temporary variable [arbitrary units]
@@ -5777,76 +5822,70 @@ subroutine find_face_areas(Datu, Datv, G, GV, US, CS, MS, halo, eta, add_max)
   is = G%isc ; ie = G%iec ; js = G%jsc ; je = G%jec
   hs = max(halo,0)
 
-  !$OMP parallel default(shared) private(H1,H2,Z_to_H)
   if (present(eta)) then
     ! The use of harmonic mean thicknesses ensure positive definiteness.
     if (GV%Boussinesq) then
-      !$OMP do
-      do j=js-hs,je+hs ; do I=is-1-hs,ie+hs
+      do concurrent (j=js-hs:je+hs, I=is-1-hs:ie+hs) DO_LOCALITY(local(H1,H2))
         H1 = CS%bathyT(i,j)*GV%Z_to_H + eta(i,j) ; H2 = CS%bathyT(i+1,j)*GV%Z_to_H + eta(i+1,j)
         Datu(I,j) = 0.0 ; if ((H1 > 0.0) .and. (H2 > 0.0)) &
         Datu(I,j) = CS%dy_Cu(I,j) * (2.0 * H1 * H2) / (H1 + H2)
         ! Datu(I,j) = CS%dy_Cu(I,j) * 0.5 * (H1 + H2)
-      enddo ; enddo
-      !$OMP do
-      do J=js-1-hs,je+hs ; do i=is-hs,ie+hs
+      enddo
+
+      do concurrent (J=js-1-hs:je+hs, i=is-hs:ie+hs) DO_LOCALITY(local(H1,H2))
         H1 = CS%bathyT(i,j)*GV%Z_to_H + eta(i,j) ; H2 = CS%bathyT(i,j+1)*GV%Z_to_H + eta(i,j+1)
         Datv(i,J) = 0.0 ; if ((H1 > 0.0) .and. (H2 > 0.0)) &
         Datv(i,J) = CS%dx_Cv(i,J) * (2.0 * H1 * H2) / (H1 + H2)
         ! Datv(i,J) = CS%dy_v(i,J) * 0.5 * (H1 + H2)
-      enddo ; enddo
+      enddo
     else
-      !$OMP do
-      do j=js-hs,je+hs ; do I=is-1-hs,ie+hs
+      do concurrent (j=js-hs:je+hs, I=is-1-hs:ie+hs)
         Datu(I,j) = 0.0 ; if ((eta(i,j) > 0.0) .and. (eta(i+1,j) > 0.0)) &
         Datu(I,j) = CS%dy_Cu(I,j) * (2.0 * eta(i,j) * eta(i+1,j)) / &
                                   (eta(i,j) + eta(i+1,j))
         ! Datu(I,j) = CS%dy_Cu(I,j) * 0.5 * (eta(i,j) + eta(i+1,j))
-      enddo ; enddo
-      !$OMP do
-      do J=js-1-hs,je+hs ; do i=is-hs,ie+hs
+      enddo
+
+      do concurrent (J=js-1-hs:je+hs, i=is-hs:ie+hs)
         Datv(i,J) = 0.0 ; if ((eta(i,j) > 0.0) .and. (eta(i,j+1) > 0.0)) &
         Datv(i,J) = CS%dx_Cv(i,J) * (2.0 * eta(i,j) * eta(i,j+1)) / &
                                   (eta(i,j) + eta(i,j+1))
         ! Datv(i,J) = CS%dy_v(i,J) * 0.5 * (eta(i,j) + eta(i,j+1))
-      enddo ; enddo
+      enddo
     endif
   elseif (present(add_max)) then
     Z_to_H = GV%Z_to_H ; if (.not.GV%Boussinesq) Z_to_H = GV%RZ_to_H * CS%Rho_BT_lin
 
-    !$OMP do
-    do j=js-hs,je+hs ; do I=is-1-hs,ie+hs
+    do concurrent (j=js-hs:je+hs, I=is-1-hs:ie+hs) DO_LOCALITY(local(H1,H2))
       H1 = max((G%meanSL(i+1,j) + add_max) + G%bathyT(i+1,j), 0.0)
       H2 = max((G%meanSL(i,j) + add_max) + G%bathyT(i,j), 0.0)
       Datu(I,j) = CS%dy_Cu(I,j) * Z_to_H * max(H1, H2)
-    enddo ; enddo
-    !$OMP do
-    do J=js-1-hs,je+hs ; do i=is-hs,ie+hs
+    enddo
+
+    do concurrent (J=js-1-hs:je+hs, i=is-hs:ie+hs) DO_LOCALITY(local(H1,H2))
       H1 = max((G%meanSL(i,j+1) + add_max) + G%bathyT(i,j+1), 0.0)
       H2 = max((G%meanSL(i,j) + add_max) + G%bathyT(i,j), 0.0)
       Datv(i,J) = CS%dx_Cv(i,J) * Z_to_H * max(H1, H2)
-    enddo ; enddo
+    enddo
   else
     Z_to_H = GV%Z_to_H ; if (.not.GV%Boussinesq) Z_to_H = GV%RZ_to_H * CS%Rho_BT_lin
 
-    !$OMP do
-    do j=js-hs,je+hs ; do I=is-1-hs,ie+hs
+    do concurrent (j=js-hs:je+hs, I=is-1-hs:ie+hs) DO_LOCALITY(local(H1,H2))
       H1 = max(G%meanSL(i,j) + G%bathyT(i,j), 0.0) * Z_to_H
       H2 = max(G%meanSL(i+1,j) + G%bathyT(i+1,j), 0.0) * Z_to_H
       Datu(I,j) = 0.0
       if ((H1 > 0.0) .and. (H2 > 0.0)) &
         Datu(I,j) = CS%dy_Cu(I,j) * (2.0 * H1 * H2) / (H1 + H2)
-    enddo ; enddo
-    !$OMP do
-    do J=js-1-hs,je+hs ; do i=is-hs,ie+hs
+    enddo
+
+    do concurrent (J=js-1-hs:je+hs, i=is-hs:ie+hs) DO_LOCALITY(local(H1,H2))
       H1 = max(G%meanSL(i,j) + G%bathyT(i,j), 0.0) * Z_to_H
       H2 = max(G%meanSL(i,j+1) + G%bathyT(i,j+1), 0.0) * Z_to_H
       Datv(i,J) = 0.0
       if ((H1 > 0.0) .and. (H2 > 0.0)) &
         Datv(i,J) = CS%dx_Cv(i,J) * (2.0 * H1 * H2) / (H1 + H2)
-    enddo ; enddo
+    enddo
   endif
-  !$OMP end parallel
 
 end subroutine find_face_areas
 
@@ -6683,7 +6722,9 @@ subroutine barotropic_init(u, v, h, Time, G, GV, US, param_file, diag, CS, &
   ! CS%dtbt calculated here by set_dtbt is only used when dtbt is not reset during the run, i.e. DTBT_RESET_PERIOD<0.
   ! No component mappings have been attached yet; publish the controls used by set_dtbt.
   !$omp target update to(CS)
+  !$omp target data map(to: CS%dy_Cu, CS%dx_Cv)
   call set_dtbt(G, GV, US, CS, gtot_est=gtot_estimate, SSH_add=SSH_extra, Time=Time)
+  !$omp end target data
 
   if (dtbt_input > 0.0) then
     CS%dtbt = US%s_to_T * dtbt_input
@@ -6861,6 +6902,7 @@ subroutine barotropic_init(u, v, h, Time, G, GV, US, param_file, diag, CS, &
 
   ! Refresh the initialized container before attaching its resident components.
   !$omp target update to(CS)
+  !$omp target enter data map(to: CS%bathyT, CS%dy_Cu, CS%dx_Cv)
   ! Establish the layer-fraction owner mappings before the first device btcalc.
   !$omp target enter data map(to: CS%frhatu, CS%frhatv)
   if (.NOT.query_initialized(CS%ubtav,"ubtav",restart_CS) .or. &
@@ -6908,8 +6950,11 @@ subroutine barotropic_init(u, v, h, Time, G, GV, US, param_file, diag, CS, &
     enddo ; enddo
   endif
 
+  !$omp target data map(alloc: Datu, Datv)
   call find_face_areas(Datu, Datv, G, GV, US, CS, MS, 1)
   if ((CS%bound_BT_corr) .and. .not.(use_BT_Cont_type .and. CS%BT_cont_bounds)) then
+    ! Initial correction bounds are still constructed on the host.
+    !$omp target update from(Datu, Datv)
     ! This is not used in most test cases.  Were it ever to become more widely used, consider
     ! replacing maxvel with min(G%dxT(i,j),G%dyT(i,j)) * (CS%maxCFL_BT_cont*Idt) .
     do j=js,je ; do i=is,ie
@@ -6917,6 +6962,7 @@ subroutine barotropic_init(u, v, h, Time, G, GV, US, param_file, diag, CS, &
          ((Datu(I-1,j) + Datu(I,j)) + (Datv(i,J) + Datv(i,J-1)))
     enddo ; enddo
   endif
+  !$omp end target data
 
   if (CS%gradual_BT_ICs) &
     call create_group_pass(pass_bt_hbt_btav, CS%ubt_IC, CS%vbt_IC, G%Domain)
@@ -6940,7 +6986,8 @@ subroutine barotropic_init(u, v, h, Time, G, GV, US, param_file, diag, CS, &
   if (allocated(CS%eta_cor_bound)) then
     !$omp target enter data map(to: CS%eta_cor_bound)
   endif
-  !$omp target enter data map(to: CS%IDatu, CS%IDatv, CS%bathyT, CS%dy_Cu, CS%dx_Cv)
+  !$omp target enter data map(to: CS%IDatu, CS%IDatv)
+  !$omp target enter data map(to: CS%ua_polarity, CS%va_polarity)
   if (CS%linear_wave_drag) then
     !$omp target enter data map(to: CS%lin_drag_u, CS%lin_drag_v)
   endif
@@ -6986,6 +7033,7 @@ subroutine barotropic_end(CS)
     !$omp target exit data map(release: CS%eta_cor_bound)
   endif
   !$omp target exit data map(release: CS%IDatu, CS%IDatv, CS%bathyT, CS%dy_Cu, CS%dx_Cv)
+  !$omp target exit data map(release: CS%ua_polarity, CS%va_polarity)
   if (allocated(CS%lin_drag_u)) then
     !$omp target exit data map(release: CS%lin_drag_u, CS%lin_drag_v)
   endif
