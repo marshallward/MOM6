@@ -476,6 +476,22 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
   if (associated(CS%BT_cont)) BT_cont_BT_thick = &
     (allocated(CS%BT_cont%h_u) .and. allocated(CS%BT_cont%h_v))
 
+  ! Continuity produces these fields; barotropic device consumers borrow one step-wide mapping.
+  ! Fit packing/halo exchange and layer-thickness host consumers retain explicit publication.
+  if (associated(CS%BT_cont)) then
+    !$omp target enter data map(to: CS%BT_cont)
+    !$omp target enter data map(to: CS%BT_cont%FA_u_W0, CS%BT_cont%FA_u_WW, &
+    !$omp CS%BT_cont%FA_u_E0, CS%BT_cont%FA_u_EE, CS%BT_cont%uBT_WW, CS%BT_cont%uBT_EE, &
+    !$omp CS%BT_cont%FA_v_S0, CS%BT_cont%FA_v_SS, CS%BT_cont%FA_v_N0, CS%BT_cont%FA_v_NN, &
+    !$omp CS%BT_cont%vBT_SS, CS%BT_cont%vBT_NN)
+    if (allocated(CS%BT_cont%h_u)) then
+      !$omp target enter data map(to: CS%BT_cont%h_u)
+    endif
+    if (allocated(CS%BT_cont%h_v)) then
+      !$omp target enter data map(to: CS%BT_cont%h_v)
+    endif
+  endif
+
   if (CS%split_bottom_stress) then
     taux_bot => CS%taux_bot ; tauy_bot => CS%tauy_bot
   endif
@@ -662,8 +678,11 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
 ! u_accel_bt = layer accelerations due to barotropic solver
   if (associated(CS%BT_cont) .or. CS%BT_use_layer_fluxes) then
     call cpu_clock_begin(id_clock_continuity)
+    !$omp target data map(to: u_inst, v_inst, h, pbv%por_face_areaU, pbv%por_face_areaV) &
+    !$omp map(tofrom: hp, uh_in, vh_in)
     call continuity(u_inst, v_inst, h, hp, uh_in, vh_in, dt, G, GV, US, CS%continuity_CSp, CS%OBC, pbv, &
                     visc_rem_u=CS%visc_rem_u, visc_rem_v=CS%visc_rem_v, BT_cont=CS%BT_cont)
+    !$omp end target data
     call cpu_clock_end(id_clock_continuity)
     if (BT_cont_BT_thick) then
       !$omp target data map(to: h, CS%BT_cont%h_u, CS%BT_cont%h_v)
@@ -816,9 +835,12 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
   ! uh = u_av * h
   ! hp = h + dt * div . uh
   call cpu_clock_begin(id_clock_continuity)
+  !$omp target data map(to: up, vp, h, CS%uhbt, CS%vhbt, pbv%por_face_areaU, pbv%por_face_areaV) &
+  !$omp map(tofrom: hp, uh, vh, u_av, v_av)
   call continuity(up, vp, h, hp, uh, vh, dt, G, GV, US, CS%continuity_CSp, CS%OBC, pbv, &
                   uhbt=CS%uhbt, vhbt=CS%vhbt, visc_rem_u=CS%visc_rem_u, visc_rem_v=CS%visc_rem_v, &
                   u_cor=u_av, v_cor=v_av, BT_cont=CS%BT_cont)
+  !$omp end target data
   call cpu_clock_end(id_clock_continuity)
   if (showCallTree) call callTree_wayPoint("done with continuity (step_MOM_dyn_split_RK2)")
 
@@ -1091,9 +1113,13 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
   ! h  = h + dt * div . uh
   ! u_av and v_av adjusted so their mass transports match uhbt and vhbt.
   call cpu_clock_begin(id_clock_continuity)
+  ! Input and output thickness alias here; map their shared storage only once.
+  !$omp target data map(to: u_inst, v_inst, CS%uhbt, CS%vhbt, pbv%por_face_areaU, pbv%por_face_areaV) &
+  !$omp map(tofrom: h, uh, vh, u_av, v_av)
   call continuity(u_inst, v_inst, h, h, uh, vh, dt, G, GV, US, CS%continuity_CSp, CS%OBC, pbv, &
                   uhbt=CS%uhbt, vhbt=CS%vhbt, visc_rem_u=CS%visc_rem_u, visc_rem_v=CS%visc_rem_v, &
                   u_cor=u_av, v_cor=v_av)
+  !$omp end target data
   call cpu_clock_end(id_clock_continuity)
   call do_group_pass(CS%pass_h, G%Domain, clock=id_clock_pass)
   ! Whenever thickness changes let the diag manager know, target grids
@@ -1253,6 +1279,20 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
     call uvchksum("Corrector avg [uv]", u_av, v_av, G%HI, haloshift=1, symmetric=sym, unscale=US%L_T_to_m_s)
     call hchksum(h_av, "Corrector avg h", G%HI, haloshift=1, unscale=GV%H_to_MKS)
  !  call MOM_state_chksum("Corrector avg ", u_av, v_av, h_av, uh, vh, G, GV, US)
+  endif
+
+  if (associated(CS%BT_cont)) then
+    if (allocated(CS%BT_cont%h_u)) then
+      !$omp target exit data map(release: CS%BT_cont%h_u)
+    endif
+    if (allocated(CS%BT_cont%h_v)) then
+      !$omp target exit data map(release: CS%BT_cont%h_v)
+    endif
+    !$omp target exit data map(release: CS%BT_cont%FA_u_W0, CS%BT_cont%FA_u_WW, &
+    !$omp CS%BT_cont%FA_u_E0, CS%BT_cont%FA_u_EE, CS%BT_cont%uBT_WW, CS%BT_cont%uBT_EE, &
+    !$omp CS%BT_cont%FA_v_S0, CS%BT_cont%FA_v_SS, CS%BT_cont%FA_v_N0, CS%BT_cont%FA_v_NN, &
+    !$omp CS%BT_cont%vBT_SS, CS%BT_cont%vBT_NN)
+    !$omp target exit data map(release: CS%BT_cont)
   endif
 
   if (showCallTree) call callTree_leave("step_MOM_dyn_split_RK2()")
@@ -1728,7 +1768,10 @@ subroutine initialize_dyn_split_RK2(u, v, h, tv, uh, vh, eta, Time, G, GV, US, p
         call pass_var(CS%h_av, G%Domain, clock=id_clock_pass_init)
       else
         do k=1,nz ; do j=jsd,jed ; do i=isd,ied ; h_tmp(i,j,k) = h(i,j,k) ; enddo ; enddo ; enddo
+        !$omp target data map(to: CS%u_av, CS%v_av, h, pbv%por_face_areaU, pbv%por_face_areaV) &
+        !$omp map(tofrom: h_tmp, uh, vh)
         call continuity(CS%u_av, CS%v_av, h, h_tmp, uh, vh, dt, G, GV, US, CS%continuity_CSp, CS%OBC, pbv)
+        !$omp end target data
         call pass_var(h_tmp, G%Domain, clock=id_clock_pass_init)
         do k=1,nz ; do j=jsd,jed ; do i=isd,ied
           CS%h_av(i,j,k) = 0.5*(h(i,j,k) + h_tmp(i,j,k))
@@ -1746,7 +1789,10 @@ subroutine initialize_dyn_split_RK2(u, v, h, tv, uh, vh, eta, Time, G, GV, US, p
     if (.not. query_initialized(uh, "uh", restart_CS) .or. &
         .not. query_initialized(vh, "vh", restart_CS)) then
       do k=1,nz ; do j=jsd,jed ; do i=isd,ied ; h_tmp(i,j,k) = h(i,j,k) ; enddo ; enddo ; enddo
+      !$omp target data map(to: u, v, h, pbv%por_face_areaU, pbv%por_face_areaV) &
+      !$omp map(tofrom: h_tmp, uh, vh)
       call continuity(u, v, h, h_tmp, uh, vh, dt, G, GV, US, CS%continuity_CSp, CS%OBC, pbv)
+      !$omp end target data
       call pass_var(h_tmp, G%Domain, clock=id_clock_pass_init)
       do k=1,nz ; do j=jsd,jed ; do i=isd,ied
         CS%h_av(i,j,k) = 0.5*(h(i,j,k) + h_tmp(i,j,k))

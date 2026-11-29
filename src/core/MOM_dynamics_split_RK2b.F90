@@ -463,6 +463,21 @@ subroutine step_MOM_dyn_split_RK2b(u_av, v_av, h, tv, visc, Time_local, dt, forc
   if (associated(CS%BT_cont)) BT_cont_BT_thick = &
     (allocated(CS%BT_cont%h_u) .and. allocated(CS%BT_cont%h_v))
 
+  ! Match RK2 ownership; host fit packing/halo exchange remains an explicit boundary.
+  if (associated(CS%BT_cont)) then
+    !$omp target enter data map(to: CS%BT_cont)
+    !$omp target enter data map(to: CS%BT_cont%FA_u_W0, CS%BT_cont%FA_u_WW, &
+    !$omp CS%BT_cont%FA_u_E0, CS%BT_cont%FA_u_EE, CS%BT_cont%uBT_WW, CS%BT_cont%uBT_EE, &
+    !$omp CS%BT_cont%FA_v_S0, CS%BT_cont%FA_v_SS, CS%BT_cont%FA_v_N0, CS%BT_cont%FA_v_NN, &
+    !$omp CS%BT_cont%vBT_SS, CS%BT_cont%vBT_NN)
+    if (allocated(CS%BT_cont%h_u)) then
+      !$omp target enter data map(to: CS%BT_cont%h_u)
+    endif
+    if (allocated(CS%BT_cont%h_v)) then
+      !$omp target enter data map(to: CS%BT_cont%h_v)
+    endif
+  endif
+
   if (CS%split_bottom_stress) then
     taux_bot => CS%taux_bot ; tauy_bot => CS%tauy_bot
   endif
@@ -503,7 +518,10 @@ subroutine step_MOM_dyn_split_RK2b(u_av, v_av, h, tv, visc, Time_local, dt, forc
   ! This calculates the transports and averaged thicknesses that will be used for the
   ! predictor version of the Coriolis scheme.
   call cpu_clock_begin(id_clock_continuity)
+  !$omp target data map(to: u_av, v_av, h, pbv%por_face_areaU, pbv%por_face_areaV) &
+  !$omp map(tofrom: hp, uh, vh)
   call continuity(u_av, v_av, h, hp, uh, vh, dt, G, GV, US, CS%continuity_CSp, CS%OBC, pbv)
+  !$omp end target data
   call cpu_clock_end(id_clock_continuity)
 
   if (G%nonblocking_updates) &
@@ -677,8 +695,11 @@ subroutine step_MOM_dyn_split_RK2b(u_av, v_av, h, tv, visc, Time_local, dt, forc
 
 ! u_accel_bt = layer accelerations due to barotropic solver
   call cpu_clock_begin(id_clock_continuity)
+  !$omp target data map(to: u_inst, v_inst, h, CS%visc_rem_u, CS%visc_rem_v, &
+  !$omp pbv%por_face_areaU, pbv%por_face_areaV) map(tofrom: hp, uh_in, vh_in)
   call continuity(u_inst, v_inst, h, hp, uh_in, vh_in, dt, G, GV, US, CS%continuity_CSp, CS%OBC, pbv, &
                   visc_rem_u=CS%visc_rem_u, visc_rem_v=CS%visc_rem_v, BT_cont=CS%BT_cont)
+  !$omp end target data
   call cpu_clock_end(id_clock_continuity)
   if (BT_cont_BT_thick) then
     !$omp target data map(to: h, CS%BT_cont%h_u, CS%BT_cont%h_v)
@@ -812,9 +833,12 @@ subroutine step_MOM_dyn_split_RK2b(u_av, v_av, h, tv, visc, Time_local, dt, forc
   ! uh = u_av * h
   ! hp = h + dt * div . uh
   call cpu_clock_begin(id_clock_continuity)
+  !$omp target data map(to: up, vp, h, CS%uhbt, CS%vhbt, CS%visc_rem_u, CS%visc_rem_v, &
+  !$omp pbv%por_face_areaU, pbv%por_face_areaV) map(tofrom: hp, uh, vh, u_av, v_av)
   call continuity(up, vp, h, hp, uh, vh, dt, G, GV, US, CS%continuity_CSp, CS%OBC, pbv, &
                   CS%uhbt, CS%vhbt, CS%visc_rem_u, CS%visc_rem_v, &
                   u_av, v_av, BT_cont=CS%BT_cont)
+  !$omp end target data
   call cpu_clock_end(id_clock_continuity)
   if (showCallTree) call callTree_wayPoint("done with continuity (step_MOM_dyn_split_RK2b)")
 
@@ -1053,9 +1077,14 @@ subroutine step_MOM_dyn_split_RK2b(u_av, v_av, h, tv, visc, Time_local, dt, forc
   ! u_av and v_av adjusted so their mass transports match uhbt and vhbt.
   call cpu_clock_begin(id_clock_continuity)
 
+  ! Input and output thickness alias here; map their shared storage only once.
+  !$omp target data map(to: u_inst, v_inst, CS%uhbt, CS%vhbt, CS%visc_rem_u, CS%visc_rem_v, &
+  !$omp pbv%por_face_areaU, pbv%por_face_areaV) map(tofrom: h, uh, vh, u_av, v_av) &
+  !$omp map(from: CS%du_av_inst, CS%dv_av_inst)
   call continuity(u_inst, v_inst, h, h, uh, vh, dt, G, GV, US, CS%continuity_CSp, CS%OBC, pbv, &
                   CS%uhbt, CS%vhbt, CS%visc_rem_u, CS%visc_rem_v, u_av, v_av, &
                   du_cor=CS%du_av_inst, dv_cor=CS%dv_av_inst)
+  !$omp end target data
 
   ! This tests the ability to readjust the instantaneous velocity, and here it changes answers only at roundoff.
   ! do k=1,nz ; do j=js,je ; do I=Isq,Ieq
@@ -1196,6 +1225,20 @@ subroutine step_MOM_dyn_split_RK2b(u_av, v_av, h, tv, visc, Time_local, dt, forc
   if (CS%debug) then
     call MOM_state_chksum("Corrector ", u_av, v_av, h, uh, vh, G, GV, US, symmetric=sym)
     ! call uvchksum("Corrector inst [uv]", u_inst, v_inst, G%HI, symmetric=sym, unscale=US%L_T_to_m_s)
+  endif
+
+  if (associated(CS%BT_cont)) then
+    if (allocated(CS%BT_cont%h_u)) then
+      !$omp target exit data map(release: CS%BT_cont%h_u)
+    endif
+    if (allocated(CS%BT_cont%h_v)) then
+      !$omp target exit data map(release: CS%BT_cont%h_v)
+    endif
+    !$omp target exit data map(release: CS%BT_cont%FA_u_W0, CS%BT_cont%FA_u_WW, &
+    !$omp CS%BT_cont%FA_u_E0, CS%BT_cont%FA_u_EE, CS%BT_cont%uBT_WW, CS%BT_cont%uBT_EE, &
+    !$omp CS%BT_cont%FA_v_S0, CS%BT_cont%FA_v_SS, CS%BT_cont%FA_v_N0, CS%BT_cont%FA_v_NN, &
+    !$omp CS%BT_cont%vBT_SS, CS%BT_cont%vBT_NN)
+    !$omp target exit data map(release: CS%BT_cont)
   endif
 
   if (showCallTree) call callTree_leave("step_MOM_dyn_split_RK2b()")
