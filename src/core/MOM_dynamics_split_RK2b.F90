@@ -643,8 +643,11 @@ subroutine step_MOM_dyn_split_RK2b(u_av, v_av, h, tv, visc, Time_local, dt, forc
 
   call cpu_clock_begin(id_clock_btcalc)
   ! Calculate the relative layer weights for determining barotropic quantities.
-  if (.not.BT_cont_BT_thick) &
+  if (.not.BT_cont_BT_thick) then
+    !$omp target data map(to: h)
     call btcalc(h, G, GV, CS%barotropic_CSp, OBC=CS%OBC)
+    !$omp end target data
+  endif
   !$omp target data map(to: h, eta)
   call bt_mass_source(h, eta, .true., G, GV, CS%barotropic_CSp)
   !$omp end target data
@@ -678,8 +681,10 @@ subroutine step_MOM_dyn_split_RK2b(u_av, v_av, h, tv, visc, Time_local, dt, forc
                   visc_rem_u=CS%visc_rem_u, visc_rem_v=CS%visc_rem_v, BT_cont=CS%BT_cont)
   call cpu_clock_end(id_clock_continuity)
   if (BT_cont_BT_thick) then
+    !$omp target data map(to: h, CS%BT_cont%h_u, CS%BT_cont%h_v)
     call btcalc(h, G, GV, CS%barotropic_CSp, CS%BT_cont%h_u, CS%BT_cont%h_v, &
                 OBC=CS%OBC)
+    !$omp end target data
   endif
   if (showCallTree) call callTree_wayPoint("done with continuity[BT_cont] (step_MOM_dyn_split_RK2b)")
 
@@ -687,6 +692,7 @@ subroutine step_MOM_dyn_split_RK2b(u_av, v_av, h, tv, visc, Time_local, dt, forc
 
   call cpu_clock_begin(id_clock_btstep)
   if (calc_dtbt) then
+    !$omp target data map(to: CS%pbce)
     if (CS%dtbt_use_bt_cont .and. associated(CS%BT_cont)) then
       call set_dtbt(G, GV, US, CS%barotropic_CSp, CS%pbce, BT_cont=CS%BT_cont, &
                     Time=Time_local - real_to_time(dt, unscale=US%T_to_s))
@@ -696,6 +702,7 @@ subroutine step_MOM_dyn_split_RK2b(u_av, v_av, h, tv, visc, Time_local, dt, forc
       call set_dtbt(G, GV, US, CS%barotropic_CSp, CS%pbce, eta=eta, &
                     Time=Time_local - real_to_time(dt, unscale=US%T_to_s))
     endif
+    !$omp end target data
   endif
   if (showCallTree) call callTree_enter("btstep(), MOM_barotropic.F90")
   ! This is the predictor step call to btstep.
@@ -877,8 +884,10 @@ subroutine step_MOM_dyn_split_RK2b(u_av, v_av, h, tv, visc, Time_local, dt, forc
   endif
 
   if (BT_cont_BT_thick) then
+    !$omp target data map(to: h, CS%BT_cont%h_u, CS%BT_cont%h_v)
     call btcalc(h, G, GV, CS%barotropic_CSp, CS%BT_cont%h_u, CS%BT_cont%h_v, &
                 OBC=CS%OBC)
+    !$omp end target data
     if (showCallTree) call callTree_wayPoint("done with btcalc[BT_cont_BT_thick] (step_MOM_dyn_split_RK2b)")
   endif
 
