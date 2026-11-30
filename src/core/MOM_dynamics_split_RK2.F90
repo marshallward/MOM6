@@ -475,6 +475,7 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
   else
     p_surf => forces%p_surf
   endif
+  !$omp target enter data map(to: p_surf) if (associated(p_surf))
 
   if (associated(CS%OBC)) then
     if (CS%debug_OBC) then
@@ -549,6 +550,7 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
                      CS%ALE_CSp, CS%ADp, p_surf, CS%pbce, CS%eta_PF)
   if (dyn_p_surf) then
     pres_to_eta = 1.0 / (GV%g_Earth * GV%H_to_RZ)
+    !$omp target update from(CS%eta_PF)
     !$OMP parallel do default(shared)
     do j=Jsq,Jeq+1 ; do i=Isq,Ieq+1
       eta_PF_start(i,j) = CS%eta_PF(i,j) - pres_to_eta * (p_surf_begin(i,j) - p_surf_end(i,j))
@@ -630,6 +632,7 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
   if (CS%debug) then
     !$omp target update from(CS%CAu_pred, CS%CAv_pred, CS%PFu, CS%PFv, CS%diffu, CS%diffv)
     !$omp target update from(u_bc_accel, v_bc_accel)
+    !$omp target update from(CS%pbce)
     call MOM_accel_chksum("pre-btstep accel", CS%CAu_pred, CS%CAv_pred, CS%PFu, CS%PFv, &
                           CS%diffu, CS%diffv, G, GV, US, CS%pbce, u_bc_accel, v_bc_accel, &
                           symmetric=sym)
@@ -732,7 +735,6 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
 
   call cpu_clock_begin(id_clock_btstep)
   if (calc_dtbt) then
-    !$omp target data map(to: CS%pbce)
     if (CS%dtbt_use_bt_cont .and. associated(CS%BT_cont)) then
       call set_dtbt(G, GV, US, CS%barotropic_CSp, CS%pbce, BT_cont=CS%BT_cont, &
                     Time=Time_local - real_to_time(dt, unscale=US%T_to_s))
@@ -742,12 +744,10 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
       call set_dtbt(G, GV, US, CS%barotropic_CSp, CS%pbce, eta=eta, &
                     Time=Time_local - real_to_time(dt, unscale=US%T_to_s))
     endif
-    !$omp end target data
   endif
   if (showCallTree) call callTree_enter("btstep(), MOM_barotropic.F90")
   ! This is the predictor step call to btstep.
   ! The CS%ADp argument here stores the weights for certain integrated diagnostics.
-  !$omp target data map(to: CS%pbce, CS%eta_PF)
   if (associated(eta_PF_start)) then
     !$omp target enter data map(to: eta_PF_start)
   endif
@@ -761,7 +761,6 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
   if (associated(eta_PF_start)) then
     !$omp target exit data map(release: eta_PF_start)
   endif
-  !$omp end target data
   if (showCallTree) call callTree_leave("btstep()")
   call cpu_clock_end(id_clock_btstep)
 
@@ -784,6 +783,7 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
     !$omp target update from(up, vp)
     !$omp target update from(CS%CAu_pred, CS%CAv_pred, CS%PFu, CS%PFv, CS%diffu, CS%diffv)
     !$omp target update from(CS%u_accel_bt, CS%v_accel_bt)
+    !$omp target update from(CS%pbce)
     call MOM_accel_chksum("Predictor accel", CS%CAu_pred, CS%CAv_pred, CS%PFu, CS%PFv, &
              CS%diffu, CS%diffv, G, GV, US, CS%pbce, CS%u_accel_bt, CS%v_accel_bt, symmetric=sym)
     call uvchksum("Predictor 1 [uv]", up, vp, G%HI, haloshift=0, symmetric=sym, unscale=US%L_T_to_m_s)
@@ -1034,6 +1034,7 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
   if (CS%debug) then
     !$omp target update from(CS%CAu, CS%CAv, CS%PFu, CS%PFv, CS%diffu, CS%diffv)
     !$omp target update from(u_bc_accel, v_bc_accel)
+    !$omp target update from(CS%pbce)
     call MOM_accel_chksum("corr pre-btstep accel", CS%CAu, CS%CAv, CS%PFu, CS%PFv, &
                           CS%diffu, CS%diffv, G, GV, US, CS%pbce, u_bc_accel, v_bc_accel, &
                           symmetric=sym)
@@ -1054,7 +1055,6 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
 
   if (showCallTree) call callTree_enter("btstep(), MOM_barotropic.F90")
   ! This is the corrector step call to btstep.
-  !$omp target data map(to: CS%pbce, CS%eta_PF)
   if (associated(eta_PF_start)) then
     !$omp target enter data map(to: eta_PF_start)
   endif
@@ -1065,7 +1065,6 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
   if (associated(eta_PF_start)) then
     !$omp target exit data map(release: eta_PF_start)
   endif
-  !$omp end target data
   if (CS%id_deta_dt>0) then
     !$omp target data map(from: deta_dt)
     do concurrent (j=js:je, i=is:ie)
@@ -1105,6 +1104,7 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
     !$omp target update from(u_inst, v_inst)
     !$omp target update from(CS%CAu, CS%CAv, CS%PFu, CS%PFv, CS%diffu, CS%diffv)
     !$omp target update from(CS%u_accel_bt, CS%v_accel_bt)
+    !$omp target update from(CS%pbce)
     call MOM_accel_chksum("Corrector accel", CS%CAu, CS%CAv, CS%PFu, CS%PFv, &
                           CS%diffu, CS%diffv, G, GV, US, CS%pbce, CS%u_accel_bt, CS%v_accel_bt, &
                           symmetric=sym)
@@ -1413,6 +1413,7 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
   endif
 
   !$omp target exit data map(release: pbv%por_face_areaU, pbv%por_face_areaV)
+  !$omp target exit data map(release: p_surf) if (associated(p_surf))
   !$omp target update from(eta)
   !$omp target exit data map(release: up, vp, hp, u_bc_accel, v_bc_accel, eta_pred, dz)
 
@@ -1764,6 +1765,7 @@ subroutine initialize_dyn_split_RK2(u, v, h, tv, uh, vh, eta, Time, G, GV, US, p
   !$omp target enter data map(to: CS%visc_rem_u, CS%visc_rem_v)
   ALLOC_(CS%eta_PF(isd:ied,jsd:jed))          ; CS%eta_PF(:,:)       = 0.0
   ALLOC_(CS%pbce(isd:ied,jsd:jed,nz))         ; CS%pbce(:,:,:)       = 0.0
+  !$omp target enter data map(to: CS%eta_PF, CS%pbce)
 
   ALLOC_(CS%u_accel_bt(IsdB:IedB,jsd:jed,nz)) ; CS%u_accel_bt(:,:,:) = 0.0
   ALLOC_(CS%v_accel_bt(isd:ied,JsdB:JedB,nz)) ; CS%v_accel_bt(:,:,:) = 0.0
@@ -2244,6 +2246,7 @@ subroutine end_dyn_split_RK2(CS)
   DEALLOC_(CS%visc_rem_u) ; DEALLOC_(CS%visc_rem_v)
 
   !$omp target exit data map(release: CS%u_av, CS%v_av, CS%h_av, CS%eta)
+  !$omp target exit data map(release: CS%eta_PF, CS%pbce)
   DEALLOC_(CS%eta) ; DEALLOC_(CS%eta_PF) ; DEALLOC_(CS%pbce)
   DEALLOC_(CS%h_av) ; DEALLOC_(CS%u_av) ; DEALLOC_(CS%v_av)
 

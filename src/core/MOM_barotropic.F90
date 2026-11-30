@@ -2043,6 +2043,7 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
       call hchksum(d_eta_PF, "BT d_eta_PF", CS%debug_BT_HI, haloshift=0, unscale=GV%H_to_MKS)
     else
       call hchksum(eta_PF, "BT eta_PF", CS%debug_BT_HI, haloshift=0, unscale=GV%H_to_MKS)
+      !$omp target update from(eta_PF_in)
       call hchksum(eta_PF_in, "BT eta_PF_in", G%HI,haloshift=0, unscale=GV%H_to_MKS)
     endif
     if (CS%linearized_BT_PV) then
@@ -2439,6 +2440,7 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
     endif
 
     ! Copy decomposed barotropic accelerations to ADp
+    !$omp target update from(pbce) if (associated(ADp%bt_pgf_u) .or. associated(ADp%bt_pgf_v))
     if ((CS%id_gtote > 0) .or. associated(ADp%bt_pgf_u)) then
       !$omp target update from(gtot_E)
     endif

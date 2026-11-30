@@ -69,6 +69,10 @@ subroutine PressureForce(h, tv, PFu, PFv, G, GV, US, CS, ALE_CSp, ADp, p_atm, pb
       !$omp target data map(to: h)
       ! Publish only when the wrapper owns the last output mapping reference.
       !$omp target enter data map(to: PFu, PFv)
+      !$omp target enter data map(to: p_atm) if (associated(p_atm))
+      if (present(eta)) then
+        !$omp target enter data map(to: eta)
+      endif
       if (present(pbce)) then
         if (.not.associated(tv%eqn_of_state)) then
           !$omp target enter data map(to: pbce)
@@ -77,10 +81,13 @@ subroutine PressureForce(h, tv, PFu, PFv, G, GV, US, CS, ALE_CSp, ADp, p_atm, pb
       call PressureForce_FV_Bouss(h, tv, PFu, PFv, G, GV, US, CS%PressureForce_FV, &
                                    ALE_CSp, ADp, p_atm, pbce, eta)
       !$omp target exit data map(from: PFu, PFv)
+      !$omp target exit data map(release: p_atm) if (associated(p_atm))
+      if (present(eta)) then
+        !$omp target exit data map(from: eta)
+      endif
       if (present(pbce)) then
         if (.not.associated(tv%eqn_of_state)) then
-          !$omp target update from(pbce)
-          !$omp target exit data map(release: pbce)
+          !$omp target exit data map(from: pbce)
         endif
       endif
       !$omp end target data
@@ -101,6 +108,12 @@ subroutine PressureForce(h, tv, PFu, PFv, G, GV, US, CS, ALE_CSp, ADp, p_atm, pb
   if (.not.(CS%Analytic_FV_PGF .and. GV%Boussinesq)) then
     ! Legacy host producers must refresh retained caller-owned output mappings.
     !$omp target update to(PFu, PFv)
+    if (present(pbce)) then
+      !$omp target update to(pbce)
+    endif
+    if (present(eta)) then
+      !$omp target update to(eta)
+    endif
   endif
 
 end subroutine Pressureforce

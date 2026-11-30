@@ -949,6 +949,8 @@ end subroutine PressureForce_FV_nonBouss
 !! range before this subroutine is called:
 !!   h(isB:ie+1,jsB:je+1), T(isB:ie+1,jsB:je+1), and S(isB:ie+1,jsB:je+1).
 subroutine PressureForce_FV_Bouss(h, tv, PFu, PFv, G, GV, US, CS, ALE_CSp, ADp, p_atm, pbce, eta)
+  ! The PressureForce wrapper supplies resident h, PFu/PFv, associated p_atm and present eta;
+  ! pbce is resident for the layer-density path. EOS and SAL/tide providers remain host-side.
   type(ocean_grid_type),                      intent(in)  :: G   !< Ocean grid structure
   type(verticalGrid_type),                    intent(in)  :: GV  !< Vertical grid structure
   type(unit_scale_type),                      intent(in)  :: US  !< A dimensional unit scaling type
@@ -1149,12 +1151,6 @@ subroutine PressureForce_FV_Bouss(h, tv, PFu, PFv, G, GV, US, CS, ALE_CSp, ADp, 
   endif
 
   !$omp target data map(alloc: e)
-  if (use_p_atm) then
-    !$omp target enter data map(to: p_atm)
-  endif
-  if (present(eta)) then
-    !$omp target enter data map(to: eta)
-  endif
 
   do concurrent (j=Jsq:Jeq+1, i=Isq:Ieq+1)
     e(i,j,nz+1) = -G%bathyT(i,j)
@@ -1928,6 +1924,7 @@ subroutine PressureForce_FV_Bouss(h, tv, PFu, PFv, G, GV, US, CS, ALE_CSp, ADp, 
       !$omp target update from(e)
     endif
     call set_pbce_Bouss(e, tv_tmp, G, GV, US, rho0_set_pbce, CS%GFS_scale, pbce)
+    !$omp target update to(pbce) if (use_EOS)
   endif
 
   if (present(eta)) then
@@ -1956,13 +1953,6 @@ subroutine PressureForce_FV_Bouss(h, tv, PFu, PFv, G, GV, US, CS, ALE_CSp, ADp, 
     endif
   endif
 
-  if (present(eta)) then
-    !$omp target update from(eta)
-    !$omp target exit data map(release: eta)
-  endif
-  if (use_p_atm) then
-    !$omp target exit data map(release: p_atm)
-  endif
   if (CS%calculate_SAL) then
     !$omp target exit data map(release: e_sal)
   endif
