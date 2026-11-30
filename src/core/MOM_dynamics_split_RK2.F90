@@ -498,8 +498,6 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
   if (associated(CS%BT_cont)) BT_cont_BT_thick = &
     (allocated(CS%BT_cont%h_u) .and. allocated(CS%BT_cont%h_v))
 
-  ! Porous-face geometry is read-only throughout this RK2 step.
-  !$omp target enter data map(to: pbv%por_face_areaU, pbv%por_face_areaV)
 
   if (CS%split_bottom_stress) then
     taux_bot => CS%taux_bot ; tauy_bot => CS%tauy_bot
@@ -1421,7 +1419,6 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
  !  call MOM_state_chksum("Corrector avg ", u_av, v_av, h_av, uh, vh, G, GV, US)
   endif
 
-  !$omp target exit data map(release: pbv%por_face_areaU, pbv%por_face_areaV)
   !$omp target exit data map(release: p_surf) if (associated(p_surf))
   !$omp target update from(eta)
   !$omp target exit data map(release: up, vp, hp, u_bc_accel, v_bc_accel, eta_pred, dz)
