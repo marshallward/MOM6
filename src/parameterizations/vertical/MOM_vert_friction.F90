@@ -671,8 +671,9 @@ subroutine vertvisc(u, v, h, forces, visc, dt, OBC, ADp, CDp, G, GV, US, CS, &
   host_bottom_stress = .true.
   if (present(return_bottom_stress)) host_bottom_stress = return_bottom_stress
 
-  ! Keep forcing, tendencies and solver work resident until the host limiter/reporting boundary.
-  !$omp target data map(to: u, v, h, forces)
+  ! Borrow resident velocities; standalone callers retain host output publication.
+  !$omp target enter data map(to: u, v)
+  !$omp target data map(to: h, forces)
   !$omp target enter data map(alloc: surface_stress)
   !$omp target enter data map(to: forces%taux, forces%tauy)
   if (DoStokesMixing .or. lfpmix) then
@@ -1002,11 +1003,9 @@ subroutine vertvisc(u, v, h, forces, visc, dt, OBC, ADp, CDp, G, GV, US, CS, &
 
   call vertvisc_limit_vel(u, v, h, ADp, CDp, forces, visc, dt, G, GV, US, CS)
 
-  ! Fence the device limiter before host OBC handling and subsequent host consumers.
-  !$omp target update from(u, v)
-
   ! Here the velocities associated with open boundary conditions are applied.
   if (associated(OBC)) then
+    !$omp target update from(u, v)
     do n=1,OBC%number_of_segments
       if (OBC%segment(n)%specified) then
         if (OBC%segment(n)%is_N_or_S) then
@@ -1025,6 +1024,8 @@ subroutine vertvisc(u, v, h, forces, visc, dt, OBC, ADp, CDp, G, GV, US, CS, &
     !$omp target update to(u, v)
   endif
   !$omp end target data
+  ! Only the last mapping owner publishes the velocity payloads.
+  !$omp target exit data map(from: u, v)
 
   ! Offer diagnostic fields for averaging.
   if (query_averaging_enabled(CS%diag)) then
@@ -1872,7 +1873,7 @@ subroutine vertvisc_coef(u, v, h, dz, forces, visc, tv, dt, G, GV, US, CS, OBC, 
   call find_ustar(forces, tv, Ustar_2d, G, GV, US, halo=1)
 
   ! find_ustar and the callers remain on the host; upload their current inputs once per call.
-  !$omp target data map(to: u, v, h, dz, Ustar_2d, forces, tv, VarMix)
+  !$omp target data map(to: u, v, h, dz, Ustar_2d, forces, tv)
   if (associated(forces%frac_shelf_u)) then
     !$omp target enter data map(to: forces%frac_shelf_u)
   endif
@@ -1890,9 +1891,7 @@ subroutine vertvisc_coef(u, v, h, dz, forces, visc, tv, dt, G, GV, US, CS, OBC, 
   if (associated(visc%Kv_shear_Bu)) then
     !$omp target update to(visc%Kv_shear_Bu)
   endif
-  if (allocated(VarMix%kdgl90_struct)) then
-    !$omp target enter data map(to: VarMix%kdgl90_struct)
-  endif
+  ! VarMix owns its control mapping and publishes GL90 structure at its producer.
   if (associated(OBC)) then
     !$omp target enter data map(to: OBC)
     !$omp target enter data map(to: OBC%segnum_u, OBC%segnum_v)
@@ -1950,9 +1949,6 @@ subroutine vertvisc_coef(u, v, h, dz, forces, visc, tv, dt, G, GV, US, CS, OBC, 
   if (associated(OBC)) then
     !$omp target exit data map(release: OBC%segnum_u, OBC%segnum_v)
     !$omp target exit data map(release: OBC)
-  endif
-  if (allocated(VarMix%kdgl90_struct)) then
-    !$omp target exit data map(release: VarMix%kdgl90_struct)
   endif
   if (allocated(tv%SpV_avg)) then
     !$omp target exit data map(release: tv%SpV_avg)

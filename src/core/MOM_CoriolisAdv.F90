@@ -200,8 +200,8 @@ subroutine CorAdCalc(u, v, h, uh, vh, CAu, CAv, OBC, AD, G, GV, US, CS, pbv, Wav
   !$omp end target data
 
   if (CS%Coriolis_En_Dis) then
-    !$omp target exit data map(delete: pbv%por_face_areaU, pbv%por_face_areaV)
-    !$omp target exit data map(delete: pbv)
+    !$omp target exit data map(release: pbv%por_face_areaU, pbv%por_face_areaV)
+    !$omp target exit data map(release: pbv)
   endif
 
   if (present(Waves)) then

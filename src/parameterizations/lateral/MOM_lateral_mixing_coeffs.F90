@@ -338,6 +338,10 @@ subroutine calc_resoln_function(h, tv, G, GV, US, CS, MEKE, OBC, dt)
       CS%kdgl90_struct(i,j,k) = CS%sqg_struct(i,j,k)
     enddo ; enddo ; enddo
   endif
+  if (allocated(CS%kdgl90_struct)) then
+    ! Publish the halo-complete host product once, not at each friction consumer.
+    !$omp target update to(CS%kdgl90_struct)
+  endif
 
   ! Calculate and store the ratio between deformation radius and grid-spacing
   ! at h-points [nondim].
@@ -590,6 +594,9 @@ subroutine calc_resoln_function(h, tv, G, GV, US, CS, MEKE, OBC, dt)
     endif
   endif
   !$OMP end parallel
+
+  ! Resolution factors remain host-produced; refresh their resident device consumers.
+  !$omp target update to(CS%Res_fn_h, CS%Res_fn_q)
 
   if (query_averaging_enabled(CS%diag)) then
     if (CS%id_Res_fn > 0) call post_data(CS%id_Res_fn, CS%Res_fn_h, CS%diag)
@@ -2127,11 +2134,29 @@ subroutine VarMix_init(Time, G, GV, US, param_file, diag, CS)
 
   ! Re-enable variable mixing if one of the schemes was enabled
   CS%use_variable_mixing = in_use .or. CS%use_variable_mixing
+
+  ! Configuration and allocation descriptors are fixed after initialization.
+  ! Only fields with current device consumers are mapped; other payloads remain host-owned.
+  !$omp target enter data map(to: CS)
+  if (allocated(CS%kdgl90_struct)) then
+    !$omp target enter data map(to: CS%kdgl90_struct)
+  endif
+  if (allocated(CS%Res_fn_h)) then
+    !$omp target enter data map(to: CS%Res_fn_h, CS%Res_fn_q)
+  endif
 end subroutine VarMix_init
 
 !> Destructor for VarMix control structure
 subroutine VarMix_end(CS)
   type(VarMix_CS), intent(inout) :: CS
+
+  if (allocated(CS%kdgl90_struct)) then
+    !$omp target exit data map(release: CS%kdgl90_struct)
+  endif
+  if (allocated(CS%Res_fn_h)) then
+    !$omp target exit data map(release: CS%Res_fn_h, CS%Res_fn_q)
+  endif
+  !$omp target exit data map(release: CS)
 
   if (allocated(CS%ebt_struct))  deallocate(CS%ebt_struct)
   if (allocated(CS%sqg_struct))  deallocate(CS%sqg_struct)

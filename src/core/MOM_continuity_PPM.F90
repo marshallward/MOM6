@@ -1047,8 +1047,8 @@ subroutine zonal_mass_flux(u, h_in, h_W, h_E, uh, dt, G, GV, US, CS, OBC, por_fa
     enddo
     !$omp end target data
   enddo ; enddo ! ij block loop
-  if (set_BT_cont) then
-    ! Publish fit outputs for the following host OBC overrides and barotropic callers.
+  if (local_open_BC .and. set_BT_cont) then
+    ! Only the following host OBC override needs these resident fit outputs.
     !$omp target update from(BT_cont%FA_u_W0, BT_cont%FA_u_WW, &
     !$omp   BT_cont%FA_u_E0, BT_cont%FA_u_EE, &
     !$omp   BT_cont%uBT_WW, BT_cont%uBT_EE)
@@ -1090,8 +1090,6 @@ subroutine zonal_mass_flux(u, h_in, h_W, h_E, uh, dt, G, GV, US, CS, OBC, por_fa
       call zonal_flux_thickness(u, h_in, h_W, h_E, BT_cont%h_u, dt, G, GV, US, LB, &
                                 CS%vol_CFL, CS%marginal_faces, OBC, por_face_areaU, visc_rem_u)
     endif
-    ! Host viscosity/diagnostic consumers still borrow the effective layer thickness.
-    !$omp target update from(BT_cont%h_u)
   endif ; endif
   !$omp end target data
 
@@ -2356,8 +2354,8 @@ subroutine meridional_mass_flux(v, h_in, h_S, h_N, vh, dt, G, GV, US, CS, OBC, p
     !$omp end target data
 
   enddo ; enddo ! ij block loops
-  if (set_BT_cont) then
-    ! Publish fit outputs for the following host OBC overrides and barotropic callers.
+  if (local_open_BC .and. set_BT_cont) then
+    ! Only the following host OBC override needs these resident fit outputs.
     !$omp target update from(BT_cont%FA_v_S0, BT_cont%FA_v_SS, &
     !$omp   BT_cont%FA_v_N0, BT_cont%FA_v_NN, &
     !$omp   BT_cont%vBT_SS, BT_cont%vBT_NN)
@@ -2399,8 +2397,6 @@ subroutine meridional_mass_flux(v, h_in, h_S, h_N, vh, dt, G, GV, US, CS, OBC, p
       call meridional_flux_thickness(v, h_in, h_S, h_N, BT_cont%h_v, dt, G, GV, US, LB, &
                                     CS%vol_CFL, CS%marginal_faces, OBC, por_face_areaV, visc_rem_v)
     endif
-    ! Host viscosity/diagnostic consumers still borrow the effective layer thickness.
-    !$omp target update from(BT_cont%h_v)
   endif ; endif
   !$omp end target data
 

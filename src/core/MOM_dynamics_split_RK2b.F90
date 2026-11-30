@@ -1229,11 +1229,18 @@ subroutine step_MOM_dyn_split_RK2b(u_av, v_av, h, tv, visc, Time_local, dt, forc
 
   if (associated(CS%BT_cont)) then
     if (allocated(CS%BT_cont%h_u)) then
+      !$omp target update from(CS%BT_cont%h_u)
       !$omp target exit data map(release: CS%BT_cont%h_u)
     endif
     if (allocated(CS%BT_cont%h_v)) then
+      !$omp target update from(CS%BT_cont%h_v)
       !$omp target exit data map(release: CS%BT_cont%h_v)
     endif
+    ! RK2b still returns its step-owned fits to host storage between calls.
+    !$omp target update from(CS%BT_cont%FA_u_W0, CS%BT_cont%FA_u_WW, &
+    !$omp CS%BT_cont%FA_u_E0, CS%BT_cont%FA_u_EE, CS%BT_cont%uBT_WW, CS%BT_cont%uBT_EE, &
+    !$omp CS%BT_cont%FA_v_S0, CS%BT_cont%FA_v_SS, CS%BT_cont%FA_v_N0, CS%BT_cont%FA_v_NN, &
+    !$omp CS%BT_cont%vBT_SS, CS%BT_cont%vBT_NN)
     !$omp target exit data map(release: CS%BT_cont%FA_u_W0, CS%BT_cont%FA_u_WW, &
     !$omp CS%BT_cont%FA_u_E0, CS%BT_cont%FA_u_EE, CS%BT_cont%uBT_WW, CS%BT_cont%uBT_EE, &
     !$omp CS%BT_cont%FA_v_S0, CS%BT_cont%FA_v_SS, CS%BT_cont%FA_v_N0, CS%BT_cont%FA_v_NN, &

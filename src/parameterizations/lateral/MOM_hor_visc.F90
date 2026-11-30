@@ -15,6 +15,7 @@ use MOM_diag_mediator,         only : post_product_v, post_product_sum_v
 use MOM_diag_mediator,         only : diag_ctrl, time_type
 use MOM_domains,               only : pass_var, CORNER, pass_vector, AGRID, BGRID_NE
 use MOM_domains,               only : To_All, Scalar_Pair
+use MOM_domains,               only : group_pass_type, create_group_pass, do_group_pass, group_pass_uses_device
 use MOM_error_handler,         only : MOM_error, FATAL, WARNING, is_root_pe
 use MOM_file_parser,           only : get_param, log_version, param_file_type
 use MOM_grid,                  only : ocean_grid_type
@@ -140,6 +141,8 @@ type, public :: hor_visc_CS ; private
                              !! limit grid Reynolds number [L4 T-1 ~> m4 s-1]
   logical :: use_cont_thick  !< If true, thickness at velocity points adopts h[uv] in BT_cont from continuity solver.
   logical :: use_cont_thick_bug  !< If true, retain an answer-changing bug for thickness at velocity points.
+  type(group_pass_type) :: pass_cont_huv
+    !< Blocking scalar-pair halo exchange for device continuity effective thickness.
   type(ZB2020_CS) :: ZB2020  !< Zanna-Bolton 2020 control structure.
   logical :: use_ZB2020      !< If true, use Zanna-Bolton 2020 parameterization.
   logical :: use_circulation !< If true, use circulation theorem to compute vorticity (for ZB20 or Leith)
@@ -329,11 +332,12 @@ subroutine horizontal_viscosity(u, v, h, uh, vh, diffu, diffv, MEKE, VarMix, &
   nkk = CS%nkblock
   if (nkk == 0) nkk = GV%ke
 
-  ! Copy inputs and preserve output halos. The wrapper owns the host-return boundary.
-  !$omp target data map(to: u, v, h, uh, vh, diffu, diffv)
+  ! Preserve output halos; a retaining caller owns any later host publication.
+  !$omp target data map(to: u, v, h, uh, vh)
+  !$omp target enter data map(to: diffu, diffv)
   call horizontal_viscosity_block(u, v, h, uh, vh, diffu, diffv, MEKE, VarMix, &
       G, GV, US, CS, nkk, tv, dt, OBC, BT, TD, ADp, hu_cont, hv_cont, STOCH)
-  !$omp target update from(diffu, diffv)
+  !$omp target exit data map(from: diffu, diffv)
   !$omp end target data
 end subroutine horizontal_viscosity
 
@@ -613,8 +617,19 @@ subroutine horizontal_viscosity_block(u, v, h, uh, vh, diffu, diffv, MEKE, VarMi
   use_MEKE_Au = allocated(MEKE%Au)
 
   use_cont_huv = CS%use_cont_thick .and. present(hu_cont) .and. present(hv_cont)
+  if (use_cont_huv) then
+    !$omp target enter data map(to: hu_cont, hv_cont)
+  endif
   if (use_cont_huv .and. .not.CS%use_cont_thick_bug) then
-    call pass_vector(hu_cont, hv_cont, G%domain, To_All+Scalar_Pair, halo=2)
+    call create_group_pass(CS%pass_cont_huv, hu_cont, hv_cont, G%domain, To_All+Scalar_Pair, &
+                           halo=2, use_device=.true.)
+    if (.not.group_pass_uses_device(CS%pass_cont_huv)) then
+      !$omp target update from(hu_cont, hv_cont)
+    endif
+    call do_group_pass(CS%pass_cont_huv, G%domain)
+    if (.not.group_pass_uses_device(CS%pass_cont_huv)) then
+      !$omp target update to(hu_cont, hv_cont)
+    endif
   endif
 
   rescale_Kh = .false.
@@ -769,9 +784,6 @@ subroutine horizontal_viscosity_block(u, v, h, uh, vh, diffu, diffv, MEKE, VarMi
     if (CS%taper_leithy) then
       !$omp target enter data map(to: zc)
     endif
-  endif
-  if (use_cont_huv) then
-    !$omp target enter data map(to: hu_cont, hv_cont)
   endif
   if (CS%id_Kh_h > 0 .or. CS%debug) then
     !$omp target enter data map(alloc: Kh_h)
@@ -2238,8 +2250,8 @@ subroutine horizontal_viscosity_block(u, v, h, uh, vh, diffu, diffv, MEKE, VarMi
     !$omp target exit data map(delete: visc_limit_h_frac, visc_limit_q_frac)
   endif
   if (rescale_Kh) then
-    !$omp target exit data map(delete: VarMix%Res_fn_h, VarMix%Res_fn_q)
-    !$omp target exit data map(delete: VarMix)
+    !$omp target exit data map(release: VarMix%Res_fn_h, VarMix%Res_fn_q)
+    !$omp target exit data map(release: VarMix)
   endif
   !$omp target exit data map(delete: Shear_mag, vert_vort_mag, Kh, str_xx, str_xy)
   !$omp target exit data map(delete: visc_bound_rem, hrat_min)
@@ -2284,7 +2296,8 @@ subroutine horizontal_viscosity_block(u, v, h, uh, vh, diffu, diffv, MEKE, VarMi
     endif
   endif
   if (use_cont_huv) then
-    !$omp target exit data map(delete: hu_cont, hv_cont)
+    ! Retaining callers own publication; otherwise return the updated halos to the host.
+    !$omp target exit data map(from: hu_cont, hv_cont)
   endif
 
   ! Download tendencies only for internal host consumers. Preserve posting before ZB2020.
