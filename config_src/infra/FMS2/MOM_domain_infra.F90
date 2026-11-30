@@ -971,7 +971,11 @@ pure logical function group_pass_uses_device(group)
   type(group_pass_type), intent(in) :: group
     !< Group whose effective residency policy is queried.
 
+#ifdef HAVE_FMS_OMP_OFFLOAD
   group_pass_uses_device = group%use_device
+#else
+  group_pass_uses_device = .false.
+#endif
 end function group_pass_uses_device
 
 
@@ -1201,7 +1205,11 @@ subroutine do_group_pass(group, MOM_dom, clock)
 
   if (present(clock)) then ; if (clock>0) call cpu_clock_begin(clock) ; endif
 
+#ifdef HAVE_FMS_OMP_OFFLOAD
   call mpp_do_group_update(group%group, MOM_dom%mpp_domain, d_type, omp_offload=group%use_device)
+#else
+  call mpp_do_group_update(group%group, MOM_dom%mpp_domain, d_type)
+#endif
 
   if (present(clock)) then ; if (clock>0) call cpu_clock_end(clock) ; endif
 

@@ -256,6 +256,8 @@ AX_FC_CHECK_MODULE([fms2_io_mod], [
   MODEL_FRAMEWORK=${srcdir}/config_src/infra/FMS1
 ])
 
+MOM6_FMS_OMP_OFFLOAD
+
 
 # GSW configuration
 AS_IF([test "$with_gsw" = yes], [
