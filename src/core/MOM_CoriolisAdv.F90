@@ -185,14 +185,7 @@ subroutine CorAdCalc(u, v, h, uh, vh, CAu, CAv, OBC, AD, G, GV, US, CS, pbv, Wav
     !$omp target enter data map(to: pbv%por_face_areaU, pbv%por_face_areaV)
   endif
 
-  if (present(Waves)) then
-    if (associated(Waves)) then
-      if (Waves%Stokes_VF) then
-        !$omp target enter data map(to: Waves)
-        !$omp target enter data map(to: Waves%us_x, Waves%us_y)
-      endif
-    endif
-  endif
+  ! Stokes profiles are wave-module-owned inputs, shared with vertical friction.
 
   ! Preserve untouched halo values.
   !$omp target data map(to: u, v, h, uh, vh, AD) map(tofrom: CAu, CAv)
@@ -204,14 +197,6 @@ subroutine CorAdCalc(u, v, h, uh, vh, CAu, CAv, OBC, AD, G, GV, US, CS, pbv, Wav
     !$omp target exit data map(release: pbv)
   endif
 
-  if (present(Waves)) then
-    if (associated(Waves)) then
-      if (Waves%Stokes_VF) then
-        !$omp target exit data map(delete: Waves%us_x, Waves%us_y)
-        !$omp target exit data map(delete: Waves)
-      endif
-    endif
-  endif
 end subroutine CorAdCalc
 
 

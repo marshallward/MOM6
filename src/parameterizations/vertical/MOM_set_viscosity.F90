@@ -2165,7 +2165,21 @@ subroutine set_viscous_ML(u, v, h, tv, forces, visc, dt, G, GV, US, CS)
                    "forces%frac_shelf_v is associated, but the other is not.")
 
   ! Extract the friction velocity from the forcing type.
+  !$omp target data map(to: forces, tv) map(alloc: U_star_2d)
+
+  !$omp target enter data map(to: forces%ustar) if (associated(forces%ustar))
+  !$omp target enter data map(to: forces%tau_mag) if (associated(forces%tau_mag))
+  !$omp target enter data map(alloc: tv%SpV_avg) if (allocated(tv%SpV_avg))
+  !$omp target update to(tv%SpV_avg) if (allocated(tv%SpV_avg))
+
+  !$omp target update to(U_star_2d)
   call find_ustar(forces, tv, U_star_2d, G, GV, US, halo=1, H_T_units=.true.)
+  !$omp target update from(U_star_2d)
+
+  !$omp target exit data map(release: tv%SpV_avg) if (allocated(tv%SpV_avg))
+  !$omp target exit data map(release: forces%tau_mag) if (associated(forces%tau_mag))
+  !$omp target exit data map(release: forces%ustar) if (associated(forces%ustar))
+  !$omp end target data
 
   if (associated(forces%frac_shelf_u)) then
     ! This configuration has ice shelves, and the appropriate variables need to be

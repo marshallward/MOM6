@@ -845,7 +845,24 @@ subroutine step_MOM(forces_in, fluxes_in, sfc_state, Time_start, time_int_in, CS
       ! Update wave information, which is presently kept static over each call to step_mom
       Time_end_diag = Time_start + real_to_time(time_interval, unscale=US%T_to_s)
       call enable_averages(time_interval, Time_end_diag, CS%diag)
+
+      !$omp target data map(to: forces, CS%tv) map(alloc: U_star)
+
+      !$omp target enter data map(to: forces%ustar) if (associated(forces%ustar))
+      !$omp target enter data map(to: forces%tau_mag) if (associated(forces%tau_mag))
+      !$omp target enter data map(alloc: CS%tv%SpV_avg) if (allocated(CS%tv%SpV_avg))
+      !$omp target update to(CS%tv%SpV_avg) if (allocated(CS%tv%SpV_avg))
+
+      ! Preserve output storage outside the requested halo.
+      !$omp target update to(U_star)
       call find_ustar(forces, CS%tv, U_star, G, GV, US, halo=1)
+      !$omp target update from(U_star)
+
+      !$omp target exit data map(release: CS%tv%SpV_avg) if (allocated(CS%tv%SpV_avg))
+      !$omp target exit data map(release: forces%tau_mag) if (associated(forces%tau_mag))
+      !$omp target exit data map(release: forces%ustar) if (associated(forces%ustar))
+
+      !$omp end target data
       call thickness_to_dz(h, CS%tv, dz, G, GV, US, halo_size=1)
       call Update_Stokes_Drift(G, GV, US, Waves, dz, U_star, time_interval, do_dyn)
       call disable_averaging(CS%diag)
@@ -869,6 +886,17 @@ subroutine step_MOM(forces_in, fluxes_in, sfc_state, Time_start, time_int_in, CS
                                      unscale=US%RZ_T_to_kg_m2s*US%L_T_to_m_s)
   endif
   call cpu_clock_end(id_clock_other)
+
+  if (do_dyn) then
+    ! Own mechanical forcing through all ocean substeps in this forcing interval.
+    ! Rotation, homogenization and the host forcing halo exchange are complete.
+    !$omp target enter data map(to: forces)
+    !$omp target enter data map(alloc: forces%taux, forces%tauy)
+    ! Refresh incoming values even if the stress storage already has a mapping.
+    !$omp target update to(forces%taux, forces%tauy)
+    !$omp target enter data map(to: forces%ustar) if (associated(forces%ustar))
+    !$omp target enter data map(to: forces%tau_mag) if (associated(forces%tau_mag))
+  endif
 
   rel_time = 0.0
   do n=1,n_max
@@ -1166,6 +1194,13 @@ subroutine step_MOM(forces_in, fluxes_in, sfc_state, Time_start, time_int_in, CS
                       dt_forcing=real_to_time(time_interval, unscale=US%T_to_s) )
 
   call cpu_clock_end(id_clock_other)
+
+  if (do_dyn) then
+    !$omp target exit data map(release: forces%ustar) if (associated(forces%ustar))
+    !$omp target exit data map(release: forces%tau_mag) if (associated(forces%tau_mag))
+    !$omp target exit data map(release: forces%taux, forces%tauy)
+    !$omp target exit data map(release: forces)
+  endif
 
   ! De-rotate fluxes and copy back to the input, since they can be changed.
   if (CS%rotate_index) then

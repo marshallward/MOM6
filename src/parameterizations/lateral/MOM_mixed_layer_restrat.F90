@@ -313,7 +313,23 @@ subroutine mixedlayer_restrat_OM4(h, uhtr, vhtr, tv, forces, dt, h_MLD, VarMix, 
        "available without the Boussinesq approximation.")
 
   ! Extract the friction velocity from the forcing type.
+  !$omp target data map(to: forces, tv) map(alloc: U_star_2d)
+
+  !$omp target enter data map(to: forces%ustar) if (associated(forces%ustar))
+  !$omp target enter data map(to: forces%tau_mag) if (associated(forces%tau_mag))
+  !$omp target enter data map(alloc: tv%SpV_avg) if (allocated(tv%SpV_avg))
+  !$omp target update to(tv%SpV_avg) if (allocated(tv%SpV_avg))
+
+  ! Preserve output storage outside the requested halo.
+  !$omp target update to(U_star_2d)
   call find_ustar(forces, tv, U_star_2d, G, GV, US, halo=1, H_T_units=.true.)
+  !$omp target update from(U_star_2d)
+
+  !$omp target exit data map(release: tv%SpV_avg) if (allocated(tv%SpV_avg))
+  !$omp target exit data map(release: forces%tau_mag) if (associated(forces%tau_mag))
+  !$omp target exit data map(release: forces%ustar) if (associated(forces%ustar))
+
+  !$omp end target data
 
   if (CS%MLE_density_diff > 0.) then ! We need to calculate a mixed layer depth, MLD.
     call detect_mld(h, tv, MLD_fast, G, GV, CS)
@@ -890,7 +906,23 @@ subroutine mixedlayer_restrat_Bodner(CS, G, GV, US, h, uhtr, vhtr, tv, forces, d
     call pass_var(bflux, G%domain, halo=1)
 
   ! Extract the friction velocity from the forcing type.
+  !$omp target data map(to: forces, tv) map(alloc: U_star_2d)
+
+  !$omp target enter data map(to: forces%ustar) if (associated(forces%ustar))
+  !$omp target enter data map(to: forces%tau_mag) if (associated(forces%tau_mag))
+  !$omp target enter data map(alloc: tv%SpV_avg) if (allocated(tv%SpV_avg))
+  !$omp target update to(tv%SpV_avg) if (allocated(tv%SpV_avg))
+
+  ! Preserve output storage outside the requested halo.
+  !$omp target update to(U_star_2d)
   call find_ustar(forces, tv, U_star_2d, G, GV, US, halo=1)
+  !$omp target update from(U_star_2d)
+
+  !$omp target exit data map(release: tv%SpV_avg) if (allocated(tv%SpV_avg))
+  !$omp target exit data map(release: forces%tau_mag) if (associated(forces%tau_mag))
+  !$omp target exit data map(release: forces%ustar) if (associated(forces%ustar))
+
+  !$omp end target data
 
   Lam2_available = present(Lam2)
   if (Lam2_available) Lam2_available = associated(Lam2)
@@ -1354,7 +1386,19 @@ subroutine mixedlayer_restrat_BML(h, uhtr, vhtr, tv, forces, dt, G, GV, US, CS)
          "The Stanley parameterization is not available with the BML.")
 
   ! Extract the friction velocity from the forcing type.
+  !$omp target data map(to: forces, tv) map(alloc: U_star_2d)
+  !$omp target enter data map(to: forces%ustar) if (associated(forces%ustar))
+  !$omp target enter data map(to: forces%tau_mag) if (associated(forces%tau_mag))
+  !$omp target enter data map(alloc: tv%SpV_avg) if (allocated(tv%SpV_avg))
+  !$omp target update to(tv%SpV_avg) if (allocated(tv%SpV_avg))
+  ! Preserve output storage outside the requested halo.
+  !$omp target update to(U_star_2d)
   call find_ustar(forces, tv, U_star_2d, G, GV, US, halo=1, H_T_units=.true.)
+  !$omp target update from(U_star_2d)
+  !$omp target exit data map(release: tv%SpV_avg) if (allocated(tv%SpV_avg))
+  !$omp target exit data map(release: forces%tau_mag) if (associated(forces%tau_mag))
+  !$omp target exit data map(release: forces%ustar) if (associated(forces%ustar))
+  !$omp end target data
 
   ! Fix this later for nkml >= 3.
 

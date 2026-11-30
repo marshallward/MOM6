@@ -556,6 +556,8 @@ end subroutine find_coupling_coef_gl90
 !! $r_k$ is a Rayleigh drag term due to channel drag.
 !! There is an additional stress term on the right-hand side
 !! if DIRECT_STRESS is true, applied to the surface layer.
+!! Callers provide device-current u, v and h and own their mapping lifetimes.
+!! Host-facing callers also publish the resulting velocities at their boundary.
 subroutine vertvisc(u, v, h, forces, visc, dt, OBC, ADp, CDp, G, GV, US, CS, &
                     taux_bot, tauy_bot, fpmix, Waves, return_bottom_stress)
   type(ocean_grid_type),   intent(in)    :: G      !< Ocean grid structure
@@ -671,15 +673,8 @@ subroutine vertvisc(u, v, h, forces, visc, dt, OBC, ADp, CDp, G, GV, US, CS, &
   host_bottom_stress = .true.
   if (present(return_bottom_stress)) host_bottom_stress = return_bottom_stress
 
-  ! Borrow resident velocities; standalone callers retain host output publication.
-  !$omp target enter data map(to: u, v)
-  !$omp target data map(to: h, forces)
-  !$omp target enter data map(alloc: surface_stress)
-  !$omp target enter data map(to: forces%taux, forces%tauy)
-  if (DoStokesMixing .or. lfpmix) then
-    !$omp target enter data map(to: Waves)
-    !$omp target enter data map(to: Waves%Us_x, Waves%Us_y)
-  endif
+  ! Callers own state residency; step_MOM owns mechanical forcing and surface stresses.
+  ! The wave module owns and refreshes Stokes profiles shared with Coriolis.
   !   Update the zonal velocity component using a modification of a standard
   ! tridiagonal solver.
 
@@ -719,6 +714,7 @@ subroutine vertvisc(u, v, h, forces, visc, dt, OBC, ADp, CDp, G, GV, US, CS, &
   !   One option is to have the wind stress applied as a body force
   ! over the topmost Hmix fluid.  If DIRECT_STRESS is not defined,
   ! the wind stress is applied as a stress boundary condition.
+  !$omp target enter data map(alloc: surface_stress)
   if (CS%direct_stress) then
     do concurrent (j=G%jsc:G%jec, I=Isq:Ieq, G%mask2dCu(I,j) > 0.) &
         DO_LOCALITY(local(k,zDS,stress,h_a,hfr))
@@ -994,11 +990,6 @@ subroutine vertvisc(u, v, h, forces, visc, dt, OBC, ADp, CDp, G, GV, US, CS, &
   if (allocated(visc%tauy_shelf)) then
     !$omp target update from(visc%tauy_shelf)
   endif
-  if (DoStokesMixing .or. lfpmix) then
-    !$omp target exit data map(release: Waves%Us_x, Waves%Us_y)
-    !$omp target exit data map(release: Waves)
-  endif
-  !$omp target exit data map(release: forces%taux, forces%tauy)
   !$omp target exit data map(release: surface_stress)
 
   call vertvisc_limit_vel(u, v, h, ADp, CDp, forces, visc, dt, G, GV, US, CS)
@@ -1023,9 +1014,6 @@ subroutine vertvisc(u, v, h, forces, visc, dt, OBC, ADp, CDp, G, GV, US, CS, &
     enddo
     !$omp target update to(u, v)
   endif
-  !$omp end target data
-  ! Only the last mapping owner publishes the velocity payloads.
-  !$omp target exit data map(from: u, v)
 
   ! Offer diagnostic fields for averaging.
   if (query_averaging_enabled(CS%diag)) then
@@ -1801,6 +1789,7 @@ end subroutine vertvisc_remnant_v
 !> Calculate the coupling coefficients (CS%a_u, CS%a_v, CS%a_u_gl90, CS%a_v_gl90)
 !! and effective layer thicknesses (CS%h_u and CS%h_v) for later use in the
 !! applying the implicit vertical viscosity via vertvisc().
+!! Callers provide device-current u, v and h and own their mapping lifetimes.
 subroutine vertvisc_coef(u, v, h, dz, forces, visc, tv, dt, G, GV, US, CS, OBC, VarMix)
   type(ocean_grid_type),   intent(in)    :: G      !< Ocean grid structure
   type(verticalGrid_type), intent(in)    :: GV     !< Ocean vertical grid structure
@@ -1870,10 +1859,7 @@ subroutine vertvisc_coef(u, v, h, dz, forces, visc, tv, dt, G, GV, US, CS, OBC, 
     !$omp target enter data map(to: CS%a1_shelf_v)
   endif
 
-  call find_ustar(forces, tv, Ustar_2d, G, GV, US, halo=1)
-
-  ! find_ustar and the callers remain on the host; upload their current inputs once per call.
-  !$omp target data map(to: u, v, h, dz, Ustar_2d, forces, tv)
+  !$omp target data map(to: dz, tv)
   if (associated(forces%frac_shelf_u)) then
     !$omp target enter data map(to: forces%frac_shelf_u)
   endif
@@ -1883,6 +1869,9 @@ subroutine vertvisc_coef(u, v, h, dz, forces, visc, tv, dt, G, GV, US, CS, OBC, 
   if (allocated(tv%SpV_avg)) then
     !$omp target enter data map(to: tv%SpV_avg)
   endif
+
+  !$omp target enter data map(alloc: Ustar_2d)
+  call find_ustar(forces, tv, Ustar_2d, G, GV, US, halo=1)
   ! Shear fields still have host producers in diabatic mixing, ALE and halo passes.
   ! Their storage is persistent; refresh values without creating a new mapping.
   if (associated(visc%Kv_shear)) then
@@ -1960,6 +1949,7 @@ subroutine vertvisc_coef(u, v, h, dz, forces, visc, tv, dt, G, GV, US, CS, OBC, 
     !$omp target exit data map(release: forces%frac_shelf_u)
   endif
   !$omp end target data
+  !$omp target exit data map(release: Ustar_2d)
 
   ! Host debug/diagnostic consumers need only the requested coefficients.
   if (CS%debug .or. (CS%id_h_u > 0)) then

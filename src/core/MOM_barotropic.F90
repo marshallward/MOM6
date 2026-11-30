@@ -1484,7 +1484,7 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
 ! between the accelerations due to the average of the layer equations and the
 ! barotropic calculation.
 
-  !$omp target enter data map(to: forces%taux, forces%tauy)
+  ! Surface stresses are resident for the enclosing step_MOM forcing interval.
   do concurrent (j=js:je, I=is-1:ie) DO_LOCALITY(local(Htot_avg)) ; if (G%OBCmaskCu(I,j) > 0.0) then
     if (CS%nonlin_stress) then
       if (GV%Boussinesq) then
@@ -1551,7 +1551,6 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
     ! The inverse depths otherwise have only device consumers after initialization.
     !$omp target update from(CS%IDatu, CS%IDatv)
   endif
-  !$omp target exit data map(release: forces%taux, forces%tauy)
 
   ! bc_accel_u & bc_accel_v are only available on the potentially
   ! non-symmetric computational domain.
