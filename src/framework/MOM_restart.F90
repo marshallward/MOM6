@@ -55,6 +55,8 @@ end type p3d
 !> A type for making arrays of pointers to 2-d arrays
 type p2d
   real, dimension(:,:), pointer :: p => NULL() !< A pointer to a 2d array in arbitrary rescaled units [A ~> a]
+  logical :: on_device = .false.
+    !< If true, refresh the host field from its device mapping before restart output.
 end type p2d
 
 !> A type for making arrays of pointers to 1-d arrays
@@ -283,7 +285,7 @@ subroutine register_restart_field_ptr4d(f_ptr, var_desc, mandatory, CS, conversi
 end subroutine register_restart_field_ptr4d
 
 !> Register a 2-d field for restarts, providing the metadata in a structure
-subroutine register_restart_field_ptr2d(f_ptr, var_desc, mandatory, CS, conversion)
+subroutine register_restart_field_ptr2d(f_ptr, var_desc, mandatory, CS, conversion, on_device)
   real, dimension(:,:), &
                       target, intent(in) :: f_ptr     !< A pointer to the field to be read or written
                                                       !! in arbitrary rescaled units [A ~> a]
@@ -293,6 +295,8 @@ subroutine register_restart_field_ptr2d(f_ptr, var_desc, mandatory, CS, conversi
   type(MOM_restart_CS),       intent(inout) :: CS     !< MOM restart control struct
   real,             optional, intent(in) :: conversion !< A factor to multiply a restart field by
                                                       !! before it is written [a A-1 ~> 1], 1 by default.
+  logical,          optional, intent(in) :: on_device
+    !< If true, device storage supplies the current field before restart output; default false.
 
   if (.not.CS%initialized) call MOM_error(FATAL, "MOM_restart " // &
       "register_restart_field: Module must be initialized before it is used.")
@@ -313,6 +317,8 @@ subroutine register_restart_field_ptr2d(f_ptr, var_desc, mandatory, CS, conversi
                      caller="register_restart_field_ptr2d")
 
   CS%var_ptr2d(CS%novars)%p => f_ptr
+  CS%var_ptr2d(CS%novars)%on_device = .false.
+  if (present(on_device)) CS%var_ptr2d(CS%novars)%on_device = on_device
   CS%var_ptr4d(CS%novars)%p => NULL()
   CS%var_ptr3d(CS%novars)%p => NULL()
   CS%var_ptr1d(CS%novars)%p => NULL()
@@ -397,7 +403,7 @@ end subroutine register_restart_field_ptr0d
 
 !> Register a pair of rotationally equivalent 2d restart fields
 subroutine register_restart_pair_ptr2d(a_ptr, b_ptr, a_desc, b_desc, &
-                mandatory, CS, conversion, scalar_pair)
+                mandatory, CS, conversion, scalar_pair, on_device)
   real, dimension(:,:), target, intent(in) :: a_ptr   !< First field pointer
                                                       !! in arbitrary rescaled units [A ~> a]
   real, dimension(:,:), target, intent(in) :: b_ptr   !< Second field pointer
@@ -411,6 +417,8 @@ subroutine register_restart_pair_ptr2d(a_ptr, b_ptr, a_desc, b_desc, &
   logical,            optional, intent(in) :: scalar_pair !< If true, the arrays describe a pair of
                                                       !! scalars, instead of vector components
                                                       !! whose signs change when rotated
+  logical,            optional, intent(in) :: on_device
+    !< If true, device storage supplies both current fields before restart output; default false.
 
   ! Local variables
   real :: a_conv, b_conv  ! Factors to multipy the a- and b-components by before they are written,
@@ -420,11 +428,11 @@ subroutine register_restart_pair_ptr2d(a_ptr, b_ptr, a_desc, b_desc, &
   call set_conversion_pair(a_conv, b_conv, CS%turns, conversion, scalar_pair)
 
   if (modulo(CS%turns, 2) == 0) then  ! This is the usual case.
-    call register_restart_field(a_ptr, a_desc, mandatory, CS, conversion=a_conv)
-    call register_restart_field(b_ptr, b_desc, mandatory, CS, conversion=b_conv)
+    call register_restart_field(a_ptr, a_desc, mandatory, CS, conversion=a_conv, on_device=on_device)
+    call register_restart_field(b_ptr, b_desc, mandatory, CS, conversion=b_conv, on_device=on_device)
   else
-    call register_restart_field(b_ptr, a_desc, mandatory, CS, conversion=a_conv)
-    call register_restart_field(a_ptr, b_desc, mandatory, CS, conversion=b_conv)
+    call register_restart_field(b_ptr, a_desc, mandatory, CS, conversion=a_conv, on_device=on_device)
+    call register_restart_field(a_ptr, b_desc, mandatory, CS, conversion=b_conv, on_device=on_device)
   endif
 end subroutine register_restart_pair_ptr2d
 
@@ -1733,6 +1741,7 @@ subroutine save_restart(directory, time, G, CS, time_stamped, filename, GV, num_
       if (associated(CS%var_ptr3d(m)%p)) then
         check_val(m-start_var+1,1) = chksum(CS%var_ptr3d(m)%p(isL:ieL,jsL:jeL,:), turns=-turns, unscale=conv)
       elseif (associated(CS%var_ptr2d(m)%p)) then
+        !$omp target update from(CS%var_ptr2d(m)%p) if (CS%var_ptr2d(m)%on_device)
         check_val(m-start_var+1,1) = chksum(CS%var_ptr2d(m)%p(isL:ieL,jsL:jeL), turns=-turns, unscale=conv)
       elseif (associated(CS%var_ptr4d(m)%p)) then
         check_val(m-start_var+1,1) = chksum(CS%var_ptr4d(m)%p(isL:ieL,jsL:jeL,:,:), turns=-turns, unscale=conv)

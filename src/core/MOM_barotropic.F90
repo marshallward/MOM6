@@ -713,6 +713,8 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
     !< Effective blocking exchange location for force/reference, surface/remnant and face-area groups.
   logical :: device_averages, device_etaav
     !< Effective blocking exchange location for averaged velocities/transports and surface height.
+  logical :: device_e_anom
+    !< Effective blocking exchange location for the surface-height pressure anomaly.
   logical :: add_uh0
 
   real :: dyn_coef_max ! The maximum stable value of dyn_coef_eta
@@ -883,7 +885,8 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
   if (find_etaav) then
     call create_group_pass(CS%pass_etaav, etaav, G%Domain, use_device=.not.G%nonblocking_updates)
   endif
-  call create_group_pass(CS%pass_e_anom, e_anom, G%Domain)
+  call create_group_pass(CS%pass_e_anom, e_anom, G%Domain, use_device=.not.G%nonblocking_updates)
+  device_e_anom = group_pass_uses_device(CS%pass_e_anom)
   call create_group_pass(CS%pass_ubta_uhbta, CS%ubtav, CS%vbtav, G%Domain, &
                          use_device=.not.G%nonblocking_updates)
   call create_group_pass(CS%pass_ubta_uhbta, uhbtav, vhbtav, G%Domain)
@@ -2206,8 +2209,7 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
       e_anom(i,j) = dgeo_de * (0.5 * (eta(i,j) + eta_in(i,j)) - eta_PF(i,j))
     enddo
   endif
-  ! The following OBC adjustments and halo pass remain host-side.
-  !$omp target update from(e_anom)
+  !$omp target update from(e_anom) if (.not.device_e_anom .or. apply_OBCs)
   if (apply_OBCs) then
     ! This block of code may be unnecessary because e_anom is only used for accelerations that
     ! are then recalculated at OBC points.
@@ -2227,12 +2229,12 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
       enddo ; enddo
     endif
   endif
+  !$omp target update to(e_anom) if (device_e_anom .and. apply_OBCs)
 
   ! Note that it is possible that eta_out and eta_in are the same array.
   do concurrent (j=js:je, i=is:ie)
     eta_out(i,j) = eta_wtd(i,j) * I_sum_wt_eta
   enddo
-  !$omp target update from(eta_out)
 
   ! Accumulator is updated at the end of every baroclinic time step.
   ! Harmonic analysis will not be performed of a field that is not registered.
@@ -2249,7 +2251,7 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
   else
     if (find_etaav) call do_group_pass(CS%pass_etaav, G%Domain)
     call do_group_pass(CS%pass_e_anom, G%Domain)
-    !$omp target update to(e_anom)
+    !$omp target update to(e_anom) if (.not.device_e_anom)
   endif
   if (id_clock_pass_post > 0) call cpu_clock_end(id_clock_pass_post)
   if (id_clock_calc_post > 0) call cpu_clock_begin(id_clock_calc_post)
@@ -2441,6 +2443,7 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
 
     ! Copy decomposed barotropic accelerations to ADp
     !$omp target update from(pbce) if (associated(ADp%bt_pgf_u) .or. associated(ADp%bt_pgf_v))
+    !$omp target update from(e_anom) if (associated(ADp%bt_pgf_u) .or. associated(ADp%bt_pgf_v))
     if ((CS%id_gtote > 0) .or. associated(ADp%bt_pgf_u)) then
       !$omp target update from(gtot_E)
     endif
@@ -2499,6 +2502,7 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
       !$omp target update from(CS%eta_cor)
       call post_data(CS%id_eta_cor, CS%eta_cor, CS%diag)
     endif
+    !$omp target update from(eta_out) if (CS%id_eta_bt > 0)
     if (CS%id_eta_bt > 0) call post_data(CS%id_eta_bt, eta_out, CS%diag) ! - G%Z_ref?
     if (CS%id_gtotn > 0) then
       call post_data(CS%id_gtotn, gtot_N(isd:ied,jsd:jed), CS%diag)
@@ -2569,6 +2573,7 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
       !$omp target update from(bt_rem_v)
       call post_data(CS%id_bt_rem_v, bt_rem_v(isd:ied,JsdB:JedB), CS%diag)
     endif
+    !$omp target update from(e_anom) if (CS%id_etaPF_anom > 0)
     if (CS%id_etaPF_anom > 0) call post_data(CS%id_etaPF_anom, e_anom(isd:ied,jsd:jed), CS%diag)
 
     if (use_BT_cont) then
@@ -2714,8 +2719,6 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
   if (find_etaav .and. .not.device_etaav) then
     !$omp target update to(etaav)
   endif
-  ! These private restart fields still have a host-owned restart registration.
-  !$omp target update from(CS%ubtav, CS%vbtav)
 
   deallocate(wt_vel, wt_eta, wt_trans, wt_accel, wt_accel2)
   !$omp target exit data map(release: eta, eta_PF, eta_IC, eta_PF_1, d_eta_PF, dyn_coef_eta)
@@ -2729,7 +2732,7 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
   !$omp target exit data map(release: av_rem_u, av_rem_v, bt_rem_u, bt_rem_v)
   !$omp target exit data map(release: eta_sum, eta_wtd, ubt_wtd, vbt_wtd, &
   !$omp PFu_avg, PFv_avg, Coru_avg, Corv_avg, LDu_avg, LDv_avg, e_anom)
-  !$omp target exit data map(release: eta_out)
+  !$omp target exit data map(from: eta_out)
   ! Publish only for callers without an enclosing output mapping.
   !$omp target exit data map(from: uhbtav, vhbtav, accel_layer_u, accel_layer_v)
   if (find_etaav) then
@@ -7194,6 +7197,7 @@ subroutine barotropic_get_tav(CS, ubtav, vbtav, G, US)
   ! Local variables
   integer :: i,j
 
+  !$omp target update from(CS%ubtav, CS%vbtav)
   do j=G%jsc,G%jec ; do I=G%isc-1,G%iec
     ubtav(I,j) = CS%ubtav(I,j)
   enddo ; enddo
@@ -7297,7 +7301,7 @@ subroutine register_barotropic_restarts(HI, GV, US, param_file, CS, restart_CS)
   vd(3) = var_desc("vbtav","m s-1","Time mean barotropic meridional velocity",&
                 hor_grid='v', z_grid='1')
   call register_restart_pair(CS%ubtav, CS%vbtav, vd(2), vd(3), .false., restart_CS, &
-                             conversion=US%L_T_to_m_s)
+                             conversion=US%L_T_to_m_s, on_device=.true.)
 
   if (CS%gradual_BT_ICs) then
     vd(2) = var_desc("ubt_IC", "m s-1", &
