@@ -442,7 +442,7 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
   showCallTree = callTree_showQuery()
   if (showCallTree) call callTree_enter("step_MOM_dyn_split_RK2(), MOM_dynamics_split_RK2.F90")
 
-  !$omp target enter data map(alloc: up, vp, hp, u_bc_accel, v_bc_accel, eta_pred)
+  !$omp target enter data map(alloc: up, vp, hp, u_bc_accel, v_bc_accel, eta_pred, dz)
   do concurrent (k=1:nz, j=G%jsd:G%jed, i=G%IsdB:G%IedB)
     up(i,j,k) = 0.0
   enddo
@@ -658,7 +658,7 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
     !$omp target update from(up, vp)
     call uvchksum("before vertvisc: up", up, vp, G%HI, haloshift=0, symmetric=sym, unscale=US%L_T_to_m_s)
   endif
-  call thickness_to_dz(h, tv, dz, G, GV, US, halo_size=1)
+  call thickness_to_dz(h, tv, dz, G, GV, US, halo_size=1, on_device=.true.)
   call vertvisc_coef(up, vp, h, dz, forces, visc, tv, dt, G, GV, US, CS%vertvisc_CSp, CS%OBC, VarMix)
   call vertvisc_remnant(visc, CS%visc_rem_u, CS%visc_rem_v, dt, G, GV, US, CS%vertvisc_CSp)
   call cpu_clock_end(id_clock_vertvisc)
@@ -825,7 +825,7 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
     enddo
   endif
 
-  call thickness_to_dz(h, tv, dz, G, GV, US, halo_size=1)
+  call thickness_to_dz(h, tv, dz, G, GV, US, halo_size=1, on_device=.true.)
   call vertvisc_coef(up, vp, h, dz, forces, visc, tv, dt_pred, G, GV, US, CS%vertvisc_CSp, &
                      CS%OBC, VarMix)
 
@@ -1139,7 +1139,7 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
     enddo
   endif
 
-  call thickness_to_dz(h, tv, dz, G, GV, US, halo_size=1)
+  call thickness_to_dz(h, tv, dz, G, GV, US, halo_size=1, on_device=.true.)
   call vertvisc_coef(u_inst, v_inst, h, dz, forces, visc, tv, dt, G, GV, US, CS%vertvisc_CSp, CS%OBC, VarMix)
 
   if (CS%fpmix) then
@@ -1417,7 +1417,7 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
   !$omp target exit data map(release: pbv%por_face_areaU, pbv%por_face_areaV)
   !$omp target update from(eta)
   !$omp target exit data map(release: u_av, v_av)
-  !$omp target exit data map(release: up, vp, hp, u_bc_accel, v_bc_accel, eta_pred)
+  !$omp target exit data map(release: up, vp, hp, u_bc_accel, v_bc_accel, eta_pred, dz)
 
   if (showCallTree) call callTree_leave("step_MOM_dyn_split_RK2()")
 

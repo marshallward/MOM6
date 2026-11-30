@@ -1789,7 +1789,7 @@ end subroutine vertvisc_remnant_v
 !> Calculate the coupling coefficients (CS%a_u, CS%a_v, CS%a_u_gl90, CS%a_v_gl90)
 !! and effective layer thicknesses (CS%h_u and CS%h_v) for later use in the
 !! applying the implicit vertical viscosity via vertvisc().
-!! Callers provide device-current u, v and h and own their mapping lifetimes.
+!! Callers provide device-current u, v, h, dz and thermodynamic inputs and own their mapping lifetimes.
 subroutine vertvisc_coef(u, v, h, dz, forces, visc, tv, dt, G, GV, US, CS, OBC, VarMix)
   type(ocean_grid_type),   intent(in)    :: G      !< Ocean grid structure
   type(verticalGrid_type), intent(in)    :: GV     !< Ocean vertical grid structure
@@ -1859,15 +1859,11 @@ subroutine vertvisc_coef(u, v, h, dz, forces, visc, tv, dt, G, GV, US, CS, OBC, 
     !$omp target enter data map(to: CS%a1_shelf_v)
   endif
 
-  !$omp target data map(to: dz, tv)
   if (associated(forces%frac_shelf_u)) then
     !$omp target enter data map(to: forces%frac_shelf_u)
   endif
   if (associated(forces%frac_shelf_v)) then
     !$omp target enter data map(to: forces%frac_shelf_v)
-  endif
-  if (allocated(tv%SpV_avg)) then
-    !$omp target enter data map(to: tv%SpV_avg)
   endif
 
   !$omp target enter data map(alloc: Ustar_2d)
@@ -1939,16 +1935,12 @@ subroutine vertvisc_coef(u, v, h, dz, forces, visc, tv, dt, G, GV, US, CS, OBC, 
     !$omp target exit data map(release: OBC%segnum_u, OBC%segnum_v)
     !$omp target exit data map(release: OBC)
   endif
-  if (allocated(tv%SpV_avg)) then
-    !$omp target exit data map(release: tv%SpV_avg)
-  endif
   if (associated(forces%frac_shelf_v)) then
     !$omp target exit data map(release: forces%frac_shelf_v)
   endif
   if (associated(forces%frac_shelf_u)) then
     !$omp target exit data map(release: forces%frac_shelf_u)
   endif
-  !$omp end target data
   !$omp target exit data map(release: Ustar_2d)
 
   ! Host debug/diagnostic consumers need only the requested coefficients.

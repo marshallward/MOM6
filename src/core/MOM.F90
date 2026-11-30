@@ -1346,6 +1346,10 @@ subroutine step_MOM_dynamics(forces, p_surf_begin, p_surf_end, dt, dt_tr_adv, &
   endif
   ! if (CS%debug_OBCs .and. associated(CS%OBC)) call chksum_OBC_segments(CS%OBC, G, GV, US, 3)
 
+  !$omp target data map(to: CS%tv) if (CS%do_dynamics)
+  !$omp target enter data map(alloc: CS%tv%SpV_avg) if (CS%do_dynamics .and. allocated(CS%tv%SpV_avg))
+  !$omp target update to(CS%tv%SpV_avg) if (CS%do_dynamics .and. allocated(CS%tv%SpV_avg))
+
   if (CS%do_dynamics .and. CS%split) then !--------------------------- start SPLIT
     ! This section uses a split time stepping scheme for the dynamic equations,
     ! basically the stacked shallow water equations with viscosity.
@@ -1398,6 +1402,9 @@ subroutine step_MOM_dynamics(forces, p_surf_begin, p_surf_end, dt, dt_tr_adv, &
     if (showCallTree) call callTree_waypoint("finished step_MOM_dyn_unsplit (step_MOM)")
 
   endif ! -------------------------------------------------- end SPLIT
+
+  !$omp target exit data map(release: CS%tv%SpV_avg) if (CS%do_dynamics .and. allocated(CS%tv%SpV_avg))
+  !$omp end target data
 
   ! Accumulate resolved flux for tracer diagnostics
   if (CS%accumulate_resolved_flux) then
