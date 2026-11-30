@@ -301,6 +301,7 @@ contains
 !> RK2 splitting for time stepping MOM adiabatic dynamics
 !! The caller supplies current device mappings for u_inst, v_inst, h, uh, vh,
 !! uhtr and vhtr, and halo-preserving output storage for eta_av.
+!! Surface pressure is caller-owned: p_surf_end when interpolating, otherwise forces%p_surf.
 !! The caller publishes state outputs after return; internal host consumers synchronize explicitly.
 subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, forces, &
                                   p_surf_begin, p_surf_end, uh, vh, uhtr, vhtr, eta_av, G, GV, US, CS, &
@@ -475,7 +476,6 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
   else
     p_surf => forces%p_surf
   endif
-  !$omp target enter data map(to: p_surf) if (associated(p_surf))
 
   if (associated(CS%OBC)) then
     if (CS%debug_OBC) then
@@ -1421,7 +1421,6 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
  !  call MOM_state_chksum("Corrector avg ", u_av, v_av, h_av, uh, vh, G, GV, US)
   endif
 
-  !$omp target exit data map(release: p_surf) if (associated(p_surf))
   !$omp target exit data map(release: up, vp, hp, u_bc_accel, v_bc_accel, eta_pred, dz)
 
   if (showCallTree) call callTree_leave("step_MOM_dyn_split_RK2()")

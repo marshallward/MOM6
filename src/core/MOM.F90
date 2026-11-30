@@ -896,6 +896,12 @@ subroutine step_MOM(forces_in, fluxes_in, sfc_state, Time_start, time_int_in, CS
     !$omp target update to(forces%taux, forces%tauy)
     !$omp target enter data map(to: forces%ustar) if (associated(forces%ustar))
     !$omp target enter data map(to: forces%tau_mag) if (associated(forces%tau_mag))
+    if (CS%interp_p_surf) then
+      !$omp target enter data map(alloc: CS%p_surf_end)
+    else
+      !$omp target enter data map(alloc: forces%p_surf) if (associated(forces%p_surf))
+      !$omp target update to(forces%p_surf) if (associated(forces%p_surf))
+    endif
   endif
 
   rel_time = 0.0
@@ -1006,6 +1012,7 @@ subroutine step_MOM(forces_in, fluxes_in, sfc_state, Time_start, time_int_in, CS
           CS%p_surf_begin(i,j) = wt_beg * forces%p_surf(i,j) + &
                           (1.0-wt_beg) * CS%p_surf_prev(i,j)
         enddo ; enddo
+        !$omp target update to(CS%p_surf_end)
       endif
 
       call step_MOM_dynamics(forces, CS%p_surf_begin, CS%p_surf_end, dt, &
@@ -1196,6 +1203,11 @@ subroutine step_MOM(forces_in, fluxes_in, sfc_state, Time_start, time_int_in, CS
   call cpu_clock_end(id_clock_other)
 
   if (do_dyn) then
+    if (CS%interp_p_surf) then
+      !$omp target exit data map(release: CS%p_surf_end)
+    else
+      !$omp target exit data map(release: forces%p_surf) if (associated(forces%p_surf))
+    endif
     !$omp target exit data map(release: forces%ustar) if (associated(forces%ustar))
     !$omp target exit data map(release: forces%tau_mag) if (associated(forces%tau_mag))
     !$omp target exit data map(release: forces%taux, forces%tauy)
