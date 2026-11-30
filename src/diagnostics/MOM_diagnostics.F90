@@ -1185,6 +1185,7 @@ subroutine calculate_energy_diagnostics(u, v, h, uh, vh, ADp, CDp, G, GV, US, CS
   endif
 
   if (CS%id_PE_to_KE > 0) then
+    !$omp target update from(ADp%PFu, ADp%PFv)
     ! Calculate the potential energy to KE term [H L2 T-3 ~> m3 s-3 or W m-2].
     do k=1,nz
       do j=js,je ; do I=Isq,Ieq
@@ -1262,6 +1263,7 @@ subroutine calculate_energy_diagnostics(u, v, h, uh, vh, ADp, CDp, G, GV, US, CS
   endif
 
   if (CS%id_PE_to_KE_btbc > 0) then
+    !$omp target update from(ADp%PFu, ADp%PFv)
     ! Calculate the potential energy to KE term including barotropic solver contribution
     ! [H L2 T-3 ~> m3 s-3 or W m-2].
     do k=1,nz
@@ -1282,6 +1284,7 @@ subroutine calculate_energy_diagnostics(u, v, h, uh, vh, ADp, CDp, G, GV, US, CS
   endif
 
   if (CS%id_KE_Coradv_btbc > 0) then
+    !$omp target update from(ADp%CAu, ADp%CAv)
     ! Calculate the KE source from Coriolis and advection terms including barotropic solver contribution
     ! [H L2 T-3 ~> m3 s-3 or W m-2].
     do k=1,nz
@@ -1363,6 +1366,7 @@ subroutine calculate_energy_diagnostics(u, v, h, uh, vh, ADp, CDp, G, GV, US, CS
   endif
 
   if (CS%id_KE_Coradv > 0) then
+    !$omp target update from(ADp%CAu, ADp%CAv)
     ! Calculate the KE source from the combined Coriolis and advection terms [H L2 T-3 ~> m3 s-3 or W m-2].
     ! The Coriolis source should be zero, but is not due to truncation errors.  There should be
     ! near-cancellation of the global integral of this spurious Coriolis source.
@@ -1474,6 +1478,7 @@ subroutine calculate_energy_diagnostics(u, v, h, uh, vh, ADp, CDp, G, GV, US, CS
   endif
 
   if (CS%id_KE_horvisc > 0) then
+    !$omp target update from(ADp%diffu, ADp%diffv)
     ! Calculate the KE source from horizontal viscosity [H L2 T-3 ~> m3 s-3 or W m-2].
     do k=1,nz
       do j=js,je ; do I=Isq,Ieq

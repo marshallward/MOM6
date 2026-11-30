@@ -1293,9 +1293,18 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
 
   !  Here various terms used in to update the momentum equations are
   !  offered for time averaging.
-  ! Publish retained RHS state for diagnostics and host consumers between dycore steps.
-  !$omp target update from(CS%CAu_pred, CS%CAv_pred, CS%CAu, CS%CAv, &
-  !$omp CS%PFu, CS%PFv, CS%diffu, CS%diffv)
+  !$omp target update from(CS%PFu) &
+  !$omp if ((CS%id_PFu > 0) .or. (CS%id_intz_PFu_2d > 0) .or. (CS%id_hf_PFu_2d > 0) .or. &
+  !$omp     (CS%id_h_PFu > 0) .or. (CS%id_PFu_visc_rem > 0))
+  !$omp target update from(CS%PFv) &
+  !$omp if ((CS%id_PFv > 0) .or. (CS%id_intz_PFv_2d > 0) .or. (CS%id_hf_PFv_2d > 0) .or. &
+  !$omp     (CS%id_h_PFv > 0) .or. (CS%id_PFv_visc_rem > 0))
+  !$omp target update from(CS%CAu) &
+  !$omp if ((CS%id_CAu > 0) .or. (CS%id_intz_CAu_2d > 0) .or. (CS%id_hf_CAu_2d > 0) .or. &
+  !$omp     (CS%id_h_CAu > 0) .or. (CS%id_CAu_visc_rem > 0))
+  !$omp target update from(CS%CAv) &
+  !$omp if ((CS%id_CAv > 0) .or. (CS%id_intz_CAv_2d > 0) .or. (CS%id_hf_CAv_2d > 0) .or. &
+  !$omp     (CS%id_h_CAv > 0) .or. (CS%id_CAv_visc_rem > 0))
   if (CS%id_PFu > 0) call post_data(CS%id_PFu, CS%PFu, CS%diag)
   if (CS%id_PFv > 0) call post_data(CS%id_PFv, CS%PFv, CS%diag)
   if (CS%id_CAu > 0) call post_data(CS%id_CAu, CS%CAu, CS%diag)
@@ -1503,7 +1512,7 @@ subroutine register_restarts_dyn_split_RK2(HI, GV, US, param_file, CS, restart_C
     vd(1) = var_desc("CAu", "m s-2", "Zonal Coriolis and advactive acceleration", 'u', 'L')
     vd(2) = var_desc("CAv", "m s-2", "Meridional Coriolis and advactive  acceleration", 'v', 'L')
     call register_restart_pair(CS%CAu_pred, CS%CAv_pred, vd(1), vd(2), .false., restart_CS, &
-                               conversion=US%L_T2_to_m_s2)
+                               conversion=US%L_T2_to_m_s2, on_device=.true.)
   else
     call register_restart_field(CS%h_av, "h2", .false., restart_CS, &
            longname="Auxiliary Layer Thickness", units=thickness_units, conversion=GV%H_to_mks)
@@ -1517,7 +1526,7 @@ subroutine register_restarts_dyn_split_RK2(HI, GV, US, param_file, CS, restart_C
   vd(1) = var_desc("diffu", "m s-2", "Zonal horizontal viscous acceleration", 'u', 'L')
   vd(2) = var_desc("diffv", "m s-2", "Meridional horizontal viscous acceleration", 'v', 'L')
   call register_restart_pair(CS%diffu, CS%diffv, vd(1), vd(2), .false., restart_CS, &
-                             conversion=US%L_T2_to_m_s2)
+                             conversion=US%L_T2_to_m_s2, on_device=.true.)
 
   call register_barotropic_restarts(HI, GV, US, param_file, CS%barotropic_CSp, restart_CS)
 
@@ -1560,10 +1569,12 @@ subroutine remap_dyn_split_RK2_aux_vars(G, GV, CS, h_old_u, h_old_v, h_new_u, h_
   if (CS%store_CAu) then
     call ALE_remap_velocities(ALE_CSp, G, GV, h_old_u, h_old_v, h_new_u, h_new_v, CS%u_av, CS%v_av)
     call pass_vector(CS%u_av, CS%v_av, G%Domain, complete=.false.)
+    !$omp target update from(CS%CAu_pred, CS%CAv_pred)
     call ALE_remap_velocities(ALE_CSp, G, GV, h_old_u, h_old_v, h_new_u, h_new_v, CS%CAu_pred, CS%CAv_pred)
     call pass_vector(CS%CAu_pred, CS%CAv_pred, G%Domain, complete=.false.)
   endif
 
+  !$omp target update from(CS%diffu, CS%diffv)
   call ALE_remap_velocities(ALE_CSp, G, GV, h_old_u, h_old_v, h_new_u, h_new_v, CS%diffu, CS%diffv)
   call pass_vector(CS%diffu, CS%diffv, G%Domain, complete=.true.)
   ! Host remapping and its completed halo passes produce next-step RHS inputs.

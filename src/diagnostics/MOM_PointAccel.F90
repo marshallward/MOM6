@@ -135,6 +135,7 @@ subroutine write_u_accel(I, j, um, hin, ADp, CDp, dt, G, GV, US, CS, vel_rpt, st
     file = CS%u_file
 
     !$omp target update from(CS%u_av, CS%v_av)
+    !$omp target update from(ADp%CAu, ADp%PFu, ADp%diffu, CDp%vh)
     prev_avail = (associated(CS%u_prev) .and. associated(CS%v_prev))
 
   ! Determine which layers to write out accelerations for.
@@ -479,6 +480,7 @@ subroutine write_v_accel(i, J, vm, hin, ADp, CDp, dt, G, GV, US, CS, vel_rpt, st
     file = CS%v_file
 
     !$omp target update from(CS%u_av, CS%v_av)
+    !$omp target update from(ADp%CAv, ADp%PFv, ADp%diffv, CDp%uh)
     prev_avail = (associated(CS%u_prev) .and. associated(CS%v_prev))
 
     do k=1,nz
