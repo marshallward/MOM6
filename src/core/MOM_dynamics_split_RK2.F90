@@ -747,8 +747,7 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
   if (showCallTree) call callTree_enter("btstep(), MOM_barotropic.F90")
   ! This is the predictor step call to btstep.
   ! The CS%ADp argument here stores the weights for certain integrated diagnostics.
-  ! These inputs are still host-produced; visc_rem already has an RK2 owner mapping.
-  !$omp target data map(to: u_av, v_av, CS%pbce, CS%eta_PF)
+  !$omp target data map(to: CS%pbce, CS%eta_PF)
   if (associated(eta_PF_start)) then
     !$omp target enter data map(to: eta_PF_start)
   endif
@@ -886,7 +885,6 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
   ! uh = u_av * h
   ! hp = h + dt * div . uh
   call cpu_clock_begin(id_clock_continuity)
-  !$omp target data map(tofrom: u_av, v_av)
   call continuity(up, vp, h, hp, uh, vh, dt, G, GV, US, CS%continuity_CSp, CS%OBC, pbv, &
                   uhbt=CS%uhbt, vhbt=CS%vhbt, visc_rem_u=CS%visc_rem_u, visc_rem_v=CS%visc_rem_v, &
                   u_cor=u_av, v_cor=v_av, BT_cont=CS%BT_cont)
@@ -897,10 +895,10 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
   if (.not.device_hp_uv) then
     !$omp target update to(hp, u_av, v_av, uh, vh)
   endif
-  !$omp end target data
   call cpu_clock_end(id_clock_continuity)
   if (showCallTree) call callTree_wayPoint("done with continuity (step_MOM_dyn_split_RK2)")
 
+  !$omp target update from(u_av, v_av) if (device_hp_uv .and. (CS%debug .or. associated(CS%OBC)))
   if (associated(CS%OBC)) then
 
     if (CS%debug) &
@@ -914,6 +912,7 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
     ! These should be done with a pass that excludes uh & vh.
 !   call do_group_pass(CS%pass_hp_uv, G%Domain, clock=id_clock_pass)
     call pass_vector(u_av, v_av, G%Domain, halo=max(cor_stencil,vel_stencil), clock=id_clock_pass)
+    !$omp target update to(u_av, v_av)
   endif
 
   ! h_av = (h + hp)/2
@@ -1055,7 +1054,7 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
 
   if (showCallTree) call callTree_enter("btstep(), MOM_barotropic.F90")
   ! This is the corrector step call to btstep.
-  !$omp target data map(to: u_av, v_av, CS%pbce, CS%eta_PF)
+  !$omp target data map(to: CS%pbce, CS%eta_PF)
   if (associated(eta_PF_start)) then
     !$omp target enter data map(to: eta_PF_start)
   endif
@@ -1198,7 +1197,6 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
   call cpu_clock_begin(id_clock_continuity)
   ! Input and output thickness alias here; map their shared storage only once.
   ! Keep final state resident through halo exchange and the remaining RK2 consumers.
-  !$omp target enter data map(to: u_av, v_av)
   call continuity(u_inst, v_inst, h, h, uh, vh, dt, G, GV, US, CS%continuity_CSp, CS%OBC, pbv, &
                   uhbt=CS%uhbt, vhbt=CS%vhbt, visc_rem_u=CS%visc_rem_u, visc_rem_v=CS%visc_rem_v, &
                   u_cor=u_av, v_cor=v_av)
@@ -1416,7 +1414,6 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
 
   !$omp target exit data map(release: pbv%por_face_areaU, pbv%por_face_areaV)
   !$omp target update from(eta)
-  !$omp target exit data map(release: u_av, v_av)
   !$omp target exit data map(release: up, vp, hp, u_bc_accel, v_bc_accel, eta_pred, dz)
 
   if (showCallTree) call callTree_leave("step_MOM_dyn_split_RK2()")
@@ -1472,8 +1469,7 @@ subroutine register_restarts_dyn_split_RK2(HI, GV, US, param_file, CS, restart_C
   ALLOC_(CS%u_av(IsdB:IedB,jsd:jed,nz)) ; CS%u_av(:,:,:) = 0.0
   ALLOC_(CS%v_av(isd:ied,JsdB:JedB,nz)) ; CS%v_av(:,:,:) = 0.0
   ALLOC_(CS%h_av(isd:ied,jsd:jed,nz))   ; CS%h_av(:,:,:) = GV%Angstrom_H
-  ! Retain averaged thickness and surface state across steps; initialization refreshes host producers.
-  !$omp target enter data map(to: CS%h_av, CS%eta)
+  !$omp target enter data map(to: CS%u_av, CS%v_av, CS%h_av, CS%eta)
 
   allocate(CS%taux_bot(IsdB:IedB,jsd:jed), source = 0.0)
   allocate(CS%tauy_bot(isd:ied,JsdB:JedB), source = 0.0)
@@ -1572,7 +1568,7 @@ subroutine remap_dyn_split_RK2_aux_vars(G, GV, CS, h_old_u, h_old_v, h_new_u, h_
   ! Host remapping and its completed halo passes produce next-step RHS inputs.
   !$omp target update to(CS%diffu, CS%diffv)
   if (CS%store_CAu) then
-    !$omp target update to(CS%CAu_pred, CS%CAv_pred)
+    !$omp target update to(CS%u_av, CS%v_av, CS%CAu_pred, CS%CAv_pred)
   endif
 
 end subroutine remap_dyn_split_RK2_aux_vars
@@ -1905,6 +1901,7 @@ subroutine initialize_dyn_split_RK2(u, v, h, tv, uh, vh, eta, Time, G, GV, US, p
     call set_initialized(CS%u_av, "u2", restart_CS)
     call set_initialized(CS%v_av, "v2", restart_CS)
   endif
+  !$omp target update to(CS%u_av, CS%v_av)
 
   if (CS%store_CAu) then
     if (query_initialized(CS%CAu_pred, "CAu", restart_CS) .and. &
@@ -1921,7 +1918,7 @@ subroutine initialize_dyn_split_RK2(u, v, h, tv, uh, vh, eta, Time, G, GV, US, p
         call pass_var(CS%h_av, G%Domain, clock=id_clock_pass_init)
       else
         do k=1,nz ; do j=jsd,jed ; do i=isd,ied ; h_tmp(i,j,k) = h(i,j,k) ; enddo ; enddo ; enddo
-        !$omp target data map(to: CS%u_av, CS%v_av, h, pbv%por_face_areaU, pbv%por_face_areaV) &
+        !$omp target data map(to: h, pbv%por_face_areaU, pbv%por_face_areaV) &
         !$omp map(tofrom: h_tmp, uh, vh)
         call continuity(CS%u_av, CS%v_av, h, h_tmp, uh, vh, dt, G, GV, US, CS%continuity_CSp, CS%OBC, pbv)
         !$omp end target data
@@ -1933,7 +1930,7 @@ subroutine initialize_dyn_split_RK2(u, v, h, tv, uh, vh, eta, Time, G, GV, US, p
       call pass_vector(CS%u_av, CS%v_av, G%Domain, halo=cor_stencil, clock=id_clock_pass_init, complete=.false.)
       call pass_vector(uh, vh, G%Domain, halo=cor_stencil, clock=id_clock_pass_init, complete=.true.)
       ! The initialization average (or legacy restart read) is host-produced.
-      !$omp target update to(CS%h_av)
+      !$omp target update to(CS%u_av, CS%v_av, CS%h_av)
       call CorAdCalc(CS%u_av, CS%v_av, CS%h_av, uh, vh, CS%CAu_pred, CS%CAv_pred, CS%OBC, CS%ADp, &
                      G, GV, US, CS%CoriolisAdv, pbv) !, Waves=Waves)
       CS%CAu_pred_stored = .true.
@@ -1983,7 +1980,7 @@ subroutine initialize_dyn_split_RK2(u, v, h, tv, uh, vh, eta, Time, G, GV, US, p
   endif
   call do_group_pass(pass_av_h_uvh, G%Domain)
   ! Preserve the completed host halos in the retained state used by the first step.
-  !$omp target update to(CS%h_av, CS%eta)
+  !$omp target update to(CS%u_av, CS%v_av, CS%h_av, CS%eta)
   if (CS%CAu_pred_stored) then
     !$omp target update to(CS%CAu_pred, CS%CAv_pred)
   endif
@@ -2246,7 +2243,7 @@ subroutine end_dyn_split_RK2(CS)
   !$omp target exit data map(release: CS%visc_rem_u, CS%visc_rem_v)
   DEALLOC_(CS%visc_rem_u) ; DEALLOC_(CS%visc_rem_v)
 
-  !$omp target exit data map(release: CS%h_av, CS%eta)
+  !$omp target exit data map(release: CS%u_av, CS%v_av, CS%h_av, CS%eta)
   DEALLOC_(CS%eta) ; DEALLOC_(CS%eta_PF) ; DEALLOC_(CS%pbce)
   DEALLOC_(CS%h_av) ; DEALLOC_(CS%u_av) ; DEALLOC_(CS%v_av)
 
