@@ -56,7 +56,7 @@ use MOM_grid,                  only : ocean_grid_type
 use MOM_harmonic_analysis,     only : HA_init, harmonic_analysis_CS
 use MOM_hor_index,             only : hor_index_type
 use MOM_hor_visc,              only : horizontal_viscosity, hor_visc_CS, hor_visc_vel_stencil
-use MOM_hor_visc,              only : hor_visc_init, hor_visc_end
+use MOM_hor_visc,              only : hor_visc_init, hor_visc_end, hor_visc_uses_host_state
 use MOM_interface_heights,     only : thickness_to_dz, find_col_avg_SpV
 use MOM_lateral_mixing_coeffs, only : VarMix_CS
 use MOM_MEKE_types,            only : MEKE_type
@@ -667,10 +667,12 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
 
 
   call cpu_clock_begin(id_clock_pass)
+
   ! Host-only backends and nonblocking groups retain explicit staging.
   if (.not.device_visc_rem) then
     !$omp target update from(CS%visc_rem_u, CS%visc_rem_v)
   endif
+
   if (G%nonblocking_updates) then
     call complete_group_pass(CS%pass_eta, G%Domain)
     !$omp target update to(eta)
@@ -685,9 +687,11 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
     endif
     call do_group_pass(CS%pass_visc_rem, G%Domain)
   endif
+
   call cpu_clock_end(id_clock_pass)
 
   call cpu_clock_begin(id_clock_btcalc)
+
   if (associated(CS%OBC)) then
     !$omp target update from(eta)
   endif
@@ -917,8 +921,6 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
   do concurrent (k=1:nz, j=js-cor_stencil:je+cor_stencil, i=is-cor_stencil:ie+cor_stencil)
     h_av(i,j,k) = 0.5*(h(i,j,k) + hp(i,j,k))
   enddo
-  ! Horizontal viscosity and diagnostics still have host consumers of the average.
-  !$omp target update from(h_av)
 
   ! The correction phase of the time step starts here.
   call enable_averages(dt, Time_local, CS%diag)
@@ -984,7 +986,7 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
   endif
 
   if (CS%debug) then
-    !$omp target update from(up, vp, hp, uh, vh)
+    !$omp target update from(up, vp, hp, uh, vh, h_av)
     call MOM_state_chksum("Predictor ", up, vp, hp, uh, vh, G, GV, US, symmetric=sym)
     call uvchksum("Predictor avg [uv]", u_av, v_av, G%HI, haloshift=1, symmetric=sym, unscale=US%L_T_to_m_s)
     call hchksum(h_av, "Predictor avg h", G%HI, haloshift=2, unscale=GV%H_to_MKS)
@@ -997,6 +999,7 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
 
 ! diffu = horizontal viscosity terms (u_av)
   call cpu_clock_begin(id_clock_horvisc)
+  !$omp target update from(u_av, v_av, h_av, uh, vh) if (hor_visc_uses_host_state(CS%hor_visc, STOCH))
   call horizontal_viscosity(u_av, v_av, h_av, uh, vh, CS%diffu, CS%diffv, &
                             MEKE, Varmix, G, GV, US, CS%hor_visc, tv, dt, &
                             OBC=CS%OBC, BT=CS%barotropic_CSp, TD=thickness_diffuse_CSp, &
@@ -1210,11 +1213,9 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
   if (.not.device_h) then
     !$omp target update to(h)
   endif
-  ! The diagnostic remapping call below consumes the halo-complete host thickness.
-  !$omp target update from(h)
   ! Whenever thickness changes let the diag manager know, target grids
   ! for vertical remapping may need to be regenerated.
-  call diag_update_remap_grids(CS%diag)
+  call diag_update_remap_grids(CS%diag, on_device=.true.)
   if (showCallTree) call callTree_wayPoint("done with continuity (step_MOM_dyn_split_RK2)")
 
   if (G%nonblocking_updates) then
@@ -1241,7 +1242,6 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
   do concurrent (k=1:nz, j=js-cor_stencil:je+cor_stencil, i=is-cor_stencil:ie+cor_stencil)
     h_av(i,j,k) = 0.5*(h_av(i,j,k) + h(i,j,k))
   enddo
-  !$omp target update from(h_av)
 
   if (G%nonblocking_updates) then
     call complete_group_pass(CS%pass_av_uvh, G%Domain, clock=id_clock_pass)
@@ -1257,14 +1257,12 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
   enddo
 
   if (device_av_uvh) then
-    ! Auxiliary averaged velocities still return to host consumers between steps.
-    !$omp target update from(u_av, v_av)
     if (CS%debug .or. (CS%id_uh > 0) .or. (CS%id_vh > 0)) then
       !$omp target update from(uh, vh)
     endif
   endif
   if (associated(CS%OBC)) then
-    !$omp target update from(uhtr, vhtr)
+    !$omp target update from(uhtr, vhtr, h)
     call update_segment_thickness_reservoirs(G, GV, uhtr, vhtr, h, CS%OBC)
   endif
 
@@ -1311,6 +1309,8 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
   ! Here the thickness fluxes are offered for time averaging.
   if (CS%id_uh         > 0) call post_data(CS%id_uh,  uh,                   CS%diag)
   if (CS%id_vh         > 0) call post_data(CS%id_vh,  vh,                   CS%diag)
+  !$omp target update from(u_av) if (CS%debug .or. (CS%id_uav > 0))
+  !$omp target update from(v_av) if (CS%debug .or. (CS%id_vav > 0))
   if (CS%id_uav        > 0) call post_data(CS%id_uav, u_av,                 CS%diag)
   if (CS%id_vav        > 0) call post_data(CS%id_vav, v_av,                 CS%diag)
   if ((CS%id_u_BT_accel > 0) .or. (CS%id_intz_u_BT_accel_2d > 0) .or. &
@@ -1413,14 +1413,15 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
   if (CS%id_deta_dt > 0) call post_data(CS%id_deta_dt, deta_dt, CS%diag)
 
   if (CS%debug) then
+    !$omp target update from(h)
     call MOM_state_chksum("Corrector ", u_inst, v_inst, h, uh, vh, G, GV, US, symmetric=sym)
     call uvchksum("Corrector avg [uv]", u_av, v_av, G%HI, haloshift=1, symmetric=sym, unscale=US%L_T_to_m_s)
+    !$omp target update from(h_av)
     call hchksum(h_av, "Corrector avg h", G%HI, haloshift=1, unscale=GV%H_to_MKS)
  !  call MOM_state_chksum("Corrector avg ", u_av, v_av, h_av, uh, vh, G, GV, US)
   endif
 
   !$omp target exit data map(release: p_surf) if (associated(p_surf))
-  !$omp target update from(eta)
   !$omp target exit data map(release: up, vp, hp, u_bc_accel, v_bc_accel, eta_pred, dz)
 
   if (showCallTree) call callTree_leave("step_MOM_dyn_split_RK2()")
@@ -1491,19 +1492,19 @@ subroutine register_restarts_dyn_split_RK2(HI, GV, US, param_file, CS, restart_C
                  default=.true., do_not_log=.true.)
 
   if (GV%Boussinesq) then
-    call register_restart_field(CS%eta, "sfc", .false., restart_CS, &
-             longname="Free surface Height", units=thickness_units, conversion=GV%H_to_mks)
+    vd(1) = var_desc("sfc", thickness_units, "Free surface Height", 'h', '1')
   else
-    call register_restart_field(CS%eta, "p_bot", .false., restart_CS, &
-             longname="Bottom Pressure", units=thickness_units, conversion=GV%H_to_mks)
+    vd(1) = var_desc("p_bot", thickness_units, "Bottom Pressure", 'h', '1')
   endif
+  call register_restart_field(CS%eta, vd(1), .false., restart_CS, &
+                              conversion=GV%H_to_mks, on_device=.true.)
 
   ! These are needed, either to calculate CAu and CAv or to calculate the velocity anomalies in
   ! the barotropic solver's Coriolis terms.
   vd(1) = var_desc("u2", "m s-1", "Auxiliary Zonal velocity", 'u', 'L')
   vd(2) = var_desc("v2", "m s-1", "Auxiliary Meridional velocity", 'v', 'L')
   call register_restart_pair(CS%u_av, CS%v_av, vd(1), vd(2), .false., restart_CS, &
-                             conversion=US%L_T_to_m_s)
+                             conversion=US%L_T_to_m_s, on_device=.true.)
 
   if (CS%store_CAu) then
     vd(1) = var_desc("CAu", "m s-2", "Zonal Coriolis and advactive acceleration", 'u', 'L')
@@ -1511,8 +1512,9 @@ subroutine register_restarts_dyn_split_RK2(HI, GV, US, param_file, CS, restart_C
     call register_restart_pair(CS%CAu_pred, CS%CAv_pred, vd(1), vd(2), .false., restart_CS, &
                                conversion=US%L_T2_to_m_s2, on_device=.true.)
   else
-    call register_restart_field(CS%h_av, "h2", .false., restart_CS, &
-           longname="Auxiliary Layer Thickness", units=thickness_units, conversion=GV%H_to_mks)
+    vd(1) = var_desc("h2", thickness_units, "Auxiliary Layer Thickness", 'h', 'L')
+    call register_restart_field(CS%h_av, vd(1), .false., restart_CS, &
+                                conversion=GV%H_to_mks, on_device=.true.)
 
     vd(1) = var_desc("uh", flux_units, "Zonal thickness flux", 'u', 'L')
     vd(2) = var_desc("vh", flux_units, "Meridional thickness flux", 'v', 'L')
@@ -1564,6 +1566,7 @@ subroutine remap_dyn_split_RK2_aux_vars(G, GV, CS, h_old_u, h_old_v, h_new_u, h_
   if (.not.CS%remap_aux) return
 
   if (CS%store_CAu) then
+    !$omp target update from(CS%u_av, CS%v_av)
     call ALE_remap_velocities(ALE_CSp, G, GV, h_old_u, h_old_v, h_new_u, h_new_v, CS%u_av, CS%v_av)
     call pass_vector(CS%u_av, CS%v_av, G%Domain, complete=.false.)
     !$omp target update from(CS%CAu_pred, CS%CAv_pred)

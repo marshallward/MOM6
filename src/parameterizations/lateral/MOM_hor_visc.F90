@@ -41,6 +41,7 @@ implicit none ; private
 #include <MOM_memory.h>
 
 public horizontal_viscosity, hor_visc_init, hor_visc_end, hor_visc_vel_stencil
+public hor_visc_uses_host_state
 
 !> Control structure for horizontal viscosity
 type, public :: hor_visc_CS ; private
@@ -4140,6 +4141,20 @@ pure function leithy_taper_function(CS, zc)
     leithy_taper_function = (x - 1.0)**2 * (1.0 + 2 * x)
   endif
 end function leithy_taper_function
+
+!> Return whether active viscosity paths consume velocity or thickness on the host.
+logical function hor_visc_uses_host_state(CS, STOCH) result(uses_host)
+  type(hor_visc_CS), intent(in) :: CS
+    !< Horizontal viscosity control structure.
+  type(stochastic_CS), optional, intent(in) :: STOCH
+    !< Stochastic control structure.
+
+  uses_host = .false.
+  if (.not.(CS%Laplacian .or. CS%biharmonic)) return
+  uses_host = CS%use_GME .or. CS%use_Leithy .or. CS%use_ZB2020 .or. &
+              (CS%use_QG_Leith_visc .and. (CS%Leith_Kh .or. CS%Leith_Ah))
+  if (present(STOCH)) uses_host = uses_host .or. STOCH%skeb_use_frict
+end function hor_visc_uses_host_state
 
 !> hor_visc_vel_stencil returns the horizontal viscosity input velocity stencil size
 function hor_visc_vel_stencil(CS) result(stencil)
