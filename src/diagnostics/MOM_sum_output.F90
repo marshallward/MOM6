@@ -332,7 +332,7 @@ end subroutine MOM_sum_output_end
 
 !>  This subroutine calculates and writes the total model energy, the energy and
 !! mass of each layer, and other globally integrated  physical quantities.
-subroutine write_energy(u, v, h, tv, day, n, G, GV, US, CS, tracer_CSp, dt_forcing)
+subroutine write_energy(u, v, h, tv, day, n, G, GV, US, CS, tracer_CSp, dt_forcing, on_device)
   type(ocean_grid_type),   intent(in)    :: G   !< The ocean's grid structure.
   type(verticalGrid_type), intent(in)    :: GV  !< The ocean's vertical grid structure.
   type(unit_scale_type),   intent(in)    :: US  !< A dimensional unit scaling type
@@ -352,6 +352,7 @@ subroutine write_energy(u, v, h, tv, day, n, G, GV, US, CS, tracer_CSp, dt_forci
   type(tracer_flow_control_CS), pointer  :: tracer_CSp !< Control structure with the tree of
                                                 !! all registered tracer packages
   type(time_type),  optional, intent(in) :: dt_forcing !< The forcing time step
+  logical,         optional, intent(in) :: on_device !< If true, publish resident state only when a report is due.
 
   ! Local variables
   real :: eta(SZI_(G),SZJ_(G),SZK_(GV)+1) ! The height of interfaces [Z ~> m].
@@ -525,6 +526,11 @@ subroutine write_energy(u, v, h, tv, day, n, G, GV, US, CS, tracer_CSp, dt_forci
     else
       CS%write_energy_time = CS%write_energy_time + CS%energysavedays
     endif
+  endif
+
+  if (present(on_device)) then
+    ! Reporting is still host-owned; a skipped report must not download state.
+    !$omp target update from(u, v, h) if (on_device)
   endif
 
   RZL4_T2_to_J = US%RZL2_to_kg*US%L_T_to_m_s**2     ! Used to unscale energies

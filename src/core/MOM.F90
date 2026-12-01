@@ -31,6 +31,7 @@ use MOM_domains,              only : clone_MOM_domain, deallocate_MOM_domain
 use MOM_domains,              only : To_North, To_East, To_South, To_West
 use MOM_domains,              only : To_All, Omit_corners, CGRID_NE, SCALAR_PAIR
 use MOM_domains,              only : create_group_pass, do_group_pass, group_pass_type
+use MOM_domains,              only : group_pass_uses_device
 use MOM_domains,              only : start_group_pass, complete_group_pass, Omit_Corners
 use MOM_error_handler,        only : MOM_error, MOM_mesg, FATAL, WARNING, is_root_pe
 use MOM_error_handler,        only : MOM_set_verbosity, callTree_showQuery
@@ -660,6 +661,10 @@ subroutine step_MOM(forces_in, fluxes_in, sfc_state, Time_start, time_int_in, CS
   call cpu_clock_begin(id_clock_other)
 
   if (CS%debug) then
+    !$omp target update from(u, v, h) &
+    !$omp if (CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
+    !$omp target update from(CS%uh, CS%vh) &
+    !$omp if (CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
     call query_debugging_checks(do_redundant=debug_redundant)
     call MOM_state_chksum("Beginning of step_MOM ", u, v, h, CS%uh, CS%vh, G, GV, US)
   endif
@@ -767,6 +772,8 @@ subroutine step_MOM(forces_in, fluxes_in, sfc_state, Time_start, time_int_in, CS
       if (allocated(CS%tv%SpV_avg) .and. associated(CS%tv%T)) then
         ! The internal ocean state depends on the surface pressues, so update SpV_avg.
         dynamics_stencil = min(3, G%Domain%nihalo, G%Domain%njhalo)
+        !$omp target update from(h) &
+        !$omp if (CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
         call calc_derived_thermo(CS%tv, h, G, GV, US, halo=dynamics_stencil, debug=CS%debug)
       endif
     endif
@@ -793,6 +800,8 @@ subroutine step_MOM(forces_in, fluxes_in, sfc_state, Time_start, time_int_in, CS
         ! The internal ocean state depends on the surface pressues, so update SpV_avg.
         call extract_diabatic_member(CS%diabatic_CSp, diabatic_halo=halo_sz)
         halo_sz = max(halo_sz, 1)
+        !$omp target update from(h) &
+        !$omp if (CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
         call calc_derived_thermo(CS%tv, h, G, GV, US, halo=halo_sz, debug=CS%debug)
       endif
     endif
@@ -812,11 +821,17 @@ subroutine step_MOM(forces_in, fluxes_in, sfc_state, Time_start, time_int_in, CS
   if (cycle_start) then
     CS%time_in_cycle = 0.0
     do j=js,je ; do i=is,ie ; CS%ssh_rint(i,j) = 0.0 ; enddo ; enddo
+    if (CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split) then
+      do concurrent (j=js:je, i=is:ie)
+        CS%ssh_rint(i,j) = 0.0
+      enddo
+    endif
 
     if (CS%VarMix%use_variable_mixing) then
       Time_end_diag = Time_start + real_to_time(cycle_time, unscale=US%T_to_s)
       call enable_averages(cycle_time, Time_end_diag, CS%diag)
-      call calc_resoln_function(h, CS%tv, G, GV, US, CS%VarMix, CS%MEKE, CS%OBC, dt)
+      call calc_resoln_function(h, CS%tv, G, GV, US, CS%VarMix, CS%MEKE, CS%OBC, dt, &
+          on_device=CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
       call calc_depth_function(G, CS%VarMix)
       call disable_averaging(CS%diag)
     endif
@@ -846,7 +861,8 @@ subroutine step_MOM(forces_in, fluxes_in, sfc_state, Time_start, time_int_in, CS
       Time_end_diag = Time_start + real_to_time(time_interval, unscale=US%T_to_s)
       call enable_averages(time_interval, Time_end_diag, CS%diag)
 
-      !$omp target data map(to: forces, CS%tv) map(alloc: U_star)
+      !$omp target data map(to: forces) map(alloc: CS%tv, U_star)
+      !$omp target update to(CS%tv)
 
       !$omp target enter data map(to: forces%ustar) if (associated(forces%ustar))
       !$omp target enter data map(to: forces%tau_mag) if (associated(forces%tau_mag))
@@ -863,6 +879,8 @@ subroutine step_MOM(forces_in, fluxes_in, sfc_state, Time_start, time_int_in, CS
       !$omp target exit data map(release: forces%ustar) if (associated(forces%ustar))
 
       !$omp end target data
+      !$omp target update from(h) &
+      !$omp if (CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
       call thickness_to_dz(h, CS%tv, dz, G, GV, US, halo_size=1)
       call Update_Stokes_Drift(G, GV, US, Waves, dz, U_star, time_interval, do_dyn)
       call disable_averaging(CS%diag)
@@ -870,6 +888,8 @@ subroutine step_MOM(forces_in, fluxes_in, sfc_state, Time_start, time_int_in, CS
   else ! not do_dyn.
     if (CS%UseWaves) then ! Diagnostics are not enabled in this call.
       call find_ustar(fluxes, CS%tv, U_star, G, GV, US, halo=1)
+      !$omp target update from(h) &
+      !$omp if (CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
       call thickness_to_dz(h, CS%tv, dz, G, GV, US, halo_size=1)
       call Update_Stokes_Drift(G, GV, US, Waves, dz, U_star, time_interval, do_dyn)
     endif
@@ -916,7 +936,8 @@ subroutine step_MOM(forces_in, fluxes_in, sfc_state, Time_start, time_int_in, CS
 
     ! Update the vertically extensive diagnostic grids so that they are
     ! referenced to the beginning timestep
-    call diag_update_remap_grids(CS%diag, update_intensive = .false., update_extensive = .true. )
+    call diag_update_remap_grids(CS%diag, update_intensive = .false., update_extensive = .true., &
+        on_device=CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
 
     !===========================================================================
     ! This is the first place where the diabatic processes and remapping could occur.
@@ -968,12 +989,15 @@ subroutine step_MOM(forces_in, fluxes_in, sfc_state, Time_start, time_int_in, CS
       ! advective tendencies.  If there are more than one dynamics steps per advective
       ! step (i.e DT_THERM > DT), this needs to be stored at the first dynamics call.
       if (.not.CS%preadv_h_stored .and. (CS%t_dyn_rel_adv == 0.)) then
-        call diag_copy_diag_to_storage(CS%diag_pre_dyn, h, CS%diag)
+        call diag_copy_diag_to_storage(CS%diag_pre_dyn, h, CS%diag, &
+            on_device=CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
         CS%preadv_h_stored = .true.
       endif
 
       ! The pre-dynamics velocities might be stored for debugging truncations.
       if (associated(CS%u_prev) .and. associated(CS%v_prev)) then
+        !$omp target update from(u, v) &
+        !$omp if (CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
         do k=1,nz ; do j=jsd,jed ; do I=IsdB,IedB
           CS%u_prev(I,j,k) = u(I,j,k)
         enddo ; enddo ; enddo
@@ -1086,15 +1110,27 @@ subroutine step_MOM(forces_in, fluxes_in, sfc_state, Time_start, time_int_in, CS
       ! Determining the time-average sea surface height is part of the algorithm.
       ! This may be eta_av if Boussinesq, or need to be diagnosed if not.
       CS%time_in_cycle = CS%time_in_cycle + dt
-      call find_eta(h, CS%tv, G, GV, US, ssh, CS%eta_av_bc, dZref=G%Z_ref)
-      do j=js,je ; do i=is,ie
-        CS%ssh_rint(i,j) = CS%ssh_rint(i,j) + dt*ssh(i,j)
-      enddo ; enddo
+      !$omp target data map(alloc: ssh) &
+      !$omp if (CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
+      call find_eta(h, CS%tv, G, GV, US, ssh, CS%eta_av_bc, dZref=G%Z_ref, &
+                    on_device=CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
+      if (CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split) then
+        do concurrent (j=js:je, i=is:ie)
+          CS%ssh_rint(i,j) = CS%ssh_rint(i,j) + dt*ssh(i,j)
+        enddo
+      else
+        do j=js,je ; do i=is,ie
+          CS%ssh_rint(i,j) = CS%ssh_rint(i,j) + dt*ssh(i,j)
+        enddo ; enddo
+      endif
       if (CS%IDs%id_ssh_inst > 0) then
+        !$omp target update from(ssh) &
+        !$omp if (CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
         call enable_averages(dt, Time_local, CS%diag)
         call post_data(CS%IDs%id_ssh_inst, ssh, CS%diag)
         call disable_averaging(CS%diag)
       endif
+      !$omp end target data
       call cpu_clock_end(id_clock_dynamics)
     endif
 
@@ -1108,11 +1144,15 @@ subroutine step_MOM(forces_in, fluxes_in, sfc_state, Time_start, time_int_in, CS
       call enable_averages(CS%t_dyn_rel_diag, Time_local, CS%diag)
       call calculate_diagnostic_fields(u, v, h, CS%uh, CS%vh, CS%tv, CS%AD,  &
                           CS%CDp, p_surf, CS%t_dyn_rel_diag, CS%diag_pre_sync,&
-                          G, GV, US, CS%diagnostics_CSp)
+                          G, GV, US, CS%diagnostics_CSp, &
+                          on_device=CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
+      !$omp target update from(h) &
+      !$omp if ((CS%tracer_Reg%ntr > 0) .and. CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
       call post_tracer_diagnostics_at_sync(CS%Tracer_reg, h, CS%diag_pre_sync, CS%diag, G, GV, CS%t_dyn_rel_diag)
       call post_tracer_integral_diagnostics(G, GV, US, CS%Tracer_reg, h, CS%tv, CS%diag)
 
-      call diag_copy_diag_to_storage(CS%diag_pre_sync, h, CS%diag)
+      call diag_copy_diag_to_storage(CS%diag_pre_sync, h, CS%diag, &
+          on_device=CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
       if (showCallTree) call callTree_waypoint("finished calculate_diagnostic_fields (step_MOM)")
       call disable_averaging(CS%diag)
       CS%t_dyn_rel_diag = 0.0
@@ -1130,6 +1170,8 @@ subroutine step_MOM(forces_in, fluxes_in, sfc_state, Time_start, time_int_in, CS
   call cpu_clock_begin(id_clock_other)
 
   if (CS%time_in_cycle > 0.0) then
+    !$omp target update from(CS%ssh_rint) &
+    !$omp if (CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
     I_wt_ssh = 1.0/CS%time_in_cycle
     do j=js,je ; do i=is,ie
       ssh(i,j) = CS%ssh_rint(i,j)*I_wt_ssh
@@ -1150,6 +1192,8 @@ subroutine step_MOM(forces_in, fluxes_in, sfc_state, Time_start, time_int_in, CS
   enddo ; enddo ; endif
 
   if (CS%ensemble_ocean) then
+    !$omp target update from(h) &
+    !$omp if (CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
     ! store ensemble vector in odaCS
     call set_prior_tracer(CS%Time, G, GV, CS%h, CS%tv, CS%odaCS)
     ! call DA interface
@@ -1198,7 +1242,8 @@ subroutine step_MOM(forces_in, fluxes_in, sfc_state, Time_start, time_int_in, CS
   if (MOM_state_is_synchronized(CS)) &
     call write_energy(CS%u, CS%v, CS%h, CS%tv, Time_local, CS%nstep_tot, &
                       G, GV, US, CS%sum_output_CSp, CS%tracer_flow_CSp, &
-                      dt_forcing=real_to_time(time_interval, unscale=US%T_to_s) )
+                       dt_forcing=real_to_time(time_interval, unscale=US%T_to_s), &
+                       on_device=CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
 
   call cpu_clock_end(id_clock_other)
 
@@ -1281,6 +1326,8 @@ subroutine step_MOM_dynamics(forces, p_surf_begin, p_surf_end, dt, dt_tr_adv, &
 
   call cpu_clock_begin(id_clock_dynamics)
   call cpu_clock_begin(id_clock_stoch)
+  !$omp target update from(u, v, h) &
+  !$omp if (CS%use_stochastic_EOS .and. CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
   if (CS%use_stochastic_EOS) call MOM_stoch_eos_run(G, u, v, dt, Time_local, CS%stoch_eos_CS)
   call cpu_clock_end(id_clock_stoch)
   call cpu_clock_begin(id_clock_varT)
@@ -1293,6 +1340,12 @@ subroutine step_MOM_dynamics(forces, p_surf_begin, p_surf_end, dt, dt_tr_adv, &
   if ((CS%t_dyn_rel_adv == 0.0) .and. CS%thickness_diffuse_first .and. &
       (CS%thickness_diffuse .or. CS%interface_filter)) then
 
+    !$omp target update from(h) &
+    !$omp if (CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
+    !$omp target update from(u, v) &
+    !$omp if (CS%thickness_diffuse .and. CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
+    !$omp target update from(CS%uhtr, CS%vhtr) &
+    !$omp if (CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
     Time_end_diag = Time_local + real_to_time(dt_tr_adv - dt, unscale=US%T_to_s)
     call enable_averages(dt_tr_adv, Time_end_diag, CS%diag)
     if (CS%thickness_diffuse) then
@@ -1318,6 +1371,8 @@ subroutine step_MOM_dynamics(forces, p_surf_begin, p_surf_end, dt, dt_tr_adv, &
       if (showCallTree) call callTree_waypoint("finished interface_filter_first (step_MOM)")
     endif
 
+    !$omp target update to(h, CS%uhtr, CS%vhtr) &
+    !$omp if (CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
     call disable_averaging(CS%diag)
     ! Whenever thickness changes let the diag manager know, target grids
     ! for vertical remapping may need to be regenerated.
@@ -1326,6 +1381,8 @@ subroutine step_MOM_dynamics(forces, p_surf_begin, p_surf_end, dt, dt_tr_adv, &
 
   ! Update porous barrier fractional cell metrics
   if (CS%use_porbar) then
+    !$omp target update from(h) &
+    !$omp if (CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
     call enable_averages(dt, Time_local, CS%diag)
     call porous_widths_layer(h, CS%tv, G, GV, US, CS%pbv, CS%por_bar_CS)
     call disable_averaging(CS%diag)
@@ -1359,7 +1416,8 @@ subroutine step_MOM_dynamics(forces, p_surf_begin, p_surf_end, dt, dt_tr_adv, &
   endif
   ! if (CS%debug_OBCs .and. associated(CS%OBC)) call chksum_OBC_segments(CS%OBC, G, GV, US, 3)
 
-  !$omp target data map(to: CS%tv) if (CS%do_dynamics)
+  !$omp target data map(alloc: CS%tv) if (CS%do_dynamics)
+  !$omp target update to(CS%tv) if (CS%do_dynamics)
   !$omp target enter data map(alloc: CS%tv%SpV_avg) if (CS%do_dynamics .and. allocated(CS%tv%SpV_avg))
   !$omp target update to(CS%tv%SpV_avg) if (CS%do_dynamics .and. allocated(CS%tv%SpV_avg))
 
@@ -1382,14 +1440,11 @@ subroutine step_MOM_dynamics(forces, p_surf_begin, p_surf_end, dt, dt_tr_adv, &
                   CS%eta_av_bc, G, GV, US, CS%dyn_split_RK2b_CSp, calc_dtbt, CS%VarMix, &
                   CS%MEKE, CS%thickness_diffuse_CSp, CS%pbv, waves=waves)
     else
-      ! Own RK2 state I/O; internal host consumers synchronize separately within the step.
-      ! eta_av_bc is nominally output-only, but untouched storage must retain its incoming values.
-      !$omp target data map(tofrom: u, v, h, CS%uh, CS%vh, CS%uhtr, CS%vhtr, CS%eta_av_bc)
+      ! RK2 borrows the model-lifetime solution fields.
       call step_MOM_dyn_split_RK2(u, v, h, CS%tv, CS%visc, Time_local, dt, forces, &
                   p_surf_begin, p_surf_end, CS%uh, CS%vh, CS%uhtr, CS%vhtr, &
                   CS%eta_av_bc, G, GV, US, CS%dyn_split_RK2_CSp, calc_dtbt, CS%VarMix, &
                   CS%MEKE, CS%thickness_diffuse_CSp, CS%pbv, CS%stoch_CS, waves=waves)
-      !$omp end target data
     endif
     if (showCallTree) call callTree_waypoint("finished step_MOM_dyn_split (step_MOM)")
 
@@ -1421,6 +1476,8 @@ subroutine step_MOM_dynamics(forces, p_surf_begin, p_surf_end, dt, dt_tr_adv, &
 
   ! Accumulate resolved flux for tracer diagnostics
   if (CS%accumulate_resolved_flux) then
+    !$omp target update from(CS%uh, CS%vh) &
+    !$omp if (CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
     !$OMP parallel do default(shared)
     do k=1,nz
       do j=js-2,je+2 ; do I=Isq-2,Ieq+2
@@ -1433,6 +1490,7 @@ subroutine step_MOM_dynamics(forces, p_surf_begin, p_surf_end, dt, dt_tr_adv, &
   endif
 
   if (CS%use_particles .and. CS%do_dynamics .and. (.not. CS%use_uh_particles)) then
+    !$omp target update from(u, v, h) if (CS%split .and. .not.CS%use_alt_split)
     if (CS%thickness_diffuse_first) call MOM_error(WARNING,"particles_run: "//&
       "Thickness_diffuse_first is true and use_uh_particles is false. "//&
       "This is usually a bad combination.")
@@ -1444,6 +1502,8 @@ subroutine step_MOM_dynamics(forces, p_surf_begin, p_surf_end, dt, dt_tr_adv, &
 
   ! Update the model's current to reflect wind-wave growth
   if (Waves%Stokes_DDT .and. (.not.Waves%Passive_Stokes_DDT)) then
+    !$omp target update from(u, v) &
+    !$omp if (CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
     do J=jsq,jeq ; do i=is,ie
       v(i,J,:) = v(i,J,:) + Waves%ddt_us_y(i,J,:)*dt
     enddo ; enddo
@@ -1451,6 +1511,8 @@ subroutine step_MOM_dynamics(forces, p_surf_begin, p_surf_end, dt, dt_tr_adv, &
       u(I,j,:) = u(I,j,:) + Waves%ddt_us_x(I,j,:)*dt
     enddo ; enddo
     call pass_vector(u, v, G%Domain)
+    !$omp target update to(u, v) &
+    !$omp if (CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
   endif
   ! Added an additional output to track Stokes drift time tendency.
   ! It is mostly for debugging, and perhaps doesn't need to hang
@@ -1470,6 +1532,12 @@ subroutine step_MOM_dynamics(forces, p_surf_begin, p_surf_end, dt, dt_tr_adv, &
   if ((CS%thickness_diffuse .or. CS%interface_filter) .and. &
       .not.CS%thickness_diffuse_first) then
 
+    !$omp target update from(h) &
+    !$omp if (CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
+    !$omp target update from(u, v) &
+    !$omp if (CS%thickness_diffuse .and. CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
+    !$omp target update from(CS%uhtr, CS%vhtr) &
+    !$omp if (CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
     if (CS%debug) call hchksum(h,"Pre-thickness_diffuse h", G%HI, haloshift=0, unscale=GV%H_to_MKS)
 
     if (CS%thickness_diffuse) then
@@ -1500,10 +1568,17 @@ subroutine step_MOM_dynamics(forces, p_surf_begin, p_surf_end, dt, dt_tr_adv, &
       call pass_var(h, G%Domain, clock=id_clock_pass, halo=CS%dyn_h_stencil)
       if (showCallTree) call callTree_waypoint("finished interface_filter (step_MOM)")
     endif
+
+    !$omp target update to(h, CS%uhtr, CS%vhtr) &
+    !$omp if (CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
   endif
 
   ! apply the submesoscale mixed layer restratification parameterization
   if (CS%mixedlayer_restrat) then
+    !$omp target update from(h) &
+    !$omp if (CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
+    !$omp target update from(CS%uhtr, CS%vhtr) &
+    !$omp if (CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
     if (CS%debug) then
       call hchksum(h,"Pre-mixedlayer_restrat h", G%HI, haloshift=1, unscale=GV%H_to_MKS)
       call uvchksum("Pre-mixedlayer_restrat uhtr", &
@@ -1523,6 +1598,8 @@ subroutine step_MOM_dynamics(forces, p_surf_begin, p_surf_end, dt, dt_tr_adv, &
     endif
     call cpu_clock_end(id_clock_ml_restrat)
     call pass_var(h, G%Domain, clock=id_clock_pass, halo=CS%dyn_h_stencil)
+    !$omp target update to(h, CS%uhtr, CS%vhtr) &
+    !$omp if (CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
     if (CS%debug) then
       call hchksum(h,"Post-mixedlayer_restrat h", G%HI, haloshift=1, unscale=GV%H_to_MKS)
       call uvchksum("Post-mixedlayer_restrat [uv]htr", &
@@ -1532,12 +1609,19 @@ subroutine step_MOM_dynamics(forces, p_surf_begin, p_surf_end, dt, dt_tr_adv, &
 
   ! Whenever thickness changes let the diag manager know, target grids
   ! for vertical remapping may need to be regenerated.
-  call diag_update_remap_grids(CS%diag)
+  call diag_update_remap_grids(CS%diag, &
+      on_device=CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
 
   if (CS%useMEKE .and. CS%MEKE_in_dynamics) then
+    !$omp target update from(u, v, h) &
+    !$omp if (CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
+    !$omp target update from(CS%uhtr, CS%vhtr) &
+    !$omp if (CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
     call step_forward_MEKE(CS%MEKE, h, CS%VarMix%SN_u, CS%VarMix%SN_v, &
                            CS%visc, dt, G, GV, US, CS%MEKE_CSp, CS%uhtr, CS%vhtr, &
                            CS%u, CS%v, CS%tv, Time_local)
+    !$omp target update to(u, v) &
+    !$omp if (CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
   endif
   call disable_averaging(CS%diag)
 
@@ -1546,6 +1630,9 @@ subroutine step_MOM_dynamics(forces, p_surf_begin, p_surf_end, dt, dt_tr_adv, &
 
   if (CS%use_particles .and. CS%do_dynamics .and. CS%use_uh_particles .and. &
       CS%uh_particles_bug) then
+    !$omp target update from(h) if (CS%split .and. .not.CS%use_alt_split)
+    !$omp target update from(CS%uhtr, CS%vhtr) &
+    !$omp if (CS%split .and. .not.CS%use_alt_split)
     ! Run particles using thickness-weighted velocity
     call particles_run(CS%particles, Time_local, CS%uhtr, CS%vhtr, CS%h, &
                        CS%tv, CS%t_dyn_rel_adv, CS%use_uh_particles)
@@ -1567,9 +1654,21 @@ subroutine step_MOM_dynamics(forces, p_surf_begin, p_surf_end, dt, dt_tr_adv, &
   call cpu_clock_begin(id_clock_other) ; call cpu_clock_begin(id_clock_diagnostics)
   call enable_averages(dt, Time_local, CS%diag)
   ! These diagnostics are available after every time dynamics step.
-  if (IDs%id_u > 0) call post_data(IDs%id_u, u, CS%diag)
-  if (IDs%id_v > 0) call post_data(IDs%id_v, v, CS%diag)
-  if (IDs%id_h > 0) call post_data(IDs%id_h, h, CS%diag)
+  if (IDs%id_u > 0) then
+    !$omp target update from(u) &
+    !$omp if (CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
+    call post_data(IDs%id_u, u, CS%diag)
+  endif
+  if (IDs%id_v > 0) then
+    !$omp target update from(v) &
+    !$omp if (CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
+    call post_data(IDs%id_v, v, CS%diag)
+  endif
+  if (IDs%id_h > 0) then
+    !$omp target update from(h) &
+    !$omp if (CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
+    call post_data(IDs%id_h, h, CS%diag)
+  endif
   if (CS%use_stochastic_EOS) call post_stoch_EOS_diags(CS%stoch_eos_CS, CS%tv, CS%diag)
   call disable_averaging(CS%diag)
   call cpu_clock_end(id_clock_diagnostics) ; call cpu_clock_end(id_clock_other)
@@ -1598,12 +1697,24 @@ subroutine step_MOM_tracer_dyn(CS, G, GV, US, h, Time_local)
   integer :: i, j, k, m, is, ie, js, je, Isq, Ieq, Jsq, Jeq, nz
   integer :: IsdB, IedB, JsdB, JedB
   logical :: showCallTree
+  logical :: device_transports
+    !< Leave transports resident when only requested diagnostics can consume them.
 
   showCallTree = callTree_showQuery()
 
   is  = G%isc ; ie  = G%iec ; js  = G%jsc ; je  = G%jec ; nz = GV%ke
   Isq = G%IscB ; Ieq = G%IecB ; Jsq = G%JscB ; Jeq = G%JecB
 
+  device_transports = CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split .and. &
+      (CS%tracer_Reg%ntr == 0) .and. .not.CS%debug .and. .not.associated(CS%OBC) .and. &
+      .not.CS%use_particles .and. .not.CS%do_param_advection
+  ! Publish for actual host advection, debug, particle and OBC consumers.
+  !$omp target update from(CS%uhtr, CS%vhtr) &
+  !$omp if (.not.device_transports .and. CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
+  ! Only host tracer, particle, OBC and thermodynamic consumers need thickness.
+  !$omp target update from(h) &
+  !$omp if ((.not.device_transports .or. allocated(CS%tv%SpV_avg)) .and. &
+  !$omp     CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
   if (CS%debug) then
     call cpu_clock_begin(id_clock_other)
     call hchksum(h,"Pre-advection h", G%HI, haloshift=1, unscale=GV%H_to_MKS)
@@ -1687,10 +1798,11 @@ subroutine step_MOM_tracer_dyn(CS, G, GV, US, h, Time_local)
 
   call cpu_clock_begin(id_clock_other) ; call cpu_clock_begin(id_clock_diagnostics)
   call post_transport_diagnostics(G, GV, US, CS%uhtr, CS%vhtr, h, CS%transport_IDs, &
-           CS%diag_pre_dyn, CS%diag, CS%t_dyn_rel_adv, CS%tracer_reg)
+           CS%diag_pre_dyn, CS%diag, CS%t_dyn_rel_adv, CS%tracer_reg, on_device=device_transports)
   ! Rebuild the remap grids now that we've posted the fields which rely on thicknesses
   ! from before the dynamics calls
-  call diag_update_remap_grids(CS%diag)
+  call diag_update_remap_grids(CS%diag, &
+      on_device=CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
 
   call disable_averaging(CS%diag)
   call cpu_clock_end(id_clock_diagnostics) ; call cpu_clock_end(id_clock_other)
@@ -1700,6 +1812,14 @@ subroutine step_MOM_tracer_dyn(CS, G, GV, US, h, Time_local)
   call cpu_clock_begin(id_clock_thermo) ; call cpu_clock_begin(id_clock_tracer)
   CS%uhtr(:,:,:) = 0.0
   CS%vhtr(:,:,:) = 0.0
+  if (CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split) then
+    do concurrent (k=1:GV%ke, j=G%jsd:G%jed, I=G%IsdB:G%IedB)
+      CS%uhtr(I,j,k) = 0.0
+    enddo
+    do concurrent (k=1:GV%ke, J=G%JsdB:G%JedB, i=G%isd:G%ied)
+      CS%vhtr(i,J,k) = 0.0
+    enddo
+  endif
   if (CS%accumulate_resolved_flux) then
     CS%uhtr_resolved(:,:,:) = 0.0
     CS%vhtr_resolved(:,:,:) = 0.0
@@ -1709,9 +1829,14 @@ subroutine step_MOM_tracer_dyn(CS, G, GV, US, h, Time_local)
   call cpu_clock_end(id_clock_tracer) ; call cpu_clock_end(id_clock_thermo)
 
   if (CS%useMEKE .and. (.not. CS%MEKE_in_dynamics)) then
+    !$omp target update from(CS%u, CS%v, h) &
+    !$omp if (CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
+    ! The accumulated transports were just zeroed on both host and device.
     call step_forward_MEKE(CS%MEKE, h, CS%VarMix%SN_u, CS%VarMix%SN_v, &
                            CS%visc, CS%t_dyn_rel_adv, G, GV, US, CS%MEKE_CSp, CS%uhtr, CS%vhtr, &
                            CS%u, CS%v, CS%tv, Time_local)
+    !$omp target update to(CS%u, CS%v) &
+    !$omp if (CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
   endif
 
   if (associated(CS%tv%T)) then
@@ -1777,6 +1902,14 @@ subroutine step_MOM_thermo(CS, G, GV, US, u, v, h, tv, fluxes, dtdia, &
 
   call enable_averages(dtdia, Time_end_thermo, CS%diag)
 
+  ! Unported column physics consumes host state; GPU BBL does not.
+  !$omp target update from(u, v, h) &
+  !$omp if (.not.CS%adiabatic .and. CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
+  !$omp target update from(h) &
+  !$omp if (CS%adiabatic .and. ((CS%tracer_Reg%ntr > 0) .or. allocated(tv%SpV_avg) .or. &
+  !$omp     associated(CS%odaCS) .or. CS%use_porbar) .and. &
+  !$omp     CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
+
   if (associated(CS%odaCS)) then
     if (CS%debug) then
       call MOM_thermo_chksum("Pre-oda ", tv, G, US, haloshift=0)
@@ -1819,6 +1952,8 @@ subroutine step_MOM_thermo(CS, G, GV, US, u, v, h, tv, fluxes, dtdia, &
     if (CS%debug) then
       call uvchksum("Pre-diabatic [uv]", u, v, G%HI, haloshift=2, unscale=US%L_T_to_m_s)
       call hchksum(h,"Pre-diabatic h", G%HI, haloshift=1, unscale=GV%H_to_MKS)
+      !$omp target update from(CS%uhtr, CS%vhtr) &
+      !$omp if (CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
       call uvchksum("Pre-diabatic [uv]h", CS%uhtr, CS%vhtr, G%HI, &
                     haloshift=0, unscale=GV%H_to_MKS*US%L_to_m**2)
     ! call MOM_state_chksum("Pre-diabatic ", u, v, h, CS%uhtr, CS%vhtr, G, GV, vel_scale=1.0)
@@ -1949,6 +2084,9 @@ subroutine ALE_regridding_and_remapping(CS, G, GV, US, u, v, h, tv, dtdia, Time_
   call enable_averages(dtdia, Time_end_thermo, CS%diag)
 
   call cpu_clock_begin(id_clock_pass)
+  ! ALE is host-owned until its regridding and remapping are ported.
+  !$omp target update from(u, v, h) &
+  !$omp if (CS%adiabatic .and. CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
   if (associated(tv%T)) &
     call create_group_pass(pass_T_S_h, tv%T, G%Domain, To_All+Omit_Corners, halo=1)
   if (associated(tv%S)) &
@@ -2047,6 +2185,8 @@ subroutine ALE_regridding_and_remapping(CS, G, GV, US, u, v, h, tv, dtdia, Time_
   call postALE_tracer_diagnostics(CS%tracer_Reg, G, GV, CS%diag, dtdia)
 
   if (CS%debug .and. CS%use_ALE_algorithm) then
+    !$omp target update from(CS%uh, CS%vh) &
+    !$omp if (CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
     call MOM_state_chksum("Post-ALE ", u, v, h, CS%uh, CS%vh, G, GV, US)
     call hchksum(tv%T, "Post-ALE T", G%HI, haloshift=1, unscale=US%C_to_degC)
     call hchksum(tv%S, "Post-ALE S", G%HI, haloshift=1, unscale=US%S_to_ppt)
@@ -2056,6 +2196,8 @@ subroutine ALE_regridding_and_remapping(CS, G, GV, US, u, v, h, tv, dtdia, Time_
   if (CS%debug) then
     call uvchksum("Post-ALE, Post-diabatic u", u, v, G%HI, haloshift=2, unscale=US%L_T_to_m_s)
     call hchksum(h, "Post-ALE, Post-diabatic h", G%HI, haloshift=1, unscale=GV%H_to_MKS)
+    !$omp target update from(CS%uhtr, CS%vhtr) &
+    !$omp if (CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
     call uvchksum("Post-ALE, Post-diabatic [uv]h", CS%uhtr, CS%vhtr, G%HI, &
                   haloshift=0, unscale=GV%H_to_MKS*US%L_to_m**2)
   ! call MOM_state_chksum("Post-diabatic ", u, v, &
@@ -2097,6 +2239,10 @@ subroutine post_diabatic_halo_updates(CS, G, GV, US, u, v, h, tv)
   logical :: debug_redundant ! If true, check redundant values on PE boundaries when debugging.
   logical :: showCallTree
   type(group_pass_type) :: pass_uv_T_S_h
+  type(group_pass_type) :: pass_uv_h_device
+    !< Exchange unchanged resident solution halos after adiabatic processing.
+  logical :: device_halos
+    !< Adiabatic processing without ALE leaves the resident solution unchanged.
   integer :: dynamics_stencil  ! The computational stencil for the calculations
                                ! in the dynamic core.
 
@@ -2105,25 +2251,48 @@ subroutine post_diabatic_halo_updates(CS, G, GV, US, u, v, h, tv)
   if (CS%debug) call query_debugging_checks(do_redundant=debug_redundant)
 
   if (CS%use_particles) then
+    !$omp target update from(h) &
+    !$omp if (CS%adiabatic .and. .not.CS%use_ALE_algorithm .and. &
+    !$omp     CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
     call particles_to_k_space(CS%particles, h)
   endif
 
   dynamics_stencil = min(3, G%Domain%nihalo, G%Domain%njhalo)
-  call create_group_pass(pass_uv_T_S_h, u, v, G%Domain, halo=dynamics_stencil)
+  device_halos = CS%adiabatic .and. .not.CS%use_ALE_algorithm .and. &
+                 CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split
+  if (device_halos) then
+    call create_group_pass(pass_uv_h_device, u, v, G%Domain, halo=dynamics_stencil, use_device=.true.)
+    call create_group_pass(pass_uv_h_device, h, G%Domain, halo=dynamics_stencil)
+    device_halos = group_pass_uses_device(pass_uv_h_device)
+    if (device_halos) call do_group_pass(pass_uv_h_device, G%Domain, clock=id_clock_pass)
+    if (.not.device_halos) then
+      ! A backend without device halo support must exchange current host values.
+      !$omp target update from(u, v, h)
+    endif
+  endif
+
+  if (.not.device_halos) &
+    call create_group_pass(pass_uv_T_S_h, u, v, G%Domain, halo=dynamics_stencil)
   if (associated(tv%T)) &
     call create_group_pass(pass_uv_T_S_h, tv%T, G%Domain, halo=dynamics_stencil)
   if (associated(tv%S)) &
     call create_group_pass(pass_uv_T_S_h, tv%S, G%Domain, halo=dynamics_stencil)
-  call create_group_pass(pass_uv_T_S_h, h, G%Domain, halo=dynamics_stencil)
-  call do_group_pass(pass_uv_T_S_h, G%Domain, clock=id_clock_pass)
+  if (.not.device_halos) &
+    call create_group_pass(pass_uv_T_S_h, h, G%Domain, halo=dynamics_stencil)
+  if (.not.device_halos .or. associated(tv%T) .or. associated(tv%S)) &
+    call do_group_pass(pass_uv_T_S_h, G%Domain, clock=id_clock_pass)
 
   if (associated(tv%frazil) .and. (.not.tv%frazil_was_reset) .and. CS%vertex_shear) &
     call pass_var(tv%frazil, G%Domain, halo=1)
 
   ! Update derived thermodynamic quantities.
   if (allocated(tv%SpV_avg)) then
+    !$omp target update from(h) if (device_halos)
     call calc_derived_thermo(tv, h, G, GV, US, halo=dynamics_stencil, debug=CS%debug)
   endif
+  ! Publish all host thermodynamic/remap changes, including the completed halos.
+  !$omp target update to(u, v, h) &
+  !$omp if (.not.device_halos .and. CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
   if (showCallTree) call callTree_leave("post_diabatic_halo_updates, MOM.F90")
 end subroutine post_diabatic_halo_updates
 
@@ -3097,6 +3266,11 @@ subroutine initialize_MOM(Time, Time_init, param_file, dirs, CS, &
 
   call tracer_registry_init(param_file, CS%tracer_Reg)
 
+  ! Own the parent before any embedded structures are mapped. Device consumers
+  ! receive initialized child descriptors explicitly; host-only controls stay on the host.
+  !$omp target enter data map(alloc: CS) &
+  !$omp if (CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
+
   ! Allocate and initialize space for the primary time-varying MOM variables.
   is   = HI%isc   ; ie   = HI%iec  ; js   = HI%jsc  ; je   = HI%jec ; nz = GV%ke
   isd  = HI%isd   ; ied  = HI%ied  ; jsd  = HI%jsd  ; jed  = HI%jed
@@ -3175,6 +3349,8 @@ subroutine initialize_MOM(Time, Time_init, param_file, dirs, CS, &
 
   ALLOC_(CS%uhtr(IsdB:IedB,jsd:jed,nz)) ; CS%uhtr(:,:,:) = 0.0
   ALLOC_(CS%vhtr(isd:ied,JsdB:JedB,nz)) ; CS%vhtr(:,:,:) = 0.0
+  !$omp target enter data map(to: CS%uhtr, CS%vhtr) &
+  !$omp if (CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
   CS%t_dyn_rel_adv = 0.0 ; CS%t_dyn_rel_thermo = 0.0 ; CS%t_dyn_rel_diag = 0.0
   CS%n_dyn_steps_in_adv = 0
 
@@ -3206,6 +3382,10 @@ subroutine initialize_MOM(Time, Time_init, param_file, dirs, CS, &
   ALLOC_(CS%ssh_rint(isd:ied,jsd:jed)) ; CS%ssh_rint(:,:) = 0.0
   ALLOC_(CS%ave_ssh_ibc(isd:ied,jsd:jed)) ; CS%ave_ssh_ibc(:,:) = 0.0
   ALLOC_(CS%eta_av_bc(isd:ied,jsd:jed)) ; CS%eta_av_bc(:,:) = 0.0 ! -G%Z_ref
+  !$omp target enter data map(alloc: CS%eta_av_bc, CS%ssh_rint) &
+  !$omp if (CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
+  !$omp target update to(CS%eta_av_bc, CS%ssh_rint) &
+  !$omp if (CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
   CS%time_in_cycle = 0.0 ; CS%time_in_thermo_cycle = 0.0
 
   !allocate porous topography variables
@@ -3213,7 +3393,8 @@ subroutine initialize_MOM(Time, Time_init, param_file, dirs, CS, &
   allocate(CS%pbv%por_face_areaV(isd:ied,JsdB:JedB,nz), source=1.0)
   allocate(CS%pbv%por_layer_widthU(IsdB:IedB,jsd:jed,nz+1), source=1.0)
   allocate(CS%pbv%por_layer_widthV(isd:ied,JsdB:JedB,nz+1), source=1.0)
-  !$omp target enter data map(to: CS%pbv)
+  !$omp target enter data map(alloc: CS%pbv)
+  !$omp target update to(CS%pbv)
   !$omp target enter data map(to: CS%pbv%por_face_areaU, CS%pbv%por_face_areaV)
 
   ! Use the Wright equation of state by default, unless otherwise specified
@@ -4010,6 +4191,19 @@ subroutine initialize_MOM(Time, Time_init, param_file, dirs, CS, &
     !$omp target enter data map(to: CS%AD%dv_dt_str)
   endif
 
+  ! Initial conditions/restart loading and all host initialization are complete.
+  ! The regular split RK2 path owns authoritative device state until MOM_end.
+  ! Unported host consumers publish their inputs and upload any state they change.
+  !$omp target enter data map(alloc: CS%u, CS%v, CS%h) &
+  !$omp if (CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
+  !$omp target update to(CS%u, CS%v, CS%h) &
+  !$omp if (CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
+
+  if (CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split) then
+    !$omp target enter data map(alloc: CS%uh, CS%vh)
+    !$omp target update to(CS%uh, CS%vh)
+  endif
+
   call callTree_leave("initialize_MOM()")
   call cpu_clock_end(id_clock_init) ; call cpu_clock_end(id_clock_ocean)
 
@@ -4278,6 +4472,8 @@ subroutine extract_surface_state(CS, sfc_state_in)
   integer :: iscB, iecB, jscB, jecB, isdB, iedB, jsdB, jedB
   logical :: localError
   logical :: use_iceshelves
+  logical :: device_surface
+    !< Compute from authoritative resident state, independent of tracer time.
   character(240) :: msg
   integer :: turns    ! Number of quarter turns
 
@@ -4288,6 +4484,8 @@ subroutine extract_surface_state(CS, sfc_state_in)
   iscB = G%iscB ; iecB = G%iecB ; jscB = G%jscB ; jecB = G%jecB
   isdB = G%isdB ; iedB = G%iedB ; jsdB = G%jsdB ; jedB = G%jedB
   h => CS%h
+
+  device_surface = CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split
 
   use_temperature = associated(CS%tv%T)
 
@@ -4331,14 +4529,37 @@ subroutine extract_surface_state(CS, sfc_state_in)
     sfc_state%Hml(i,j) = CS%Hml(i,j)
   enddo ; enddo
 
+  !$omp target data map(alloc: sfc_state, CS%tv, depth) if (device_surface)
+  !$omp target update to(CS%answer_date) if (device_surface)
+  !$omp target enter data map(alloc: sfc_state%u, sfc_state%v) if (device_surface)
+  if (use_temperature) then
+    !$omp target update to(CS%tv) if (device_surface)
+    !$omp target enter data map(alloc: CS%tv%T, CS%tv%S) if (device_surface)
+    !$omp target update to(CS%tv%T(is:ie,js:je,1:nz), CS%tv%S(is:ie,js:je,1:nz)) if (device_surface)
+    !$omp target enter data map(alloc: sfc_state%SST, sfc_state%SSS) if (device_surface)
+  elseif (CS%Hmix >= 0.0) then
+    !$omp target enter data map(alloc: sfc_state%sfc_density) if (device_surface)
+  endif
+  !$omp target enter data map(alloc: sfc_state%ocean_mass) &
+  !$omp if (device_surface .and. allocated(sfc_state%ocean_mass))
+  !$omp target enter data map(alloc: sfc_state%ocean_heat) &
+  !$omp if (device_surface .and. allocated(sfc_state%ocean_heat))
+  !$omp target enter data map(alloc: sfc_state%ocean_salt) &
+  !$omp if (device_surface .and. allocated(sfc_state%ocean_salt))
+
   if (CS%Hmix < 0.0) then  ! A bulk mixed layer is in use, so layer 1 has the properties
-    if (use_temperature) then ; do j=js,je ; do i=is,ie
-      sfc_state%SST(i,j) = CS%tv%T(i,j,1)
-      sfc_state%SSS(i,j) = CS%tv%S(i,j,1)
-    enddo ; enddo ; endif
+    if (use_temperature) then
+      !$omp target teams distribute parallel do collapse(2) if (device_surface)
+      do j=js,je ; do i=is,ie
+        sfc_state%SST(i,j) = CS%tv%T(i,j,1)
+        sfc_state%SSS(i,j) = CS%tv%S(i,j,1)
+      enddo ; enddo
+    endif
+    !$omp target teams distribute parallel do collapse(2) if (device_surface)
     do j=js,je ; do I=is-1,ie
       sfc_state%u(I,j) = CS%u(I,j,1)
     enddo ; enddo
+    !$omp target teams distribute parallel do collapse(2) if (device_surface)
     do J=js-1,je ; do i=is,ie
       sfc_state%v(i,J) = CS%v(i,J,1)
     enddo ; enddo
@@ -4352,7 +4573,7 @@ subroutine extract_surface_state(CS, sfc_state_in)
     endif
     ! Determine the mean tracer properties of the uppermost depth_ml fluid.
 
-    !$OMP parallel do default(shared) private(depth,dh)
+    !$omp target teams distribute parallel do private(depth,dh,I_depth,missing_depth) if (device_surface)
     do j=js,je
       do i=is,ie
         depth(i) = 0.0
@@ -4421,7 +4642,7 @@ subroutine extract_surface_state(CS, sfc_state_in)
     if (CS%Hmix_UV>0.) then
       depth_ml = CS%Hmix_UV
       if (CS%answer_date < 20190101) depth_ml = GV%H_to_Z*CS%Hmix_UV
-      !$OMP parallel do default(shared) private(depth,dh,hv)
+      !$omp target teams distribute parallel do private(depth,dh,hv) if (device_surface)
       do J=js-1,je
         do i=is,ie
           depth(i) = 0.0
@@ -4445,7 +4666,7 @@ subroutine extract_surface_state(CS, sfc_state_in)
         enddo
       enddo ! end of j loop
 
-      !$OMP parallel do default(shared) private(depth,dh,hu)
+      !$omp target teams distribute parallel do private(depth,dh,hu) if (device_surface)
       do j=js,je
         do I=is-1,ie
           depth(I) = 0.0
@@ -4469,9 +4690,11 @@ subroutine extract_surface_state(CS, sfc_state_in)
         enddo
       enddo ! end of j loop
     else ! Hmix_UV<=0.
+      !$omp target teams distribute parallel do collapse(2) if (device_surface)
       do j=js,je ; do I=is-1,ie
         sfc_state%u(I,j) = CS%u(I,j,1)
       enddo ; enddo
+      !$omp target teams distribute parallel do collapse(2) if (device_surface)
       do J=js-1,je ; do i=is,ie
         sfc_state%v(i,J) = CS%v(i,J,1)
       enddo ; enddo
@@ -4480,6 +4703,7 @@ subroutine extract_surface_state(CS, sfc_state_in)
 
 
   if (allocated(sfc_state%melt_potential)) then
+    !$omp target update from(h) if (device_surface)
     !$OMP parallel do default(shared) private(depth_ml, dh, T_freeze, depth, pres, delT)
     do j=js,je
       do i=is,ie
@@ -4539,12 +4763,12 @@ subroutine extract_surface_state(CS, sfc_state_in)
 
   if (allocated(sfc_state%ocean_mass) .and. allocated(sfc_state%ocean_heat) .and. &
       allocated(sfc_state%ocean_salt)) then
-    !$OMP parallel do default(shared)
+    !$omp target teams distribute parallel do collapse(2) if (device_surface)
     do j=js,je ; do i=is,ie
       sfc_state%ocean_mass(i,j) = 0.0
       sfc_state%ocean_heat(i,j) = 0.0 ; sfc_state%ocean_salt(i,j) = 0.0
     enddo ; enddo
-    !$OMP parallel do default(shared) private(mass)
+    !$omp target teams distribute parallel do private(mass) if (device_surface)
     do j=js,je ; do k=1,nz ; do i=is,ie
       mass = GV%H_to_RZ*h(i,j,k)
       sfc_state%ocean_mass(i,j) = sfc_state%ocean_mass(i,j) + mass
@@ -4553,26 +4777,26 @@ subroutine extract_surface_state(CS, sfc_state_in)
     enddo ; enddo ; enddo
   else
     if (allocated(sfc_state%ocean_mass)) then
-      !$OMP parallel do default(shared)
+      !$omp target teams distribute parallel do collapse(2) if (device_surface)
       do j=js,je ; do i=is,ie ; sfc_state%ocean_mass(i,j) = 0.0 ; enddo ; enddo
-      !$OMP parallel do default(shared)
+      !$omp target teams distribute parallel do if (device_surface)
       do j=js,je ; do k=1,nz ; do i=is,ie
         sfc_state%ocean_mass(i,j) = sfc_state%ocean_mass(i,j) + GV%H_to_RZ*h(i,j,k)
       enddo ; enddo ; enddo
     endif
     if (allocated(sfc_state%ocean_heat)) then
-      !$OMP parallel do default(shared)
+      !$omp target teams distribute parallel do collapse(2) if (device_surface)
       do j=js,je ; do i=is,ie ; sfc_state%ocean_heat(i,j) = 0.0 ; enddo ; enddo
-      !$OMP parallel do default(shared) private(mass)
+      !$omp target teams distribute parallel do private(mass) if (device_surface)
       do j=js,je ; do k=1,nz ; do i=is,ie
         mass = GV%H_to_RZ*h(i,j,k)
         sfc_state%ocean_heat(i,j) = sfc_state%ocean_heat(i,j) + mass * CS%tv%T(i,j,k)
       enddo ; enddo ; enddo
     endif
     if (allocated(sfc_state%ocean_salt)) then
-      !$OMP parallel do default(shared)
+      !$omp target teams distribute parallel do collapse(2) if (device_surface)
       do j=js,je ; do i=is,ie ; sfc_state%ocean_salt(i,j) = 0.0 ; enddo ; enddo
-      !$OMP parallel do default(shared) private(mass)
+      !$omp target teams distribute parallel do private(mass) if (device_surface)
       do j=js,je ; do k=1,nz ; do i=is,ie
         mass = GV%H_to_RZ*h(i,j,k)
         sfc_state%ocean_salt(i,j) = sfc_state%ocean_salt(i,j) + mass * (1.0e-3*CS%tv%S(i,j,k))
@@ -4580,8 +4804,33 @@ subroutine extract_surface_state(CS, sfc_state_in)
     endif
   endif
 
+  ! Publish only written rectangles, retaining incoming values in untouched halos.
+  !$omp target update from(sfc_state%u(is-1:ie,js:je), sfc_state%v(is:ie,js-1:je)) if (device_surface)
+  !$omp target exit data map(release: sfc_state%u, sfc_state%v) if (device_surface)
+  if (use_temperature) then
+    !$omp target update from(sfc_state%SST(is:ie,js:je), sfc_state%SSS(is:ie,js:je)) if (device_surface)
+    !$omp target exit data map(release: sfc_state%SST, sfc_state%SSS) if (device_surface)
+    !$omp target exit data map(release: CS%tv%T, CS%tv%S) if (device_surface)
+  elseif (CS%Hmix >= 0.0) then
+    !$omp target update from(sfc_state%sfc_density(is:ie,js:je)) if (device_surface)
+    !$omp target exit data map(release: sfc_state%sfc_density) if (device_surface)
+  endif
+  !$omp target update from(sfc_state%ocean_mass(is:ie,js:je)) &
+  !$omp if (device_surface .and. allocated(sfc_state%ocean_mass))
+  !$omp target exit data map(release: sfc_state%ocean_mass) &
+  !$omp if (device_surface .and. allocated(sfc_state%ocean_mass))
+  !$omp target update from(sfc_state%ocean_heat(is:ie,js:je)) &
+  !$omp if (device_surface .and. allocated(sfc_state%ocean_heat))
+  !$omp target exit data map(release: sfc_state%ocean_heat) &
+  !$omp if (device_surface .and. allocated(sfc_state%ocean_heat))
+  !$omp target update from(sfc_state%ocean_salt(is:ie,js:je)) &
+  !$omp if (device_surface .and. allocated(sfc_state%ocean_salt))
+  !$omp target exit data map(release: sfc_state%ocean_salt) &
+  !$omp if (device_surface .and. allocated(sfc_state%ocean_salt))
+  !$omp end target data
+
   if (associated(CS%tracer_flow_CSp)) then
-    call call_tracer_surface_state(sfc_state, h, G, GV, US, CS%tracer_flow_CSp)
+    call call_tracer_surface_state(sfc_state, h, G, GV, US, CS%tracer_flow_CSp, on_device=device_surface)
   endif
 
   if (CS%check_bad_sfc_vals) then
@@ -4718,6 +4967,9 @@ subroutine get_ocean_stocks(CS, mass, heat, salt, on_PE_only)
   real,    optional, intent(out) :: mass  !< The globally integrated integrated ocean mass [kg].
   logical, optional, intent(in)  :: on_PE_only !< If present and true, only sum on the local PE.
 
+  !$omp target update from(CS%h) &
+  !$omp if ((present(mass) .or. present(heat) .or. present(salt)) .and. &
+  !$omp     CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
   if (present(mass)) &
     mass = global_mass_integral(CS%h, CS%G, CS%GV, on_PE_only=on_PE_only)
   if (present(heat)) &
@@ -4755,6 +5007,8 @@ subroutine save_MOM_restart(CS, directory, time, G, time_stamped, filename, &
   showCallTree = callTree_showQuery()
 
   call cpu_clock_begin(id_clock_ocean) ; call cpu_clock_begin(id_clock_save_restart)
+  !$omp target update from(CS%u, CS%v, CS%h) &
+  !$omp if (CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
   if (showCallTree) call callTree_waypoint("About to call save_restart (step_MOM)")
   call save_restart(directory, time, G, CS%restart_CS, &
       time_stamped=time_stamped, filename=filename, GV=GV, &
@@ -4832,6 +5086,8 @@ subroutine MOM_end(CS)
   deallocate(CS%AD)
 
   if (CS%use_particles) then
+    !$omp target update from(CS%h) &
+    !$omp if (CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
     call particles_end(CS%particles, CS%h)
     deallocate(CS%particles)
   endif
@@ -4847,10 +5103,14 @@ subroutine MOM_end(CS)
   if (associated(CS%tv%internal_heat)) deallocate(CS%tv%internal_heat)
   if (associated(CS%tv%TempxPmE)) deallocate(CS%tv%TempxPmE)
 
+  !$omp target exit data map(release: CS%eta_av_bc, CS%ssh_rint) &
+  !$omp if (CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
   DEALLOC_(CS%ave_ssh_ibc) ; DEALLOC_(CS%ssh_rint) ; DEALLOC_(CS%eta_av_bc)
 
   ! TODO: debug_truncations deallocation
 
+  !$omp target exit data map(release: CS%uhtr, CS%vhtr) &
+  !$omp if (CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
   DEALLOC_(CS%uhtr) ; DEALLOC_(CS%vhtr)
 
   if (allocated(CS%uhtr_resolved)) deallocate(CS%uhtr_resolved)
@@ -4865,7 +5125,11 @@ subroutine MOM_end(CS)
     DEALLOC_(CS%T) ; CS%tv%T => NULL() ; DEALLOC_(CS%S) ; CS%tv%S => NULL()
   endif
 
+  !$omp target exit data map(release: CS%u, CS%v, CS%h) &
+  !$omp if (CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
   DEALLOC_(CS%u) ; DEALLOC_(CS%v) ; DEALLOC_(CS%h)
+  !$omp target exit data map(release: CS%uh, CS%vh) &
+  !$omp if (CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
   DEALLOC_(CS%uh) ; DEALLOC_(CS%vh)
 
   if (associated(CS%update_OBC_CSp)) call OBC_register_end(CS%update_OBC_CSp)
@@ -4905,6 +5169,8 @@ subroutine MOM_end(CS)
   ! TODO: This may create a domain memory leak, and needs investigation.
   call deallocate_MOM_domain(CS%G_in%domain, cursory=.true.)
 
+  !$omp target exit data map(release: CS) &
+  !$omp if (CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
   call unit_scaling_end(CS%US)
 
   call cpu_clock_end(id_clock_MOM_end) ; call cpu_clock_end(id_clock_ocean)

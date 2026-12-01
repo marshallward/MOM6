@@ -353,6 +353,7 @@ subroutine set_viscous_BBL(u, v, h, tv, visc, G, GV, US, CS, pbv)
   !$omp target data map(to: u, v, h)
 
   if (CS%debug) then
+    !$omp target update from(u, v, h)
     call uvchksum("Start set_viscous_BBL [uv]", u, v, G%HI, haloshift=1, unscale=US%L_T_to_m_s)
     call hchksum(h,"Start set_viscous_BBL h", G%HI, haloshift=1, unscale=GV%H_to_m)
     if (associated(tv%T)) call hchksum(tv%T, "Start set_viscous_BBL T", G%HI, haloshift=1, unscale=US%C_to_degC)
@@ -2249,7 +2250,8 @@ subroutine set_viscous_ML(u, v, h, tv, forces, visc, dt, G, GV, US, CS)
                    "forces%frac_shelf_v is associated, but the other is not.")
 
   ! Extract the friction velocity from the forcing type.
-  !$omp target data map(to: forces, tv) map(alloc: U_star_2d)
+  !$omp target data map(to: forces) map(alloc: tv, U_star_2d)
+  !$omp target update to(tv)
 
   !$omp target enter data map(to: forces%ustar) if (associated(forces%ustar))
   !$omp target enter data map(to: forces%tau_mag) if (associated(forces%tau_mag))

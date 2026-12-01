@@ -3848,8 +3848,8 @@ subroutine diag_update_remap_grids(diag_cs, alt_h, alt_T, alt_S, update_intensiv
   copy_h = .false. ; copy_TS = .false. ; copy_SpV = .false.
 
   if (present(on_device)) then ; if (on_device) then
-    copy_h = update_extensive_local
-
+    ! h_begin is read only for nonnative extensive remapping. Configured axes
+    ! below cover that snapshot; native-only diagnostics do not require it.
     do m=1,diag_cs%num_diag_coords
       if (diag_remap_axes_configured(diag_cs%diag_remap_cs(m))) then
         copy_h = .true.
@@ -4308,16 +4308,30 @@ subroutine diag_grid_storage_init(grid_storage, G, GV, diag)
 end subroutine diag_grid_storage_init
 
 !> Copy from the main diagnostic arrays to the grid storage as well as the native thicknesses
-subroutine diag_copy_diag_to_storage(grid_storage, h_state, diag)
+subroutine diag_copy_diag_to_storage(grid_storage, h_state, diag, on_device)
   type(diag_grid_storage), intent(inout) :: grid_storage !< Structure containing a snapshot of the target grids
   real, dimension(:,:,:),  intent(in)    :: h_state     !< Current model thicknesses [H ~> m or kg m-2]
   type(diag_ctrl),         intent(in)    :: diag     !< Diagnostic control structure used as the constructor
+  logical, optional,      intent(in)    :: on_device !< If true, publish resident thickness for the snapshot.
 
   integer :: m
+  logical :: copy_h ! True if a registered vertical diagnostic can consume the native snapshot.
 
   ! Don't do anything else if there are no remapped coordinates
   if (grid_storage%num_diag_coords < 1) return
 
+  if (present(on_device)) then
+    copy_h = .false.
+    ! Native-only configurations still allocate this storage. With no vertical
+    ! diagnostic registered, its thickness snapshot has no reader.
+    do m=1,diag%next_free_diag_id-1
+      if (.not.diag%diags(m)%in_use) cycle
+      if (associated(diag%diags(m)%axes)) then
+        if (diag%diags(m)%axes%nz > 0) copy_h = .true.
+      endif
+    enddo
+    !$omp target update from(h_state) if (on_device .and. copy_h)
+  endif
   grid_storage%h_state(:,:,:) = h_state(:,:,:)
   do m = 1,grid_storage%num_diag_coords
     if (diag%diag_remap_cs(m)%nz > 0) &

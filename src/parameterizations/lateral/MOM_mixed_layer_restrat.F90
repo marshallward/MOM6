@@ -313,7 +313,8 @@ subroutine mixedlayer_restrat_OM4(h, uhtr, vhtr, tv, forces, dt, h_MLD, VarMix, 
        "available without the Boussinesq approximation.")
 
   ! Extract the friction velocity from the forcing type.
-  !$omp target data map(to: forces, tv) map(alloc: U_star_2d)
+  !$omp target data map(to: forces) map(alloc: tv, U_star_2d)
+  !$omp target update to(tv)
 
   !$omp target enter data map(to: forces%ustar) if (associated(forces%ustar))
   !$omp target enter data map(to: forces%tau_mag) if (associated(forces%tau_mag))
@@ -906,7 +907,8 @@ subroutine mixedlayer_restrat_Bodner(CS, G, GV, US, h, uhtr, vhtr, tv, forces, d
     call pass_var(bflux, G%domain, halo=1)
 
   ! Extract the friction velocity from the forcing type.
-  !$omp target data map(to: forces, tv) map(alloc: U_star_2d)
+  !$omp target data map(to: forces) map(alloc: tv, U_star_2d)
+  !$omp target update to(tv)
 
   !$omp target enter data map(to: forces%ustar) if (associated(forces%ustar))
   !$omp target enter data map(to: forces%tau_mag) if (associated(forces%tau_mag))
@@ -1386,7 +1388,8 @@ subroutine mixedlayer_restrat_BML(h, uhtr, vhtr, tv, forces, dt, G, GV, US, CS)
          "The Stanley parameterization is not available with the BML.")
 
   ! Extract the friction velocity from the forcing type.
-  !$omp target data map(to: forces, tv) map(alloc: U_star_2d)
+  !$omp target data map(to: forces) map(alloc: tv, U_star_2d)
+  !$omp target update to(tv)
   !$omp target enter data map(to: forces%ustar) if (associated(forces%ustar))
   !$omp target enter data map(to: forces%tau_mag) if (associated(forces%tau_mag))
   !$omp target enter data map(alloc: tv%SpV_avg) if (allocated(tv%SpV_avg))

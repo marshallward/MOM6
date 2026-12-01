@@ -216,7 +216,7 @@ end subroutine find_eta_3d
 !! with the calculation of the pressure gradient forces.  Additionally, the sea
 !! surface height may be adjusted for consistency with the corresponding
 !! time-average quantity from the barotropic calculation.
-subroutine find_eta_2d(h, tv, G, GV, US, eta, eta_bt, halo_size, dZref)
+subroutine find_eta_2d(h, tv, G, GV, US, eta, eta_bt, halo_size, dZref, on_device)
   type(ocean_grid_type),                      intent(in)  :: G   !< The ocean's grid structure.
   type(verticalGrid_type),                    intent(in)  :: GV  !< The ocean's vertical grid structure.
   type(unit_scale_type),                      intent(in)  :: US  !< A dimensional unit scaling type
@@ -232,7 +232,9 @@ subroutine find_eta_2d(h, tv, G, GV, US, eta, eta_bt, halo_size, dZref)
   integer,                          optional, intent(in)  :: halo_size !< width of halo points on
                                                                  !! which to calculate eta.
   real,                             optional, intent(in)  :: dZref !< The difference in the
-                    !! reference height between G%bathyT and eta [Z ~> m]. The default is 0.
+                     !! reference height between G%bathyT and eta [Z ~> m]. The default is 0.
+  logical, optional, intent(in) :: on_device
+    !< If true, use caller-mapped fields and return eta device-current; default false.
 
   ! Local variables
   real :: dz_lay(SZI_(G),SZJ_(G),SZK_(GV)) ! The change in height across a layer [Z ~> m]
@@ -240,13 +242,30 @@ subroutine find_eta_2d(h, tv, G, GV, US, eta, eta_bt, halo_size, dZref)
   real :: dZ_ref    ! The difference in the reference height between G%bathyT and eta [Z ~> m].
                     ! dZ_ref is 0 unless the optional argument dZref is present.
   integer :: i, j, k, is, ie, js, je, nz, halo
+  logical :: use_device
+    !< Whether the caller supplies device-current inputs and mapped output storage.
 
+  use_device = .false. ; if (present(on_device)) use_device = on_device
   halo = 0 ; if (present(halo_size)) halo = max(0,halo_size)
   is = G%isc-halo ; ie = G%iec+halo ; js = G%jsc-halo ; je = G%jec+halo
   nz = GV%ke
 
   dZ_ref = 0.0 ; if (present(dZref)) dZ_ref = dZref
 
+  if (use_device .and. GV%Boussinesq) then
+    if (present(eta_bt)) then
+      do concurrent (j=js:je, i=is:ie)
+        eta(i,j) = GV%H_to_Z*eta_bt(i,j) - dZ_ref
+      enddo
+      return
+    endif
+  endif
+
+  ! Retain the host algorithms and ordered vertical sums for other cases.
+  !$omp target update from(h) if (use_device)
+  if (present(eta_bt)) then
+    !$omp target update from(eta_bt) if (use_device)
+  endif
   if (GV%Boussinesq) then
     if (present(eta_bt)) then
       !$OMP parallel do default(shared)
@@ -287,6 +306,7 @@ subroutine find_eta_2d(h, tv, G, GV, US, eta, eta_bt, halo_size, dZref)
     endif
     !$OMP end parallel
   endif
+  !$omp target update to(eta) if (use_device)
 
 end subroutine find_eta_2d
 

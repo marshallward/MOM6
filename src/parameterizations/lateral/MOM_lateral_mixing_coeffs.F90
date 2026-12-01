@@ -241,7 +241,7 @@ subroutine calc_depth_function(G, CS)
 end subroutine calc_depth_function
 
 !> Calculates and stores the non-dimensional resolution functions
-subroutine calc_resoln_function(h, tv, G, GV, US, CS, MEKE, OBC, dt)
+subroutine calc_resoln_function(h, tv, G, GV, US, CS, MEKE, OBC, dt, on_device)
   type(ocean_grid_type),                     intent(inout) :: G  !< Ocean grid structure
   type(verticalGrid_type),                   intent(in)    :: GV !< Vertical grid structure
   real, dimension(SZI_(G),SZJ_(G),SZK_(GV)), intent(in)    :: h  !< Layer thickness [H ~> m or kg m-2]
@@ -251,6 +251,7 @@ subroutine calc_resoln_function(h, tv, G, GV, US, CS, MEKE, OBC, dt)
   type(MEKE_type),                           intent(in)    :: MEKE !< MEKE struct
   type(ocean_OBC_type),                      pointer       :: OBC !< Open boundaries control structure
   real,                                      intent(in)    :: dt !< Time increment [T ~> s]
+  logical, optional,                         intent(in)    :: on_device !< If true, publish h for active host calculations.
 
   ! Local variables
   ! Depending on the power-function being used, dimensional rescaling may be limited, so some
@@ -268,6 +269,13 @@ subroutine calc_resoln_function(h, tv, G, GV, US, CS, MEKE, OBC, dt)
 
   if (.not. CS%initialized) call MOM_error(FATAL, "calc_resoln_function: "// &
          "Module must be initialized before it is used.")
+
+  if (present(on_device)) then
+    !$omp target update from(h) &
+    !$omp if (on_device .and. (CS%calculate_cg1 .or. CS%BS_use_sqg_struct .or. &
+    !$omp     CS%khth_use_sqg_struct .or. CS%khtr_use_sqg_struct .or. &
+    !$omp     CS%kdgl90_use_sqg_struct .or. (CS%id_sqg_struct > 0)))
+  endif
 
   if (CS%calculate_cg1) then
     if (.not. allocated(CS%cg1)) call MOM_error(FATAL, &
@@ -2137,7 +2145,8 @@ subroutine VarMix_init(Time, G, GV, US, param_file, diag, CS)
 
   ! Configuration and allocation descriptors are fixed after initialization.
   ! Only fields with current device consumers are mapped; other payloads remain host-owned.
-  !$omp target enter data map(to: CS)
+  !$omp target enter data map(alloc: CS)
+  !$omp target update to(CS)
   if (allocated(CS%kdgl90_struct)) then
     !$omp target enter data map(to: CS%kdgl90_struct)
   endif

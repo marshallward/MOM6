@@ -906,7 +906,7 @@ end subroutine store_stocks
 
 !> This subroutine calls all registered tracer packages to enable them to
 !! add to the surface state returned to the coupler. These routines are optional.
-subroutine call_tracer_surface_state(sfc_state, h, G, GV, US, CS)
+subroutine call_tracer_surface_state(sfc_state, h, G, GV, US, CS, on_device)
   type(surface),                intent(inout) :: sfc_state !< A structure containing fields that
                                                        !! describe the surface state of the ocean.
   type(ocean_grid_type),        intent(in)    :: G     !< The ocean's grid structure.
@@ -915,10 +915,19 @@ subroutine call_tracer_surface_state(sfc_state, h, G, GV, US, CS)
                                 intent(in)    :: h     !< Layer thicknesses [H ~> m or kg m-2]
   type(unit_scale_type),        intent(in)    :: US    !< A dimensional unit scaling type
   type(tracer_flow_control_CS), pointer       :: CS    !< The control structure returned by a
-                                                       !! previous call to call_tracer_register.
+                                                        !! previous call to call_tracer_register.
+  logical, optional, intent(in) :: on_device
+    !< If true, h is device-current and actual host callbacks publish it; default false.
 
   if (.not. associated(CS)) call MOM_error(FATAL, "call_tracer_surface_state: "// &
-         "Module must be initialized via call_tracer_register before it is used.")
+          "Module must be initialized via call_tracer_register before it is used.")
+
+  if (present(on_device)) then
+    !$omp target update from(h) &
+    !$omp if (on_device .and. (CS%use_USER_tracer_example .or. CS%use_DOME_tracer .or. &
+    !$omp     CS%use_ISOMIP_tracer .or. CS%use_ideal_age .or. CS%use_regional_dyes .or. &
+    !$omp     CS%use_oil .or. CS%use_advection_test_tracer .or. CS%use_OCMIP2_CFC .or. CS%use_MOM_generic_tracer))
+  endif
 
 !  Add other user-provided calls here.
   if (CS%use_USER_tracer_example) &
