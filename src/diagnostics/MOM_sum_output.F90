@@ -572,7 +572,11 @@ subroutine write_energy(u, v, h, tv, day, n, G, GV, US, CS, tracer_CSp, dt_forci
          "write_energy: Module must be initialized before it is used.")
 
   ! Scratch is owned by this report; model state and grid mappings are borrowed.
-  !$omp target data map(alloc: areaTm, tmp1, PE_pt, Salt_int, Temp_int, eta, Z_0APE, tv) if (run_device)
+  ! Use a Fortran guard to avoid GCC's conditional derived-type mapping ICE.
+  if (run_device) then
+    !$omp target enter data map(alloc: tv)
+  endif
+  !$omp target data map(alloc: areaTm, tmp1, PE_pt, Salt_int, Temp_int, eta, Z_0APE) if (run_device)
   !$omp target update to(tv) if (run_device .and. CS%use_temperature)
   if (CS%use_temperature) then
     !$omp target enter data map(alloc: tv%S, tv%T) if (run_device)
@@ -864,6 +868,9 @@ subroutine write_energy(u, v, h, tv, day, n, G, GV, US, CS, tracer_CSp, dt_forci
     !$omp target exit data map(release: tv%S, tv%T) if (run_device)
   endif
   !$omp end target data
+  if (run_device) then
+    !$omp target exit data map(release: tv)
+  endif
 
   call sum_across_PEs(CS%ntrunc)
 
