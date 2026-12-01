@@ -1416,7 +1416,9 @@ subroutine step_MOM_dynamics(forces, p_surf_begin, p_surf_end, dt, dt_tr_adv, &
   endif
   ! if (CS%debug_OBCs .and. associated(CS%OBC)) call chksum_OBC_segments(CS%OBC, G, GV, US, 3)
 
-  !$omp target data map(alloc: CS%tv) if (CS%do_dynamics)
+  if (CS%do_dynamics) then
+    !$omp target enter data map(alloc: CS%tv)
+  endif
   !$omp target update to(CS%tv) if (CS%do_dynamics)
   !$omp target enter data map(alloc: CS%tv%SpV_avg) if (CS%do_dynamics .and. allocated(CS%tv%SpV_avg))
   !$omp target update to(CS%tv%SpV_avg) if (CS%do_dynamics .and. allocated(CS%tv%SpV_avg))
@@ -1472,7 +1474,9 @@ subroutine step_MOM_dynamics(forces, p_surf_begin, p_surf_end, dt, dt_tr_adv, &
   endif ! -------------------------------------------------- end SPLIT
 
   !$omp target exit data map(release: CS%tv%SpV_avg) if (CS%do_dynamics .and. allocated(CS%tv%SpV_avg))
-  !$omp end target data
+  if (CS%do_dynamics) then
+    !$omp target exit data map(release: CS%tv)
+  endif
 
   ! Accumulate resolved flux for tracer diagnostics
   if (CS%accumulate_resolved_flux) then
@@ -3268,8 +3272,9 @@ subroutine initialize_MOM(Time, Time_init, param_file, dirs, CS, &
 
   ! Own the parent before any embedded structures are mapped. Device consumers
   ! receive initialized child descriptors explicitly; host-only controls stay on the host.
-  !$omp target enter data map(alloc: CS) &
-  !$omp if (CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
+  if (CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split) then
+    !$omp target enter data map(alloc: CS)
+  endif
 
   ! Allocate and initialize space for the primary time-varying MOM variables.
   is   = HI%isc   ; ie   = HI%iec  ; js   = HI%jsc  ; je   = HI%jec ; nz = GV%ke
@@ -4529,7 +4534,10 @@ subroutine extract_surface_state(CS, sfc_state_in)
     sfc_state%Hml(i,j) = CS%Hml(i,j)
   enddo ; enddo
 
-  !$omp target data map(alloc: sfc_state, CS%tv, depth) if (device_surface)
+  ! A Fortran guard avoids GCC's conditional derived-type deep-mapping ICE.
+  if (device_surface) then
+    !$omp target enter data map(alloc: sfc_state, CS%tv, depth)
+  endif
   !$omp target update to(CS%answer_date) if (device_surface)
   !$omp target enter data map(alloc: sfc_state%u, sfc_state%v) if (device_surface)
   if (use_temperature) then
@@ -4827,7 +4835,9 @@ subroutine extract_surface_state(CS, sfc_state_in)
   !$omp if (device_surface .and. allocated(sfc_state%ocean_salt))
   !$omp target exit data map(release: sfc_state%ocean_salt) &
   !$omp if (device_surface .and. allocated(sfc_state%ocean_salt))
-  !$omp end target data
+  if (device_surface) then
+    !$omp target exit data map(release: sfc_state, CS%tv, depth)
+  endif
 
   if (associated(CS%tracer_flow_CSp)) then
     call call_tracer_surface_state(sfc_state, h, G, GV, US, CS%tracer_flow_CSp, on_device=device_surface)
@@ -5169,8 +5179,9 @@ subroutine MOM_end(CS)
   ! TODO: This may create a domain memory leak, and needs investigation.
   call deallocate_MOM_domain(CS%G_in%domain, cursory=.true.)
 
-  !$omp target exit data map(release: CS) &
-  !$omp if (CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split)
+  if (CS%do_dynamics .and. CS%split .and. .not.CS%use_alt_split) then
+    !$omp target exit data map(release: CS)
+  endif
   call unit_scaling_end(CS%US)
 
   call cpu_clock_end(id_clock_MOM_end) ; call cpu_clock_end(id_clock_ocean)
