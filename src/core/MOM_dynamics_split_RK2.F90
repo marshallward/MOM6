@@ -1518,7 +1518,7 @@ subroutine register_restarts_dyn_split_RK2(HI, GV, US, param_file, CS, restart_C
     vd(1) = var_desc("uh", flux_units, "Zonal thickness flux", 'u', 'L')
     vd(2) = var_desc("vh", flux_units, "Meridional thickness flux", 'v', 'L')
     call register_restart_pair(uh, vh, vd(1), vd(2), .false., restart_CS, &
-                               conversion=GV%H_to_MKS*US%L_to_m**2*US%s_to_T)
+                               conversion=GV%H_to_MKS*US%L_to_m**2*US%s_to_T, on_device=.true.)
   endif
 
   vd(1) = var_desc("diffu", "m s-2", "Zonal horizontal viscous acceleration", 'u', 'L')
