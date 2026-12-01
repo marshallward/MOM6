@@ -352,7 +352,7 @@ subroutine write_energy(u, v, h, tv, day, n, G, GV, US, CS, tracer_CSp, dt_forci
   type(tracer_flow_control_CS), pointer  :: tracer_CSp !< Control structure with the tree of
                                                 !! all registered tracer packages
   type(time_type),  optional, intent(in) :: dt_forcing !< The forcing time step
-  logical,         optional, intent(in) :: on_device !< If true, publish resident state only when a report is due.
+  logical,         optional, intent(in) :: on_device !< If true, calculate from resident state; default host.
 
   ! Local variables
   real :: eta(SZI_(G),SZJ_(G),SZK_(GV)+1) ! The height of interfaces [Z ~> m].
@@ -440,6 +440,8 @@ subroutine write_energy(u, v, h, tv, day, n, G, GV, US, CS, tracer_CSp, dt_forci
   character(len=200) :: mesg
   character(len=32)  :: mesg_intro, time_units, day_str, n_str, date_str, ISO_date_str
   logical :: date_stamped, ISO_date_stamped
+  logical :: run_device ! True if reporting consumes authoritative resident state.
+  real :: dt_in_T ! Dynamics timestep used by the CFL kernels [T ~> s].
   type(time_type) :: dt_force ! A time_type version of the forcing timestep.
 
   real :: S_min   ! The global minimum unmasked value of the salinity [ppt]
@@ -528,10 +530,8 @@ subroutine write_energy(u, v, h, tv, day, n, G, GV, US, CS, tracer_CSp, dt_forci
     endif
   endif
 
-  if (present(on_device)) then
-    ! Reporting is still host-owned; a skipped report must not download state.
-    !$omp target update from(u, v, h) if (on_device)
-  endif
+  run_device = .false. ; if (present(on_device)) run_device = on_device
+  dt_in_T = CS%dt_in_T
 
   RZL4_T2_to_J = US%RZL2_to_kg*US%L_T_to_m_s**2     ! Used to unscale energies
   QRZL2_to_J = US%RZL2_to_kg*US%Q_to_J_kg           ! Used to unscale heat contents
@@ -571,25 +571,44 @@ subroutine write_energy(u, v, h, tv, day, n, G, GV, US, CS, tracer_CSp, dt_forci
   if (.not.CS%initialized) call MOM_error(FATAL, &
          "write_energy: Module must be initialized before it is used.")
 
+  ! Scratch is owned by this report; model state and grid mappings are borrowed.
+  !$omp target data map(alloc: areaTm, tmp1, PE_pt, Salt_int, Temp_int, eta, Z_0APE, tv) if (run_device)
+  !$omp target update to(tv) if (run_device .and. CS%use_temperature)
+  if (CS%use_temperature) then
+    !$omp target enter data map(alloc: tv%S, tv%T) if (run_device)
+    !$omp target update to(tv%S, tv%T) if (run_device)
+  endif
+
+  !$omp target teams distribute parallel do collapse(2) if (run_device)
   do j=js,je ; do i=is,ie
     areaTm(i,j) = G%mask2dT(i,j)*G%areaT(i,j)
   enddo ; enddo
 
-  tmp1(:,:,:) = 0.0
+  !$omp target teams distribute parallel do collapse(3) if (run_device)
+  do k=1,size(tmp1,3) ; do j=1,size(tmp1,2) ; do i=1,size(tmp1,1)
+    tmp1(i,j,k) = 0.0
+  enddo ; enddo ; enddo
+  !$omp target teams distribute parallel do collapse(3) if (run_device)
   do k=1,nz ; do j=js,je ; do i=is,ie
     tmp1(i,j,k) = h(i,j,k) * (GV%H_to_RZ*areaTm(i,j))
   enddo ; enddo ; enddo
-  mass_tot = reproducing_sum(tmp1, isr, ier, jsr, jer, sums=mass_lay, EFP_sum=mass_EFP, unscale=US%RZL2_to_kg)
+  mass_tot = reproducing_sum(tmp1, isr, ier, jsr, jer, sums=mass_lay, EFP_sum=mass_EFP, &
+                            unscale=US%RZL2_to_kg, on_device=run_device)
 
   if (GV%Boussinesq) then
     do k=1,nz ; vol_lay(k) = (1.0 / GV%Rho0) * mass_lay(k) ; enddo
   else
     if (CS%do_APE_calc) then
+      ! The non-Boussinesq interface-height/EOS calculation is still host-owned.
+      !$omp target update from(h) if (run_device)
       call find_eta(h, tv, G, GV, US, eta, dZref=G%Z_ref)
+      !$omp target update to(eta) if (run_device)
+      !$omp target teams distribute parallel do collapse(3) if (run_device)
       do k=1,nz ; do j=js,je ; do i=is,ie
         tmp1(i,j,k) = (eta(i,j,K)-eta(i,j,K+1)) * areaTm(i,j)
       enddo ; enddo ; enddo
-      vol_tot = reproducing_sum(tmp1, isr, ier, jsr, jer, sums=vol_lay, unscale=US%Z_to_m*US%L_to_m**2)
+      vol_tot = reproducing_sum(tmp1, isr, ier, jsr, jer, sums=vol_lay, &
+                               unscale=US%Z_to_m*US%L_to_m**2, on_device=run_device)
     endif
   endif ! Boussinesq
 
@@ -600,14 +619,14 @@ subroutine write_energy(u, v, h, tv, day, n, G, GV, US, CS, tracer_CSp, dt_forci
                             stock_units=Tr_units, num_stocks=nTr_stocks,&
                             got_min_max=Tr_minmax_avail, global_min=Tr_min, global_max=Tr_max, &
                             xgmin=Tr_min_x, ygmin=Tr_min_y, zgmin=Tr_min_z,&
-                            xgmax=Tr_max_x, ygmax=Tr_max_y, zgmax=Tr_max_z)
+                            xgmax=Tr_max_x, ygmax=Tr_max_y, zgmax=Tr_max_z, on_device=run_device)
   elseif (CS%write_min_max) then
     call call_tracer_stocks(h, Tr_stocks, G, GV, US, tracer_CSp, stock_names=Tr_names, &
                             stock_units=Tr_units, num_stocks=nTr_stocks,&
-                            got_min_max=Tr_minmax_avail, global_min=Tr_min, global_max=Tr_max)
+                            got_min_max=Tr_minmax_avail, global_min=Tr_min, global_max=Tr_max, on_device=run_device)
   else
     call call_tracer_stocks(h, Tr_stocks, G, GV, US, tracer_CSp, stock_names=Tr_names, &
-                            stock_units=Tr_units, num_stocks=nTr_stocks)
+                            stock_units=Tr_units, num_stocks=nTr_stocks, on_device=run_device)
   endif
   if (nTr_stocks > 0) then
     do m=1,nTr_stocks
@@ -720,8 +739,13 @@ subroutine write_energy(u, v, h, tv, day, n, G, GV, US, CS, tracer_CSp, dt_forci
     !   Calculate the Available Potential Energy integrated over each interface.  With a nonlinear
     ! equation of state or with a bulk mixed layer this calculation is only approximate.
     ! With an ALE model this does not make sense and should be revisited.
-    PE_pt(:,:,:) = 0.0
+    !$omp target update to(Z_0APE) if (run_device)
+    !$omp target teams distribute parallel do collapse(3) if (run_device)
+    do k=1,size(PE_pt,3) ; do j=1,size(PE_pt,2) ; do i=1,size(PE_pt,1)
+      PE_pt(i,j,k) = 0.0
+    enddo ; enddo ; enddo
     if (GV%Boussinesq) then
+      !$omp target teams distribute parallel do collapse(2) if (run_device) private(hbelow, hint, hbot, k)
       do j=js,je ; do i=is,ie
         hbelow = 0.0
         do K=nz,1,-1
@@ -734,6 +758,7 @@ subroutine write_energy(u, v, h, tv, day, n, G, GV, US, CS, tracer_CSp, dt_forci
         enddo
       enddo ; enddo
     elseif (GV%semi_Boussinesq) then
+      !$omp target teams distribute parallel do collapse(2) if (run_device) private(hint, hbot, k)
       do j=js,je ; do i=is,ie
         do K=nz,1,-1
           hint = Z_0APE(K) + eta(i,j,K)  ! eta and H_0 have opposite signs.
@@ -743,6 +768,7 @@ subroutine write_energy(u, v, h, tv, day, n, G, GV, US, CS, tracer_CSp, dt_forci
         enddo
       enddo ; enddo
     else
+      !$omp target teams distribute parallel do collapse(2) if (run_device) private(hint, hbot, k)
       do j=js,je ; do i=is,ie
         do K=nz,2,-1
           hint = Z_0APE(K) + eta(i,j,K)  ! eta and H_0 have opposite signs.
@@ -758,32 +784,42 @@ subroutine write_energy(u, v, h, tv, day, n, G, GV, US, CS, tracer_CSp, dt_forci
       enddo ; enddo
     endif
 
-    PE_tot = reproducing_sum(PE_pt, isr, ier, jsr, jer, sums=PE, unscale=RZL4_T2_to_J)
+    PE_tot = reproducing_sum(PE_pt, isr, ier, jsr, jer, sums=PE, unscale=RZL4_T2_to_J, on_device=run_device)
   else
     PE_tot = 0.0
     do k=1,nz+1 ; PE(K) = 0.0 ; Z_0APE(K) = 0.0 ; enddo
   endif
 
   ! Calculate the Kinetic Energy integrated over each layer.
-  tmp1(:,:,:) = 0.0
+  !$omp target teams distribute parallel do collapse(3) if (run_device)
+  do k=1,size(tmp1,3) ; do j=1,size(tmp1,2) ; do i=1,size(tmp1,1)
+    tmp1(i,j,k) = 0.0
+  enddo ; enddo ; enddo
+  !$omp target teams distribute parallel do collapse(3) if (run_device)
   do k=1,nz ; do j=js,je ; do i=is,ie
     tmp1(i,j,k) = (0.25 * GV%H_to_RZ*(areaTm(i,j) * h(i,j,k))) * &
             (((u(I-1,j,k)**2) + (u(I,j,k)**2)) + ((v(i,J-1,k)**2) + (v(i,J,k)**2)))
   enddo ; enddo ; enddo
 
-  KE_tot = reproducing_sum(tmp1, isr, ier, jsr, jer, sums=KE, unscale=RZL4_T2_to_J)
+  KE_tot = reproducing_sum(tmp1, isr, ier, jsr, jer, sums=KE, unscale=RZL4_T2_to_J, on_device=run_device)
 
   ! Use reproducing sums to do global integrals relate to the heat, salinity and water budgets.
   if (CS%use_temperature) then
-    Temp_int(:,:) = 0.0 ; Salt_int(:,:) = 0.0
-    do k=1,nz ; do j=js,je ; do i=is,ie
-      Salt_int(i,j) = Salt_int(i,j) + tv%S(i,j,k) * (h(i,j,k)*(GV%H_to_RZ * areaTm(i,j)))
-      Temp_int(i,j) = Temp_int(i,j) + (tv%C_p * tv%T(i,j,k)) * (h(i,j,k)*(GV%H_to_RZ * areaTm(i,j)))
-    enddo ; enddo ; enddo
+    !$omp target teams distribute parallel do collapse(2) if (run_device)
+    do j=1,size(Temp_int,2) ; do i=1,size(Temp_int,1)
+      Temp_int(i,j) = 0.0 ; Salt_int(i,j) = 0.0
+    enddo ; enddo
+    !$omp target teams distribute parallel do collapse(2) if (run_device) private(k)
+    do j=js,je ; do i=is,ie
+      do k=1,nz
+        Salt_int(i,j) = Salt_int(i,j) + tv%S(i,j,k) * (h(i,j,k)*(GV%H_to_RZ * areaTm(i,j)))
+        Temp_int(i,j) = Temp_int(i,j) + (tv%C_p * tv%T(i,j,k)) * (h(i,j,k)*(GV%H_to_RZ * areaTm(i,j)))
+      enddo
+    enddo ; enddo
     salt_EFP = reproducing_sum_EFP(Salt_int, isr, ier, jsr, jer, only_on_PE=.true., &
-                                   unscale=US%RZL2_to_kg*US%S_to_ppt)
+                                   unscale=US%RZL2_to_kg*US%S_to_ppt, on_device=run_device)
     heat_EFP = reproducing_sum_EFP(Temp_int, isr, ier, jsr, jer, only_on_PE=.true., &
-                                   unscale=US%RZL2_to_kg*US%Q_to_J_kg)
+                                   unscale=US%RZL2_to_kg*US%Q_to_J_kg, on_device=run_device)
 
     ! Combining the sums avoids multiple blocking all-PE updates.
     EFP_list(1) = salt_EFP ;  EFP_list(2) = heat_EFP ; EFP_list(3) = CS%fresh_water_in_EFP
@@ -799,26 +835,35 @@ subroutine write_energy(u, v, h, tv, day, n, G, GV, US, CS, tracer_CSp, dt_forci
 
   ! Calculate the maximum CFL numbers.
   max_CFL(1:2) = 0.0
+  !$omp target teams distribute parallel do collapse(3) if (run_device) &
+  !$omp private(CFL_Iarea, CFL_trans, CFL_lin) reduction(max: max_CFL)
   do k=1,nz ; do j=js,je ; do I=Isq,Ieq
     CFL_Iarea = G%IareaT(i,j)
     if (u(I,j,k) < 0.0) &
       CFL_Iarea = G%IareaT(i+1,j)
 
-    CFL_trans = abs(u(I,j,k) * CS%dt_in_T) * (G%dy_Cu(I,j) * CFL_Iarea)
-    CFL_lin = abs(u(I,j,k) * CS%dt_in_T) * G%IdxCu(I,j)
+    CFL_trans = abs(u(I,j,k) * dt_in_T) * (G%dy_Cu(I,j) * CFL_Iarea)
+    CFL_lin = abs(u(I,j,k) * dt_in_T) * G%IdxCu(I,j)
     max_CFL(1) = max(max_CFL(1), CFL_trans)
     max_CFL(2) = max(max_CFL(2), CFL_lin)
   enddo ; enddo ; enddo
+  !$omp target teams distribute parallel do collapse(3) if (run_device) &
+  !$omp private(CFL_Iarea, CFL_trans, CFL_lin) reduction(max: max_CFL)
   do k=1,nz ; do J=Jsq,Jeq ; do i=is,ie
     CFL_Iarea = G%IareaT(i,j)
     if (v(i,J,k) < 0.0) &
       CFL_Iarea = G%IareaT(i,j+1)
 
-    CFL_trans = abs(v(i,J,k) * CS%dt_in_T) * (G%dx_Cv(i,J) * CFL_Iarea)
-    CFL_lin = abs(v(i,J,k) * CS%dt_in_T) * G%IdyCv(i,J)
+    CFL_trans = abs(v(i,J,k) * dt_in_T) * (G%dx_Cv(i,J) * CFL_Iarea)
+    CFL_lin = abs(v(i,J,k) * dt_in_T) * G%IdyCv(i,J)
     max_CFL(1) = max(max_CFL(1), CFL_trans)
     max_CFL(2) = max(max_CFL(2), CFL_lin)
   enddo ; enddo ; enddo
+
+  if (CS%use_temperature) then
+    !$omp target exit data map(release: tv%S, tv%T) if (run_device)
+  endif
+  !$omp end target data
 
   call sum_across_PEs(CS%ntrunc)
 
