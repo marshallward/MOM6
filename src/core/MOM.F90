@@ -862,12 +862,18 @@ subroutine step_MOM(forces_in, fluxes_in, sfc_state, Time_start, time_int_in, CS
       call enable_averages(time_interval, Time_end_diag, CS%diag)
 
       !$omp target data map(to: forces) map(alloc: CS%tv, U_star)
-      !$omp target update to(CS%tv)
+      ! find_ustar reads no thermo scalars. Do not overwrite a borrowed
+      ! parent's attached child descriptors with a whole-parent update.
 
-      !$omp target enter data map(to: forces%ustar) if (associated(forces%ustar))
-      !$omp target enter data map(to: forces%tau_mag) if (associated(forces%tau_mag))
+      !$omp target enter data map(to: forces%ustar) &
+      !$omp if (associated(forces%ustar) .and. (GV%Boussinesq .or. .not.associated(forces%tau_mag)))
+      !$omp target enter data map(to: forces%tau_mag) &
+      !$omp if (associated(forces%tau_mag) .and. (.not.associated(forces%ustar) .or. .not.GV%Boussinesq))
+      ! Borrow/allocate the child without refreshing its parent.
       !$omp target enter data map(alloc: CS%tv%SpV_avg) if (allocated(CS%tv%SpV_avg))
-      !$omp target update to(CS%tv%SpV_avg) if (allocated(CS%tv%SpV_avg))
+      if (.not.(associated(forces%ustar) .and. (GV%Boussinesq .or. .not.associated(forces%tau_mag)))) then
+        !$omp target update to(CS%tv%SpV_avg) if (allocated(CS%tv%SpV_avg))
+      endif
 
       ! Preserve output storage outside the requested halo.
       !$omp target update to(U_star)
@@ -875,8 +881,10 @@ subroutine step_MOM(forces_in, fluxes_in, sfc_state, Time_start, time_int_in, CS
       !$omp target update from(U_star)
 
       !$omp target exit data map(release: CS%tv%SpV_avg) if (allocated(CS%tv%SpV_avg))
-      !$omp target exit data map(release: forces%tau_mag) if (associated(forces%tau_mag))
-      !$omp target exit data map(release: forces%ustar) if (associated(forces%ustar))
+      !$omp target exit data map(release: forces%tau_mag) &
+      !$omp if (associated(forces%tau_mag) .and. (.not.associated(forces%ustar) .or. .not.GV%Boussinesq))
+      !$omp target exit data map(release: forces%ustar) &
+      !$omp if (associated(forces%ustar) .and. (GV%Boussinesq .or. .not.associated(forces%tau_mag)))
 
       !$omp end target data
       !$omp target update from(h) &
@@ -910,12 +918,16 @@ subroutine step_MOM(forces_in, fluxes_in, sfc_state, Time_start, time_int_in, CS
   if (do_dyn) then
     ! Own mechanical forcing through all ocean substeps in this forcing interval.
     ! Rotation, homogenization and the host forcing halo exchange are complete.
+    ! find_ustar reads one of ustar/tau_mag, not both. Preserve the supplied
+    ! values (including gustiness), but upload only its selected input.
     !$omp target enter data map(to: forces)
     !$omp target enter data map(alloc: forces%taux, forces%tauy)
     ! Refresh incoming values even if the stress storage already has a mapping.
     !$omp target update to(forces%taux, forces%tauy)
-    !$omp target enter data map(to: forces%ustar) if (associated(forces%ustar))
-    !$omp target enter data map(to: forces%tau_mag) if (associated(forces%tau_mag))
+    !$omp target enter data map(to: forces%ustar) &
+    !$omp if (associated(forces%ustar) .and. (GV%Boussinesq .or. .not.associated(forces%tau_mag)))
+    !$omp target enter data map(to: forces%tau_mag) &
+    !$omp if (associated(forces%tau_mag) .and. (.not.associated(forces%ustar) .or. .not.GV%Boussinesq))
     if (CS%interp_p_surf) then
       !$omp target enter data map(alloc: CS%p_surf_end)
     else
@@ -1253,8 +1265,10 @@ subroutine step_MOM(forces_in, fluxes_in, sfc_state, Time_start, time_int_in, CS
     else
       !$omp target exit data map(release: forces%p_surf) if (associated(forces%p_surf))
     endif
-    !$omp target exit data map(release: forces%ustar) if (associated(forces%ustar))
-    !$omp target exit data map(release: forces%tau_mag) if (associated(forces%tau_mag))
+    !$omp target exit data map(release: forces%ustar) &
+    !$omp if (associated(forces%ustar) .and. (GV%Boussinesq .or. .not.associated(forces%tau_mag)))
+    !$omp target exit data map(release: forces%tau_mag) &
+    !$omp if (associated(forces%tau_mag) .and. (.not.associated(forces%ustar) .or. .not.GV%Boussinesq))
     !$omp target exit data map(release: forces%taux, forces%tauy)
     !$omp target exit data map(release: forces)
   endif

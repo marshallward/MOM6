@@ -314,12 +314,17 @@ subroutine mixedlayer_restrat_OM4(h, uhtr, vhtr, tv, forces, dt, h_MLD, VarMix, 
 
   ! Extract the friction velocity from the forcing type.
   !$omp target data map(to: forces) map(alloc: tv, U_star_2d)
-  !$omp target update to(tv)
+  ! find_ustar reads no thermo scalars; preserve any borrowed child attachments.
 
-  !$omp target enter data map(to: forces%ustar) if (associated(forces%ustar))
-  !$omp target enter data map(to: forces%tau_mag) if (associated(forces%tau_mag))
+  ! Stage only the input selected by find_ustar.
+  !$omp target enter data map(to: forces%ustar) &
+  !$omp if (associated(forces%ustar) .and. (GV%Boussinesq .or. .not.associated(forces%tau_mag)))
+  !$omp target enter data map(to: forces%tau_mag) &
+  !$omp if (associated(forces%tau_mag) .and. (.not.associated(forces%ustar) .or. .not.GV%Boussinesq))
   !$omp target enter data map(alloc: tv%SpV_avg) if (allocated(tv%SpV_avg))
-  !$omp target update to(tv%SpV_avg) if (allocated(tv%SpV_avg))
+  if (.not.(associated(forces%ustar) .and. (GV%Boussinesq .or. .not.associated(forces%tau_mag)))) then
+    !$omp target update to(tv%SpV_avg) if (allocated(tv%SpV_avg))
+  endif
 
   ! Preserve output storage outside the requested halo.
   !$omp target update to(U_star_2d)
@@ -327,8 +332,10 @@ subroutine mixedlayer_restrat_OM4(h, uhtr, vhtr, tv, forces, dt, h_MLD, VarMix, 
   !$omp target update from(U_star_2d)
 
   !$omp target exit data map(release: tv%SpV_avg) if (allocated(tv%SpV_avg))
-  !$omp target exit data map(release: forces%tau_mag) if (associated(forces%tau_mag))
-  !$omp target exit data map(release: forces%ustar) if (associated(forces%ustar))
+  !$omp target exit data map(release: forces%tau_mag) &
+  !$omp if (associated(forces%tau_mag) .and. (.not.associated(forces%ustar) .or. .not.GV%Boussinesq))
+  !$omp target exit data map(release: forces%ustar) &
+  !$omp if (associated(forces%ustar) .and. (GV%Boussinesq .or. .not.associated(forces%tau_mag)))
 
   !$omp end target data
 
@@ -908,12 +915,17 @@ subroutine mixedlayer_restrat_Bodner(CS, G, GV, US, h, uhtr, vhtr, tv, forces, d
 
   ! Extract the friction velocity from the forcing type.
   !$omp target data map(to: forces) map(alloc: tv, U_star_2d)
-  !$omp target update to(tv)
+  ! find_ustar reads no thermo scalars; preserve any borrowed child attachments.
 
-  !$omp target enter data map(to: forces%ustar) if (associated(forces%ustar))
-  !$omp target enter data map(to: forces%tau_mag) if (associated(forces%tau_mag))
+  ! Stage only the input selected by find_ustar.
+  !$omp target enter data map(to: forces%ustar) &
+  !$omp if (associated(forces%ustar) .and. (GV%Boussinesq .or. .not.associated(forces%tau_mag)))
+  !$omp target enter data map(to: forces%tau_mag) &
+  !$omp if (associated(forces%tau_mag) .and. (.not.associated(forces%ustar) .or. .not.GV%Boussinesq))
   !$omp target enter data map(alloc: tv%SpV_avg) if (allocated(tv%SpV_avg))
-  !$omp target update to(tv%SpV_avg) if (allocated(tv%SpV_avg))
+  if (.not.(associated(forces%ustar) .and. (GV%Boussinesq .or. .not.associated(forces%tau_mag)))) then
+    !$omp target update to(tv%SpV_avg) if (allocated(tv%SpV_avg))
+  endif
 
   ! Preserve output storage outside the requested halo.
   !$omp target update to(U_star_2d)
@@ -921,8 +933,10 @@ subroutine mixedlayer_restrat_Bodner(CS, G, GV, US, h, uhtr, vhtr, tv, forces, d
   !$omp target update from(U_star_2d)
 
   !$omp target exit data map(release: tv%SpV_avg) if (allocated(tv%SpV_avg))
-  !$omp target exit data map(release: forces%tau_mag) if (associated(forces%tau_mag))
-  !$omp target exit data map(release: forces%ustar) if (associated(forces%ustar))
+  !$omp target exit data map(release: forces%tau_mag) &
+  !$omp if (associated(forces%tau_mag) .and. (.not.associated(forces%ustar) .or. .not.GV%Boussinesq))
+  !$omp target exit data map(release: forces%ustar) &
+  !$omp if (associated(forces%ustar) .and. (GV%Boussinesq .or. .not.associated(forces%tau_mag)))
 
   !$omp end target data
 
@@ -1389,18 +1403,25 @@ subroutine mixedlayer_restrat_BML(h, uhtr, vhtr, tv, forces, dt, G, GV, US, CS)
 
   ! Extract the friction velocity from the forcing type.
   !$omp target data map(to: forces) map(alloc: tv, U_star_2d)
-  !$omp target update to(tv)
-  !$omp target enter data map(to: forces%ustar) if (associated(forces%ustar))
-  !$omp target enter data map(to: forces%tau_mag) if (associated(forces%tau_mag))
+  ! find_ustar reads no thermo scalars; preserve any borrowed child attachments.
+  ! Stage only the input selected by find_ustar.
+  !$omp target enter data map(to: forces%ustar) &
+  !$omp if (associated(forces%ustar) .and. (GV%Boussinesq .or. .not.associated(forces%tau_mag)))
+  !$omp target enter data map(to: forces%tau_mag) &
+  !$omp if (associated(forces%tau_mag) .and. (.not.associated(forces%ustar) .or. .not.GV%Boussinesq))
   !$omp target enter data map(alloc: tv%SpV_avg) if (allocated(tv%SpV_avg))
-  !$omp target update to(tv%SpV_avg) if (allocated(tv%SpV_avg))
+  if (.not.(associated(forces%ustar) .and. (GV%Boussinesq .or. .not.associated(forces%tau_mag)))) then
+    !$omp target update to(tv%SpV_avg) if (allocated(tv%SpV_avg))
+  endif
   ! Preserve output storage outside the requested halo.
   !$omp target update to(U_star_2d)
   call find_ustar(forces, tv, U_star_2d, G, GV, US, halo=1, H_T_units=.true.)
   !$omp target update from(U_star_2d)
   !$omp target exit data map(release: tv%SpV_avg) if (allocated(tv%SpV_avg))
-  !$omp target exit data map(release: forces%tau_mag) if (associated(forces%tau_mag))
-  !$omp target exit data map(release: forces%ustar) if (associated(forces%ustar))
+  !$omp target exit data map(release: forces%tau_mag) &
+  !$omp if (associated(forces%tau_mag) .and. (.not.associated(forces%ustar) .or. .not.GV%Boussinesq))
+  !$omp target exit data map(release: forces%ustar) &
+  !$omp if (associated(forces%ustar) .and. (GV%Boussinesq .or. .not.associated(forces%tau_mag)))
   !$omp end target data
 
   ! Fix this later for nkml >= 3.
