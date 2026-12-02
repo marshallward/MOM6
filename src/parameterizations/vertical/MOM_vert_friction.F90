@@ -1164,7 +1164,8 @@ subroutine vertvisc_solve_u(u, surface_stress, visc, ADp, dt, Idt, accel_underfl
           endif
         enddo
         !### Force FMA evaluation of b1 by blocking lookahead with an impossible branch.
-        if (dt < 0) exit
+        ! TODO: Before finalization, restore this workaround for Intel CPU FMA builds only.
+        ! if (dt < 0) exit
       enddo
 
       if (have_str) then
@@ -1295,7 +1296,8 @@ subroutine vertvisc_solve_v(v, surface_stress, visc, ADp, dt, Idt, accel_underfl
         enddo
 
         !### Force FMA evaluation of b1 by blocking lookahead with an impossible branch.
-        if (dt < 0) exit
+        ! TODO: Before finalization, restore this workaround for Intel CPU FMA builds only.
+        ! if (dt < 0) exit
       enddo
       if (have_str) then
         do concurrent (ii=1:iie, do_ij(ii,JJ)) DO_LOCALITY(local(i,J))
@@ -1678,7 +1680,8 @@ subroutine vertvisc_remnant_u(visc_rem_u, visc, dt, G, GV, CS, nIIB, njj)
           endif
         enddo
         !### Force FMA evaluation of b1 by blocking lookahead with an impossible branch.
-        if (dt < 0) exit
+        ! TODO: Before finalization, restore this workaround for Intel CPU FMA builds only.
+        ! if (dt < 0) exit
       enddo
       do k=nz-1,1,-1
         do concurrent (II=1:IIe) DO_LOCALITY(local(I,j))
@@ -1770,7 +1773,8 @@ subroutine vertvisc_remnant_v(visc_rem_v, visc, dt, G, GV, CS, nii, nJJB)
           endif
         enddo
         !### Force FMA evaluation of b1 by blocking lookahead with an impossible branch.
-        if (dt < 0) exit
+        ! TODO: Before finalization, restore this workaround for Intel CPU FMA builds only.
+        ! if (dt < 0) exit
       enddo
       do k=nz-1,1,-1
         do concurrent (ii=1:iie) DO_LOCALITY(local(i,J))
