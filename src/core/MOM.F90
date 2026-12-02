@@ -4837,19 +4837,20 @@ subroutine extract_surface_state(CS, sfc_state_in)
     !$omp target update from(sfc_state%sfc_density(is:ie,js:je)) if (device_surface)
     !$omp target exit data map(release: sfc_state%sfc_density) if (device_surface)
   endif
-  !$omp target update from(sfc_state%ocean_mass(is:ie,js:je)) &
-  !$omp if (device_surface .and. allocated(sfc_state%ocean_mass))
-  !$omp target exit data map(release: sfc_state%ocean_mass) &
-  !$omp if (device_surface .and. allocated(sfc_state%ocean_mass))
-  !$omp target update from(sfc_state%ocean_heat(is:ie,js:je)) &
-  !$omp if (device_surface .and. allocated(sfc_state%ocean_heat))
-  !$omp target exit data map(release: sfc_state%ocean_heat) &
-  !$omp if (device_surface .and. allocated(sfc_state%ocean_heat))
-  !$omp target update from(sfc_state%ocean_salt(is:ie,js:je)) &
-  !$omp if (device_surface .and. allocated(sfc_state%ocean_salt))
-  !$omp target exit data map(release: sfc_state%ocean_salt) &
-  !$omp if (device_surface .and. allocated(sfc_state%ocean_salt))
   if (device_surface) then
+    ! OpenMP IF does not guard evaluation of an unallocated array section.
+    if (allocated(sfc_state%ocean_mass)) then
+      !$omp target update from(sfc_state%ocean_mass(is:ie,js:je))
+      !$omp target exit data map(release: sfc_state%ocean_mass)
+    endif
+    if (allocated(sfc_state%ocean_heat)) then
+      !$omp target update from(sfc_state%ocean_heat(is:ie,js:je))
+      !$omp target exit data map(release: sfc_state%ocean_heat)
+    endif
+    if (allocated(sfc_state%ocean_salt)) then
+      !$omp target update from(sfc_state%ocean_salt(is:ie,js:je))
+      !$omp target exit data map(release: sfc_state%ocean_salt)
+    endif
     !$omp target exit data map(release: sfc_state, CS%tv, depth)
   endif
 
