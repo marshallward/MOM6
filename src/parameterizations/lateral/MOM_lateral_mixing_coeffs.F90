@@ -251,7 +251,8 @@ subroutine calc_resoln_function(h, tv, G, GV, US, CS, MEKE, OBC, dt, on_device)
   type(MEKE_type),                           intent(in)    :: MEKE !< MEKE struct
   type(ocean_OBC_type),                      pointer       :: OBC !< Open boundaries control structure
   real,                                      intent(in)    :: dt !< Time increment [T ~> s]
-  logical, optional,                         intent(in)    :: on_device !< If true, publish h for active host calculations.
+  logical, optional,                         intent(in)    :: on_device
+    !< If true, publish h for active host calculations.
 
   ! Local variables
   ! Depending on the power-function being used, dimensional rescaling may be limited, so some
