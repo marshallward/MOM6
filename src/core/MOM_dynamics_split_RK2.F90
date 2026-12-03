@@ -56,7 +56,7 @@ use MOM_grid,                  only : ocean_grid_type
 use MOM_harmonic_analysis,     only : HA_init, harmonic_analysis_CS
 use MOM_hor_index,             only : hor_index_type
 use MOM_hor_visc,              only : horizontal_viscosity, hor_visc_CS, hor_visc_vel_stencil
-use MOM_hor_visc,              only : hor_visc_init, hor_visc_end, hor_visc_uses_host_state
+use MOM_hor_visc,              only : hor_visc_init, hor_visc_end
 use MOM_interface_heights,     only : thickness_to_dz, find_col_avg_SpV
 use MOM_lateral_mixing_coeffs, only : VarMix_CS
 use MOM_MEKE_types,            only : MEKE_type
@@ -668,14 +668,10 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
 
   call cpu_clock_begin(id_clock_pass)
 
-  ! Host-only backends and nonblocking groups retain explicit staging.
-  if (.not.device_visc_rem) then
-    !$omp target update from(CS%visc_rem_u, CS%visc_rem_v)
-  endif
-
   if (G%nonblocking_updates) then
     call complete_group_pass(CS%pass_eta, G%Domain)
     !$omp target update to(eta)
+    !$omp target update from(CS%visc_rem_u, CS%visc_rem_v)
     call start_group_pass(CS%pass_visc_rem, G%Domain)
   else
     if (.not.device_eta) then
@@ -684,6 +680,9 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
     call do_group_pass(CS%pass_eta, G%Domain)
     if (.not.device_eta) then
       !$omp target update to(eta)
+    endif
+    if (.not.device_visc_rem) then
+      !$omp target update from(CS%visc_rem_u, CS%visc_rem_v)
     endif
     call do_group_pass(CS%pass_visc_rem, G%Domain)
   endif
@@ -999,7 +998,6 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
 
 ! diffu = horizontal viscosity terms (u_av)
   call cpu_clock_begin(id_clock_horvisc)
-  !$omp target update from(u_av, v_av, h_av, uh, vh) if (hor_visc_uses_host_state(CS%hor_visc, STOCH))
   call horizontal_viscosity(u_av, v_av, h_av, uh, vh, CS%diffu, CS%diffv, &
                             MEKE, Varmix, G, GV, US, CS%hor_visc, tv, dt, &
                             OBC=CS%OBC, BT=CS%barotropic_CSp, TD=thickness_diffuse_CSp, &

@@ -1163,7 +1163,7 @@ subroutine PressureForce_FV_Bouss(h, tv, PFu, PFv, G, GV, US, CS, ALE_CSp, ADp, 
 
   ! Calculate and add SAL geopotential anomaly to interface height (old answers)
   if (CS%calculate_SAL .and. CS%tides_answer_date<=20250131) then
-    !$omp target update from(e(:,:,nz+1))
+    !$omp target update from(e(:,:,nz+1), h)
 
     !$OMP parallel do default(shared)
     do j=Jsq,Jeq+1
@@ -1254,10 +1254,13 @@ subroutine PressureForce_FV_Bouss(h, tv, PFu, PFv, G, GV, US, CS, ALE_CSp, ADp, 
   ! to top and bottom values within each layer (these are the only degrees
   ! of freedom needed to know the linear profile).
   if ( use_ALE .and. (CS%Recon_Scheme == 1) ) then
+    !$omp target update from(h)
     call TS_PLM_edge_values(ALE_CSp, S_t, S_b, T_t, T_b, G, GV, tv, h, CS%boundary_extrap)
   elseif ( use_ALE .and. (CS%Recon_Scheme == 2) ) then
+    !$omp target update from(h)
     call TS_PPM_edge_values(ALE_CSp, S_t, S_b, T_t, T_b, G, GV, tv, h, CS%boundary_extrap)
   elseif ( use_ALE .and. (CS%Recon_Scheme == 3) ) then
+    !$omp target update from(h)
       call TS_PLM_WLS_edge_values(ALE_CSp, S_t, S_b, T_t, T_b, G, GV, tv, h)
   elseif (CS%reset_intxpa_integral) then
     do k=1,nz ; do j=Jsq,Jeq+1 ; do i=Isq,Ieq+1
@@ -1966,6 +1969,7 @@ subroutine PressureForce_FV_Bouss(h, tv, PFu, PFv, G, GV, US, CS, ALE_CSp, ADp, 
     zeros(:) = 0.0
     EOSdom_h(:) = EOS_domain(G%HI)
     if ((CS%id_p_stanley>0) .or. (CS%id_rho_pgf>0) .or. (CS%id_rho_stanley_pgf>0)) then
+      !$omp target update from(h)
       ! Find the pressure at the mid-point of each layer.
       H_to_RL2_T2 = GV%g_Earth*GV%H_to_RZ
       if (use_p_atm) then

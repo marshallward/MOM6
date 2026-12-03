@@ -92,10 +92,14 @@ subroutine PressureForce(h, tv, PFu, PFv, G, GV, US, CS, ALE_CSp, ADp, p_atm, pb
       endif
       !$omp end target data
     else
+      ! The non-Boussinesq implementation consumes host thickness.
+      !$omp target update from(h)
       call PressureForce_FV_nonBouss(h, tv, PFu, PFv, G, GV, US, CS%PressureForce_FV, &
                                       ALE_CSp, ADp, p_atm, pbce, eta)
     endif
   else
+    ! Both Montgomery implementations consume host thickness.
+    !$omp target update from(h)
     if (GV%Boussinesq) then
       call PressureForce_Mont_Bouss(h, tv, PFu, PFv, G, GV, US, CS%PressureForce_Mont, &
                                     p_atm, pbce, eta)

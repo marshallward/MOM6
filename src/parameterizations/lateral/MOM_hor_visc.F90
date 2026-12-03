@@ -333,6 +333,7 @@ subroutine horizontal_viscosity(u, v, h, uh, vh, diffu, diffv, MEKE, VarMix, &
   nkk = CS%nkblock
   if (nkk == 0) nkk = GV%ke
 
+  !$omp target update from(u, v, h, uh, vh) if (hor_visc_uses_host_state(CS, STOCH))
   ! Preserve output halos; a retaining caller owns any later host publication.
   !$omp target data map(to: u, v, h, uh, vh)
   !$omp target enter data map(to: diffu, diffv)
