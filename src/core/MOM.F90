@@ -2278,7 +2278,7 @@ subroutine post_diabatic_halo_updates(CS, G, GV, US, u, v, h, tv)
   device_halos = CS%adiabatic .and. .not.CS%use_ALE_algorithm .and. &
                  CS%do_dynamics
   if (device_halos) then
-    call create_group_pass(pass_uv_h_device, u, v, G%Domain, halo=dynamics_stencil, use_device=.true.)
+    call create_group_pass(pass_uv_h_device, u, v, G%Domain, halo=dynamics_stencil, offload=.true.)
     call create_group_pass(pass_uv_h_device, h, G%Domain, halo=dynamics_stencil)
     device_halos = group_pass_uses_device(pass_uv_h_device)
     if (device_halos) call do_group_pass(pass_uv_h_device, G%Domain, clock=id_clock_pass)

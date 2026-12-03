@@ -624,7 +624,7 @@ subroutine horizontal_viscosity_block(u, v, h, uh, vh, diffu, diffv, MEKE, VarMi
   endif
   if (use_cont_huv .and. .not.CS%use_cont_thick_bug) then
     call create_group_pass(CS%pass_cont_huv, hu_cont, hv_cont, G%domain, To_All+Scalar_Pair, &
-                           halo=2, use_device=.true.)
+                           halo=2, offload=.true.)
     if (.not.group_pass_uses_device(CS%pass_cont_huv)) then
       !$omp target update from(hu_cont, hv_cont)
     endif

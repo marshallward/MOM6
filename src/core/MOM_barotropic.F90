@@ -836,59 +836,59 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
   if ((Isq > is-1) .or. (Jsq > js-1)) &
     call create_group_pass(CS%pass_tmp_uv, tmp_u, tmp_v, G%Domain)
   call create_group_pass(CS%pass_gtot, gtot_E, gtot_N, CS%BT_Domain, &
-                         To_All+Scalar_Pair, AGRID, use_device=.not.nonblock_setup)
+                         To_All+Scalar_Pair, AGRID, offload=.not.nonblock_setup)
   call create_group_pass(CS%pass_gtot, gtot_W, gtot_S, CS%BT_Domain, &
        To_All+Scalar_Pair, AGRID)
 
   if (CS%dynamic_psurf) &
-    call create_group_pass(CS%pass_eta_bt_rem, dyn_coef_eta, CS%BT_Domain, use_device=.not.nonblock_setup)
+    call create_group_pass(CS%pass_eta_bt_rem, dyn_coef_eta, CS%BT_Domain, offload=.not.nonblock_setup)
   if (interp_eta_PF) then
-    call create_group_pass(CS%pass_eta_bt_rem, eta_PF_1, CS%BT_Domain, use_device=.not.nonblock_setup)
-    call create_group_pass(CS%pass_eta_bt_rem, d_eta_PF, CS%BT_Domain, use_device=.not.nonblock_setup)
+    call create_group_pass(CS%pass_eta_bt_rem, eta_PF_1, CS%BT_Domain, offload=.not.nonblock_setup)
+    call create_group_pass(CS%pass_eta_bt_rem, d_eta_PF, CS%BT_Domain, offload=.not.nonblock_setup)
   else
-    call create_group_pass(CS%pass_eta_bt_rem, eta_PF, CS%BT_Domain, use_device=.not.nonblock_setup)
+    call create_group_pass(CS%pass_eta_bt_rem, eta_PF, CS%BT_Domain, offload=.not.nonblock_setup)
   endif
   if (integral_BT_cont) &
-    call create_group_pass(CS%pass_eta_bt_rem, eta_IC, CS%BT_Domain, use_device=.not.nonblock_setup)
-  call create_group_pass(CS%pass_eta_bt_rem, eta_src, CS%BT_Domain, use_device=.not.nonblock_setup)
+    call create_group_pass(CS%pass_eta_bt_rem, eta_IC, CS%BT_Domain, offload=.not.nonblock_setup)
+  call create_group_pass(CS%pass_eta_bt_rem, eta_src, CS%BT_Domain, offload=.not.nonblock_setup)
 
   call create_group_pass(CS%pass_eta_bt_rem, bt_rem_u, bt_rem_v, &
-                         CS%BT_Domain, To_All+Scalar_Pair, use_device=.not.nonblock_setup)
+                         CS%BT_Domain, To_All+Scalar_Pair, offload=.not.nonblock_setup)
   if (CS%linear_wave_drag) &
     call create_group_pass(CS%pass_eta_bt_rem, Rayleigh_u, Rayleigh_v, &
-                           CS%BT_Domain, To_All+Scalar_Pair, use_device=.not.nonblock_setup)
+                           CS%BT_Domain, To_All+Scalar_Pair, offload=.not.nonblock_setup)
 
   ! The following halo update is not needed without wide halos.  RWH
   if (((G%isd > CS%isdw) .or. (G%jsd > CS%jsdw)) .or. (Isq <= is-1) .or. (Jsq <= js-1)) &
     call create_group_pass(CS%pass_force_hbt0_Cor_ref, BT_force_u, BT_force_v, CS%BT_Domain, &
-                           use_device=.not.nonblock_setup)
+                           offload=.not.nonblock_setup)
   if (add_uh0) call create_group_pass(CS%pass_force_hbt0_Cor_ref, uhbt0, vhbt0, CS%BT_Domain, &
-                                     use_device=.not.nonblock_setup)
+                                     offload=.not.nonblock_setup)
   call create_group_pass(CS%pass_force_hbt0_Cor_ref, Cor_ref_u, Cor_ref_v, CS%BT_Domain, &
-                         use_device=.not.nonblock_setup)
+                         offload=.not.nonblock_setup)
   device_force_ref = group_pass_uses_device(CS%pass_force_hbt0_Cor_ref)
   device_eta_rem = group_pass_uses_device(CS%pass_eta_bt_rem)
   device_Dat = .false.
   if (.not. use_BT_cont) then
     call create_group_pass(CS%pass_Dat_uv, Datu, Datv, CS%BT_Domain, To_All+Scalar_Pair, &
-                           use_device=.not.nonblock_setup)
+                           offload=.not.nonblock_setup)
     device_Dat = group_pass_uses_device(CS%pass_Dat_uv)
   endif
   if (apply_OBC_flather .and. .not.GV%Boussinesq) &
     call create_group_pass(CS%pass_SpV_avg, SpV_col_avg, CS%BT_domain)
 
-  call create_group_pass(CS%pass_ubt_Cor, ubt_Cor, vbt_Cor, G%Domain, use_device=.not.nonblock_setup)
+  call create_group_pass(CS%pass_ubt_Cor, ubt_Cor, vbt_Cor, G%Domain, offload=.not.nonblock_setup)
   device_gtot = group_pass_uses_device(CS%pass_gtot)
   device_ubt_Cor = group_pass_uses_device(CS%pass_ubt_Cor)
   ! These passes occur at the end of the routine, as data is being readied to
   ! share with the main part of the MOM6 code.
   if (find_etaav) then
-    call create_group_pass(CS%pass_etaav, etaav, G%Domain, use_device=.not.G%nonblocking_updates)
+    call create_group_pass(CS%pass_etaav, etaav, G%Domain, offload=.not.G%nonblocking_updates)
   endif
-  call create_group_pass(CS%pass_e_anom, e_anom, G%Domain, use_device=.not.G%nonblocking_updates)
+  call create_group_pass(CS%pass_e_anom, e_anom, G%Domain, offload=.not.G%nonblocking_updates)
   device_e_anom = group_pass_uses_device(CS%pass_e_anom)
   call create_group_pass(CS%pass_ubta_uhbta, CS%ubtav, CS%vbtav, G%Domain, &
-                         use_device=.not.G%nonblocking_updates)
+                         offload=.not.G%nonblocking_updates)
   call create_group_pass(CS%pass_ubta_uhbta, uhbtav, vhbtav, G%Domain)
   device_averages = group_pass_uses_device(CS%pass_ubta_uhbta)
   device_etaav = .false.
@@ -1390,7 +1390,7 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
       ! Fill in the halo data for ubt, vbt, uhbt, and vhbt.
       if (id_clock_calc_pre > 0) call cpu_clock_end(id_clock_calc_pre)
       if (id_clock_pass_pre > 0) call cpu_clock_begin(id_clock_pass_pre)
-      call create_group_pass(CS%pass_BT_cont_adjust, ubt, vbt, CS%BT_Domain, halo=1+ievf-ie, use_device=.true.)
+      call create_group_pass(CS%pass_BT_cont_adjust, ubt, vbt, CS%BT_Domain, halo=1+ievf-ie, offload=.true.)
       call create_group_pass(CS%pass_BT_cont_adjust, uhbt, vhbt, CS%BT_Domain, halo=1+ievf-ie)
       if (.not.group_pass_uses_device(CS%pass_BT_cont_adjust)) then
         !$omp target update from(ubt, vbt, uhbt, vhbt)
@@ -3114,7 +3114,7 @@ subroutine btstep_timeloop(eta, ubt, vbt, uhbt0, Datu, BTCL_u, vhbt0, Datv, BTCL
   endif
 
   ! Set up the group pass used for halo updates within the barotropic time stepping loops.
-  call create_group_pass(CS%pass_eta_ubt, eta, CS%BT_Domain, use_device=.true.)
+  call create_group_pass(CS%pass_eta_ubt, eta, CS%BT_Domain, offload=.true.)
   call create_group_pass(CS%pass_eta_ubt, ubt, vbt, CS%BT_Domain)
   if (integral_BT_cont) then
     call create_group_pass(CS%pass_eta_ubt, ubt_int, vbt_int, CS%BT_Domain)
@@ -5757,11 +5757,11 @@ subroutine set_local_BT_cont_types(BT_cont, BTCL_u, BTCL_v, G, US, MS, BT_Domain
   if (id_clock_calc_pre > 0) call cpu_clock_end(id_clock_calc_pre)
   if (id_clock_pass_pre > 0) call cpu_clock_begin(id_clock_pass_pre)
 !--- begin setup for group halo update
-  call create_group_pass(BT_cont%pass_polarity_BT, u_polarity, v_polarity, BT_Domain, use_device=.true.)
+  call create_group_pass(BT_cont%pass_polarity_BT, u_polarity, v_polarity, BT_Domain, offload=.true.)
   call create_group_pass(BT_cont%pass_polarity_BT, uBT_EE, vBT_NN, BT_Domain)
   call create_group_pass(BT_cont%pass_polarity_BT, uBT_WW, vBT_SS, BT_Domain)
 
-  call create_group_pass(BT_cont%pass_FA_uv, FA_u_EE, FA_v_NN, BT_Domain, To_All+Scalar_Pair, use_device=.true.)
+  call create_group_pass(BT_cont%pass_FA_uv, FA_u_EE, FA_v_NN, BT_Domain, To_All+Scalar_Pair, offload=.true.)
   call create_group_pass(BT_cont%pass_FA_uv, FA_u_E0, FA_v_N0, BT_Domain, To_All+Scalar_Pair)
   call create_group_pass(BT_cont%pass_FA_uv, FA_u_W0, FA_v_S0, BT_Domain, To_All+Scalar_Pair)
   call create_group_pass(BT_cont%pass_FA_uv, FA_u_WW, FA_v_SS, BT_Domain, To_All+Scalar_Pair)

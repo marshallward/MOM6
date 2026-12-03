@@ -36,15 +36,15 @@ use mpp_domains_mod, only : mpp_group_update_type
 
 implicit none ; private
 
-!> A group of halo exchanges with a common host/device residency policy.
+!> A group of halo exchanges with a common offload policy.
 type :: group_pass_type
   private
   type(mpp_group_update_type) :: group
     !< Backend exchange group.
-  logical :: use_device = .false.
-    !< Fields reside on the OpenMP target device.
+  logical :: offload = .false.
+    !< Request the backend's offloaded exchange path; fields must already be device-current.
   logical :: policy_set = .false.
-    !< The residency policy was fixed by the first registration.
+    !< The offload policy was fixed by the first registration.
 end type group_pass_type
 
 ! Domain types are inherited from mpp; group metadata is owned by MOM.
@@ -948,31 +948,31 @@ subroutine pass_vector_complete_3d(id_update, u_cmpt, v_cmpt, MOM_dom, direction
 end subroutine pass_vector_complete_3d
 
 
-!> Fix the residency policy on first registration; later registrations must agree.
-subroutine set_group_pass_device(group, use_device)
+!> Fix the offload request on first registration; later registrations must agree.
+subroutine set_group_pass_offload(group, offload)
   type(group_pass_type), intent(inout) :: group
     !< Group whose policy is being registered.
-  logical, optional, intent(in) :: use_device
-    !< If true, all fields in the group are device-resident.
+  logical, optional, intent(in) :: offload
+    !< Request the offloaded exchange path; does not map or synchronize the fields.
 
-  if (present(use_device)) then
+  if (present(offload)) then
     if (group%policy_set) then
-      if (use_device .neqv. group%use_device) call MOM_error(FATAL, &
-          "MOM_domain_infra: create_group_pass received conflicting use_device policies.")
+      if (offload .neqv. group%offload) call MOM_error(FATAL, &
+          "MOM_domain_infra: create_group_pass received conflicting offload policies.")
     endif
-    group%use_device = use_device
+    group%offload = offload
   endif
   group%policy_set = .true.
-end subroutine set_group_pass_device
+end subroutine set_group_pass_offload
 
 
-!> Return whether this backend exchanges the group's device-resident fields.
+!> Return whether this group selects the backend's compiled offload path.
 pure logical function group_pass_uses_device(group)
   type(group_pass_type), intent(in) :: group
-    !< Group whose effective residency policy is queried.
+    !< Group whose effective offload policy is queried.
 
 #ifdef HAVE_FMS_OMP_OFFLOAD
-  group_pass_uses_device = group%use_device
+  group_pass_uses_device = group%offload
 #else
   group_pass_uses_device = .false.
 #endif
@@ -981,7 +981,7 @@ end function group_pass_uses_device
 
 !> create_var_group_pass_2d sets up a group of two-dimensional array halo updates.
 subroutine create_var_group_pass_2d(group, array, MOM_dom, sideflag, position, &
-                                    halo, clock, use_device)
+                                    halo, clock, offload)
   type(group_pass_type),  intent(inout) :: group    !< The data type that store information for
                                                     !! group update. This data will be used in
                                                     !! do_group_pass.
@@ -1001,8 +1001,8 @@ subroutine create_var_group_pass_2d(group, array, MOM_dom, sideflag, position, &
                                                     !! halo by default.
   integer,      optional, intent(in)    :: clock    !< The handle for a cpu time clock that should be
                                                     !! started then stopped to time this routine.
-  logical,      optional, intent(in)    :: use_device !< Device-resident group; defaults to false
-                                                     !! on first registration, inherited thereafter.
+  logical,      optional, intent(in)    :: offload !< Request offloaded exchange; defaults to false
+                                                  !! on first registration, inherited thereafter.
   ! Local variables
   integer :: dirflag
 
@@ -1011,7 +1011,7 @@ subroutine create_var_group_pass_2d(group, array, MOM_dom, sideflag, position, &
   dirflag = To_All ! 60
   if (present(sideflag)) then ; if (sideflag > 0) dirflag = sideflag ; endif
 
-  call set_group_pass_device(group, use_device)
+  call set_group_pass_offload(group, offload)
   if (mpp_group_update_initialized(group%group)) then
     call mpp_reset_group_update_field(group%group,array)
   elseif (present(halo) .and. MOM_dom%thin_halo_updates) then
@@ -1029,7 +1029,7 @@ end subroutine create_var_group_pass_2d
 
 !> create_var_group_pass_3d sets up a group of three-dimensional array halo updates.
 subroutine create_var_group_pass_3d(group, array, MOM_dom, sideflag, position, halo, &
-                                    clock, use_device)
+                                    clock, offload)
   type(group_pass_type),  intent(inout) :: group    !< The data type that store information for
                                                     !! group update. This data will be used in
                                                     !! do_group_pass.
@@ -1049,7 +1049,7 @@ subroutine create_var_group_pass_3d(group, array, MOM_dom, sideflag, position, h
                                                     !! halo by default.
   integer,      optional, intent(in)    :: clock    !< The handle for a cpu time clock that should be
                                                     !! started then stopped to time this routine.
-  logical,      optional, intent(in)    :: use_device !< Device-resident group; inherited when omitted.
+  logical,      optional, intent(in)    :: offload !< Request offloaded exchange; inherited when omitted.
   ! Local variables
   integer :: dirflag
 
@@ -1058,7 +1058,7 @@ subroutine create_var_group_pass_3d(group, array, MOM_dom, sideflag, position, h
   dirflag = To_All ! 60
   if (present(sideflag)) then ; if (sideflag > 0) dirflag = sideflag ; endif
 
-  call set_group_pass_device(group, use_device)
+  call set_group_pass_offload(group, offload)
   if (mpp_group_update_initialized(group%group)) then
     call mpp_reset_group_update_field(group%group,array)
   elseif (present(halo) .and. MOM_dom%thin_halo_updates) then
@@ -1076,7 +1076,7 @@ end subroutine create_var_group_pass_3d
 
 !> create_vector_group_pass_2d sets up a group of two-dimensional vector halo updates.
 subroutine create_vector_group_pass_2d(group, u_cmpt, v_cmpt, MOM_dom, direction, stagger, halo, &
-                                       clock, use_device)
+                                       clock, offload)
   type(group_pass_type),  intent(inout) :: group    !< The data type that store information for
                                                     !! group update. This data will be used in
                                                     !! do_group_pass.
@@ -1103,7 +1103,7 @@ subroutine create_vector_group_pass_2d(group, u_cmpt, v_cmpt, MOM_dom, direction
                                                     !! halo by default.
   integer,      optional, intent(in)    :: clock    !< The handle for a cpu time clock that should be
                                                     !! started then stopped to time this routine.
-  logical,      optional, intent(in)    :: use_device !< Device-resident group; inherited when omitted.
+  logical,      optional, intent(in)    :: offload !< Request offloaded exchange; inherited when omitted.
   ! Local variables
   integer :: stagger_local
   integer :: dirflag
@@ -1116,7 +1116,7 @@ subroutine create_vector_group_pass_2d(group, u_cmpt, v_cmpt, MOM_dom, direction
   dirflag = To_All ! 60
   if (present(direction)) then ; if (direction > 0) dirflag = direction ; endif
 
-  call set_group_pass_device(group, use_device)
+  call set_group_pass_offload(group, offload)
   if (mpp_group_update_initialized(group%group)) then
     call mpp_reset_group_update_field(group%group,u_cmpt, v_cmpt)
   elseif (present(halo) .and. MOM_dom%thin_halo_updates) then
@@ -1134,7 +1134,7 @@ end subroutine create_vector_group_pass_2d
 
 !> create_vector_group_pass_3d sets up a group of three-dimensional vector halo updates.
 subroutine create_vector_group_pass_3d(group, u_cmpt, v_cmpt, MOM_dom, direction, stagger, halo, &
-                                       clock, use_device)
+                                       clock, offload)
   type(group_pass_type),  intent(inout) :: group    !< The data type that store information for
                                                     !! group update. This data will be used in
                                                     !! do_group_pass.
@@ -1161,7 +1161,7 @@ subroutine create_vector_group_pass_3d(group, u_cmpt, v_cmpt, MOM_dom, direction
                                                     !! halo by default.
   integer,      optional, intent(in)    :: clock    !< The handle for a cpu time clock that should be
                                                     !! started then stopped to time this routine.
-  logical,      optional, intent(in)    :: use_device !< Device-resident group; inherited when omitted.
+  logical,      optional, intent(in)    :: offload !< Request offloaded exchange; inherited when omitted.
 
   ! Local variables
   integer :: stagger_local
@@ -1175,7 +1175,7 @@ subroutine create_vector_group_pass_3d(group, u_cmpt, v_cmpt, MOM_dom, direction
   dirflag = To_All ! 60
   if (present(direction)) then ; if (direction > 0) dirflag = direction ; endif
 
-  call set_group_pass_device(group, use_device)
+  call set_group_pass_offload(group, offload)
   if (mpp_group_update_initialized(group%group)) then
     call mpp_reset_group_update_field(group%group,u_cmpt, v_cmpt)
   elseif (present(halo) .and. MOM_dom%thin_halo_updates) then
@@ -1206,7 +1206,7 @@ subroutine do_group_pass(group, MOM_dom, clock)
   if (present(clock)) then ; if (clock>0) call cpu_clock_begin(clock) ; endif
 
 #ifdef HAVE_FMS_OMP_OFFLOAD
-  call mpp_do_group_update(group%group, MOM_dom%mpp_domain, d_type, omp_offload=group%use_device)
+  call mpp_do_group_update(group%group, MOM_dom%mpp_domain, d_type, omp_offload=group%offload)
 #else
   call mpp_do_group_update(group%group, MOM_dom%mpp_domain, d_type)
 #endif
@@ -1230,7 +1230,7 @@ subroutine start_group_pass(group, MOM_dom, clock)
 
   if (present(clock)) then ; if (clock>0) call cpu_clock_begin(clock) ; endif
 
-  if (group%use_device) call MOM_error(FATAL, &
+  if (group%offload) call MOM_error(FATAL, &
       "MOM_domain_infra: start_group_pass does not support device-resident groups with this FMS2 interface.")
   call mpp_start_group_update(group%group, MOM_dom%mpp_domain, d_type)
 
@@ -1252,7 +1252,7 @@ subroutine complete_group_pass(group, MOM_dom, clock)
 
   if (present(clock)) then ; if (clock>0) call cpu_clock_begin(clock) ; endif
 
-  if (group%use_device) call MOM_error(FATAL, &
+  if (group%offload) call MOM_error(FATAL, &
       "MOM_domain_infra: complete_group_pass does not support device-resident groups with this FMS2 interface.")
   call mpp_complete_group_update(group%group, MOM_dom%mpp_domain, d_type)
 

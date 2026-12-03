@@ -513,26 +513,26 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
   endif
   vel_stencil = max(2, obc_stencil, hor_visc_vel_stencil(CS%hor_visc))
   call cpu_clock_begin(id_clock_pass)
-  call create_group_pass(CS%pass_eta, eta, G%Domain, halo=1, use_device=.not.G%nonblocking_updates)
+  call create_group_pass(CS%pass_eta, eta, G%Domain, halo=1, offload=.not.G%nonblocking_updates)
   device_eta = group_pass_uses_device(CS%pass_eta)
   call create_group_pass(CS%pass_visc_rem, CS%visc_rem_u, CS%visc_rem_v, G%Domain, &
                          To_All+SCALAR_PAIR, CGRID_NE, halo=max(1,cont_stencil), &
-                         use_device=.not.G%nonblocking_updates)
+                         offload=.not.G%nonblocking_updates)
   device_visc_rem = group_pass_uses_device(CS%pass_visc_rem)
   call create_group_pass(CS%pass_uvp, up, vp, G%Domain, halo=max(1,cont_stencil), &
-                         use_device=.not.G%nonblocking_updates)
+                         offload=.not.G%nonblocking_updates)
   call create_group_pass(CS%pass_uv, u_inst, v_inst, G%Domain, halo=max(2,cont_stencil), &
-                         use_device=.not.G%nonblocking_updates)
+                         offload=.not.G%nonblocking_updates)
   device_uvp = group_pass_uses_device(CS%pass_uvp)
   device_uv = group_pass_uses_device(CS%pass_uv)
 
-  call create_group_pass(CS%pass_hp_uv, hp, G%Domain, halo=cor_stencil, use_device=.true.)
+  call create_group_pass(CS%pass_hp_uv, hp, G%Domain, halo=cor_stencil, offload=.true.)
   call create_group_pass(CS%pass_hp_uv, u_av, v_av, G%Domain, halo=max(cor_stencil,vel_stencil))
   call create_group_pass(CS%pass_hp_uv, uh(:,:,:), vh(:,:,:), G%Domain, halo=max(cor_stencil,vel_stencil))
   device_hp_uv = group_pass_uses_device(CS%pass_hp_uv)
-  call create_group_pass(CS%pass_h, h, g%domain, halo=max(cor_stencil,cont_stencil), use_device=.true.)
+  call create_group_pass(CS%pass_h, h, g%domain, halo=max(cor_stencil,cont_stencil), offload=.true.)
   call create_group_pass(CS%pass_av_uvh, u_av, v_av, g%domain, halo=max(cor_stencil,vel_stencil), &
-                         use_device=.not.G%nonblocking_updates)
+                         offload=.not.G%nonblocking_updates)
   call create_group_pass(CS%pass_av_uvh, uh(:,:,:), vh(:,:,:), G%Domain, halo=max(cor_stencil,vel_stencil))
   device_h = group_pass_uses_device(CS%pass_h)
   device_av_uvh = group_pass_uses_device(CS%pass_av_uvh)
@@ -674,16 +674,10 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
     !$omp target update from(CS%visc_rem_u, CS%visc_rem_v)
     call start_group_pass(CS%pass_visc_rem, G%Domain)
   else
-    if (.not.device_eta) then
-      !$omp target update from(eta)
-    endif
+    !$omp target update from(eta) if (.not. device_eta)
     call do_group_pass(CS%pass_eta, G%Domain)
-    if (.not.device_eta) then
-      !$omp target update to(eta)
-    endif
-    if (.not.device_visc_rem) then
-      !$omp target update from(CS%visc_rem_u, CS%visc_rem_v)
-    endif
+    !$omp target update to(eta) if (.not. device_eta)
+    !$omp target update from(CS%visc_rem_u, CS%visc_rem_v) if (.not. device_visc_rem)
     call do_group_pass(CS%pass_visc_rem, G%Domain)
   endif
 
@@ -711,9 +705,7 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
 
   if (G%nonblocking_updates) &
     call complete_group_pass(CS%pass_visc_rem, G%Domain, clock=id_clock_pass)
-  if (.not.device_visc_rem) then
-    !$omp target update to(CS%visc_rem_u, CS%visc_rem_v)
-  endif
+  !$omp target update to(CS%visc_rem_u, CS%visc_rem_v) if (.not. device_visc_rem)
 
 ! u_accel_bt = layer accelerations due to barotropic solver
   if (associated(CS%BT_cont) .or. CS%BT_use_layer_fluxes) then
@@ -863,24 +855,16 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
   endif
   call cpu_clock_end(id_clock_vertvisc)
 
-  if (.not.device_visc_rem) then
-    !$omp target update from(CS%visc_rem_u, CS%visc_rem_v)
-  endif
+  !$omp target update from(CS%visc_rem_u, CS%visc_rem_v) if (.not. device_visc_rem)
   call do_group_pass(CS%pass_visc_rem, G%Domain, clock=id_clock_pass)
-  if (.not.device_visc_rem) then
-    !$omp target update to(CS%visc_rem_u, CS%visc_rem_v)
-  endif
+  !$omp target update to(CS%visc_rem_u, CS%visc_rem_v) if (.not. device_visc_rem)
   if (G%nonblocking_updates) then
     call complete_group_pass(CS%pass_uvp, G%Domain, clock=id_clock_pass)
     !$omp target update to(up, vp)
   else
-    if (.not.device_uvp) then
-      !$omp target update from(up, vp)
-    endif
+    !$omp target update from(up, vp) if (.not. device_uvp)
     call do_group_pass(CS%pass_uvp, G%Domain, clock=id_clock_pass)
-    if (.not.device_uvp) then
-      !$omp target update to(up, vp)
-    endif
+    !$omp target update to(up, vp) if (.not. device_uvp)
   endif
 
   ! uh = u_av * h
@@ -889,13 +873,9 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
   call continuity(up, vp, h, hp, uh, vh, dt, G, GV, US, CS%continuity_CSp, CS%OBC, pbv, &
                   uhbt=CS%uhbt, vhbt=CS%vhbt, visc_rem_u=CS%visc_rem_u, visc_rem_v=CS%visc_rem_v, &
                   u_cor=u_av, v_cor=v_av, BT_cont=CS%BT_cont)
-  if (.not.device_hp_uv) then
-    !$omp target update from(hp, u_av, v_av, uh, vh)
-  endif
+  !$omp target update from(hp, u_av, v_av, uh, vh) if (.not. device_hp_uv)
   call do_group_pass(CS%pass_hp_uv, G%Domain, clock=id_clock_pass)
-  if (.not.device_hp_uv) then
-    !$omp target update to(hp, u_av, v_av, uh, vh)
-  endif
+  !$omp target update to(hp, u_av, v_av, uh, vh) if (.not. device_hp_uv)
   call cpu_clock_end(id_clock_continuity)
   if (showCallTree) call callTree_wayPoint("done with continuity (step_MOM_dyn_split_RK2)")
 
@@ -1170,24 +1150,16 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
     h_av(i,j,k) = h(i,j,k)
   enddo
 
-  if (.not.device_visc_rem) then
-    !$omp target update from(CS%visc_rem_u, CS%visc_rem_v)
-  endif
+  !$omp target update from(CS%visc_rem_u, CS%visc_rem_v) if (.not. device_visc_rem)
   call do_group_pass(CS%pass_visc_rem, G%Domain, clock=id_clock_pass)
-  if (.not.device_visc_rem) then
-    !$omp target update to(CS%visc_rem_u, CS%visc_rem_v)
-  endif
+  !$omp target update to(CS%visc_rem_u, CS%visc_rem_v) if (.not. device_visc_rem)
   if (G%nonblocking_updates) then
     call complete_group_pass(CS%pass_uv, G%Domain, clock=id_clock_pass)
     !$omp target update to(u_inst, v_inst)
   else
-    if (.not.device_uv) then
-      !$omp target update from(u_inst, v_inst)
-    endif
+    !$omp target update from(u_inst, v_inst) if (.not. device_uv)
     call do_group_pass(CS%pass_uv, G%Domain, clock=id_clock_pass)
-    if (.not.device_uv) then
-      !$omp target update to(u_inst, v_inst)
-    endif
+    !$omp target update to(u_inst, v_inst) if (.not. device_uv)
   endif
 
   ! uh = u_av * h
@@ -1204,13 +1176,9 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
     !$omp target update from(u_inst, v_inst)
   endif
   call cpu_clock_end(id_clock_continuity)
-  if (.not.device_h) then
-    !$omp target update from(h)
-  endif
+  !$omp target update from(h) if (.not. device_h)
   call do_group_pass(CS%pass_h, G%Domain, clock=id_clock_pass)
-  if (.not.device_h) then
-    !$omp target update to(h)
-  endif
+  !$omp target update to(h) if (.not. device_h)
   ! Whenever thickness changes let the diag manager know, target grids
   ! for vertical remapping may need to be regenerated.
   call diag_update_remap_grids(CS%diag, on_device=.true.)
@@ -1220,13 +1188,9 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
     !$omp target update from(u_av, v_av, uh, vh)
     call start_group_pass(CS%pass_av_uvh, G%Domain, clock=id_clock_pass)
   else
-    if (.not.device_av_uvh) then
-      !$omp target update from(u_av, v_av, uh, vh)
-    endif
+    !$omp target update from(u_av, v_av, uh, vh) if (.not. device_av_uvh)
     call do_group_pass(CS%pass_av_uvh, G%domain, clock=id_clock_pass)
-    if (.not.device_av_uvh) then
-      !$omp target update to(u_av, v_av, uh, vh)
-    endif
+    !$omp target update to(u_av, v_av, uh, vh) if (.not. device_av_uvh)
   endif
 
   if (associated(CS%OBC)) then
