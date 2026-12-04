@@ -1686,22 +1686,14 @@ subroutine step_MOM_tracer_dyn(CS, G, GV, US, h, Time_local)
   integer :: i, j, k, m, is, ie, js, je, Isq, Ieq, Jsq, Jeq, nz
   integer :: IsdB, IedB, JsdB, JedB
   logical :: showCallTree
-  logical :: device_transports
-    !< Leave transports resident when only requested diagnostics can consume them.
 
   showCallTree = callTree_showQuery()
 
   is  = G%isc ; ie  = G%iec ; js  = G%jsc ; je  = G%jec ; nz = GV%ke
   Isq = G%IscB ; Ieq = G%IecB ; Jsq = G%JscB ; Jeq = G%JecB
 
-  device_transports = CS%do_dynamics .and. &
-      (CS%tracer_Reg%ntr == 0) .and. .not.CS%debug .and. .not.associated(CS%OBC) .and. &
-      .not.CS%use_particles .and. .not.CS%do_param_advection
-  ! Publish for actual host advection, debug, particle and OBC consumers.
-  !$omp target update from(CS%uhtr, CS%vhtr) if (.not.device_transports .and. CS%do_dynamics)
-  ! Only host tracer, particle, OBC and thermodynamic consumers need thickness.
-  !$omp target update from(h) if ((.not.device_transports .or. allocated(CS%tv%SpV_avg)) .and. CS%do_dynamics)
   if (CS%debug) then
+    !$omp target update from(h, CS%uhtr, CS%vhtr) if (CS%do_dynamics)
     call cpu_clock_begin(id_clock_other)
     call hchksum(h,"Pre-advection h", G%HI, haloshift=1, unscale=GV%H_to_MKS)
     call uvchksum("Pre-advection uhtr", CS%uhtr, CS%vhtr, G%HI, &
@@ -1721,6 +1713,7 @@ subroutine step_MOM_tracer_dyn(CS, G, GV, US, h, Time_local)
 
   if (CS%use_particles .and. CS%use_uh_particles .and. (.not. CS%uh_particles_bug)) then
     ! Run particles using thickness-weighted velocity
+    !$omp target update from(h, CS%uhtr, CS%vhtr) if (CS%do_dynamics)
     call particles_run(CS%particles, Time_local, CS%uhtr, CS%vhtr, CS%h, &
                        CS%tv, CS%t_dyn_rel_adv, CS%use_uh_particles)
   endif
@@ -1733,6 +1726,7 @@ subroutine step_MOM_tracer_dyn(CS, G, GV, US, h, Time_local)
       if (CS%OBC%tracer_dz_bug) then
         call read_OBC_tracer_data(G, GV, US, CS%OBC, Time_local)
       else
+        !$omp target update from(h) if (CS%do_dynamics)
         call read_OBC_tracer_data(G, GV, US, CS%OBC, Time_local, h=h, tv=CS%tv)
       endif
       call update_OBC_tracer_data(CS%OBC)
@@ -1747,6 +1741,8 @@ subroutine step_MOM_tracer_dyn(CS, G, GV, US, h, Time_local)
   else
     x_first = (MODULO(G%first_direction,2) == 0)
   endif
+  ! Tracer advection and diffusion still execute on the host.
+  !$omp target update from(h, CS%uhtr, CS%vhtr) if (CS%do_dynamics .and. CS%tracer_Reg%ntr > 0)
   if (CS%debug) call MOM_tracer_chksum("Pre-advect ", CS%tracer_Reg, G)
   call advect_tracer(h, CS%uhtr, CS%vhtr, CS%OBC, CS%t_dyn_rel_adv, G, GV, US, &
                      CS%tracer_adv_CSp, CS%tracer_Reg, x_first_in=x_first, flux_type=0)
@@ -1757,6 +1753,7 @@ subroutine step_MOM_tracer_dyn(CS, G, GV, US, h, Time_local)
   endif
 
   if (CS%do_param_advection) then
+    !$omp target update from(h, CS%uhtr, CS%vhtr) if (CS%do_dynamics)
     !$OMP parallel do default(shared)
     do k=1,nz
       do j=js-2,je+2 ; do I=Isq-2,Ieq+2
@@ -1776,15 +1773,17 @@ subroutine step_MOM_tracer_dyn(CS, G, GV, US, h, Time_local)
   if (CS%debug) call MOM_tracer_chksum("Post-diffuse ", CS%tracer_Reg, G)
   if (showCallTree) call callTree_waypoint("finished tracer advection/diffusion (step_MOM)")
   if (associated(CS%OBC)) then
+    !$omp target update from(h, CS%uhtr, CS%vhtr) if (CS%do_dynamics)
     call pass_vector(CS%uhtr, CS%vhtr, G%Domain)
     call update_segment_tracer_reservoirs(G, GV, CS%uhtr, CS%vhtr, h, CS%OBC, &
-                     CS%tracer_Reg)
+                      CS%tracer_Reg)
+    !$omp target update to(CS%uhtr, CS%vhtr) if (CS%do_dynamics)
   endif
   call cpu_clock_end(id_clock_tracer) ; call cpu_clock_end(id_clock_thermo)
 
   call cpu_clock_begin(id_clock_other) ; call cpu_clock_begin(id_clock_diagnostics)
   call post_transport_diagnostics(G, GV, US, CS%uhtr, CS%vhtr, h, CS%transport_IDs, &
-           CS%diag_pre_dyn, CS%diag, CS%t_dyn_rel_adv, CS%tracer_reg, on_device=device_transports)
+           CS%diag_pre_dyn, CS%diag, CS%t_dyn_rel_adv, CS%tracer_reg, on_device=CS%do_dynamics)
   ! Rebuild the remap grids now that we've posted the fields which rely on thicknesses
   ! from before the dynamics calls
   call diag_update_remap_grids(CS%diag, &
@@ -1796,8 +1795,7 @@ subroutine step_MOM_tracer_dyn(CS, G, GV, US, h, Time_local)
   ! Reset the accumulated transports to 0 and record that the dynamics
   ! and advective times now agree.
   call cpu_clock_begin(id_clock_thermo) ; call cpu_clock_begin(id_clock_tracer)
-  CS%uhtr(:,:,:) = 0.0
-  CS%vhtr(:,:,:) = 0.0
+
   if (CS%do_dynamics) then
     do concurrent (k=1:GV%ke, j=G%jsd:G%jed, I=G%IsdB:G%IedB)
       CS%uhtr(I,j,k) = 0.0
@@ -1805,18 +1803,22 @@ subroutine step_MOM_tracer_dyn(CS, G, GV, US, h, Time_local)
     do concurrent (k=1:GV%ke, J=G%JsdB:G%JedB, i=G%isd:G%ied)
       CS%vhtr(i,J,k) = 0.0
     enddo
+  else
+    CS%uhtr(:,:,:) = 0.0
+    CS%vhtr(:,:,:) = 0.0
   endif
+
   if (CS%accumulate_resolved_flux) then
     CS%uhtr_resolved(:,:,:) = 0.0
     CS%vhtr_resolved(:,:,:) = 0.0
   endif
+
   CS%n_dyn_steps_in_adv = 0
   CS%t_dyn_rel_adv = 0.0
   call cpu_clock_end(id_clock_tracer) ; call cpu_clock_end(id_clock_thermo)
 
   if (CS%useMEKE .and. (.not. CS%MEKE_in_dynamics)) then
-    !$omp target update from(CS%u, CS%v, h) if (CS%do_dynamics)
-    ! The accumulated transports were just zeroed on both host and device.
+    !$omp target update from(CS%u, CS%v, h, CS%uhtr, CS%vhtr) if (CS%do_dynamics)
     call step_forward_MEKE(CS%MEKE, h, CS%VarMix%SN_u, CS%VarMix%SN_v, &
                            CS%visc, CS%t_dyn_rel_adv, G, GV, US, CS%MEKE_CSp, CS%uhtr, CS%vhtr, &
                            CS%u, CS%v, CS%tv, Time_local)
@@ -1842,6 +1844,7 @@ subroutine step_MOM_tracer_dyn(CS, G, GV, US, h, Time_local)
 
     ! Update derived thermodynamic quantities.
     if (allocated(CS%tv%SpV_avg)) then
+      !$omp target update from(h) if (CS%do_dynamics)
       call calc_derived_thermo(CS%tv, h, G, GV, US, halo=halo_sz, debug=CS%debug)
     endif
   endif
