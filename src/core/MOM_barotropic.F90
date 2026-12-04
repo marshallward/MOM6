@@ -1043,6 +1043,8 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
   endif
 
   ! Zero out various wide-halo arrays.
+  ! Initialize halos on the device as well; host consumers publish their inputs below.
+  ! Datu and Datv are initialized with their face-area calculation.
   do concurrent (j=CS%jsdw:CS%jedw, I=CS%isdw-1:CS%iedw)
     Cor_ref_u(I,j) = 0.0
     BT_force_u(I,j) = 0.0
@@ -1072,20 +1074,6 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
     endif
     if (CS%dynamic_psurf) dyn_coef_eta(i,j) = 0.0
   enddo
-
-  !   The halo regions of various arrays need to be initialized to
-  ! non-NaNs in case the neighboring domains are not part of the ocean.
-  ! Otherwise a halo update later on fills in the correct values.
-  !$OMP parallel do default(shared)
-  do j=CS%jsdw,CS%jedw ; do I=CS%isdw-1,CS%iedw
-    ubt(I,j) = 0.0
-    Datu(I,j) = 0.0 ; bt_rem_u(I,j) = 0.0 ; uhbt0(I,j) = 0.0
-  enddo ; enddo
-  !$OMP parallel do default(shared)
-  do J=CS%jsdw-1,CS%jedw ; do i=CS%isdw,CS%iedw
-    vbt(i,J) = 0.0
-    Datv(i,J) = 0.0 ; bt_rem_v(i,J) = 0.0 ; vhbt0(i,J) = 0.0
-  enddo ; enddo
 
   if (apply_OBCs) then
     SpV_col_avg(:,:) = 0.0
@@ -1467,7 +1455,6 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
     !$omp target update from(ubt, vbt)
   endif
 
-  uhbt(:,:) = 0.0 ; vhbt(:,:) = 0.0
   do concurrent (j=CS%jsdw:CS%jedw, I=CS%isdw-1:CS%iedw)
     uhbt(I,j) = 0.0
   enddo
