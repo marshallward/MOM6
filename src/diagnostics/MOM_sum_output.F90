@@ -573,11 +573,11 @@ subroutine write_energy(u, v, h, tv, day, n, G, GV, US, CS, tracer_CSp, dt_forci
   ! Temperature and salinity still come from host thermodynamics.
   !$omp target enter data map(alloc: tv)
   !$omp target data map(alloc: areaTm, tmp1, PE_pt, Salt_int, Temp_int, eta, Z_0APE)
-  !$omp target update to(tv) if (CS%use_temperature)
   if (CS%use_temperature) then
-    !$omp target enter data map(alloc: tv%S, tv%T)
-    !$omp target update to(tv%S, tv%T)
+    !$omp target update to(tv)
   endif
+  !$omp target enter data map(alloc: tv%S, tv%T) if (CS%use_temperature)
+  !$omp target update to(tv%S, tv%T) if (CS%use_temperature)
 
   !$omp target teams distribute parallel do collapse(2)
   do j=js,je ; do i=is,ie
@@ -857,9 +857,7 @@ subroutine write_energy(u, v, h, tv, day, n, G, GV, US, CS, tracer_CSp, dt_forci
     max_CFL(2) = max(max_CFL(2), CFL_lin)
   enddo ; enddo ; enddo
 
-  if (CS%use_temperature) then
-    !$omp target exit data map(release: tv%S, tv%T)
-  endif
+  !$omp target exit data map(release: tv%S, tv%T) if (CS%use_temperature)
   !$omp end target data
   !$omp target exit data map(release: tv)
 

@@ -740,16 +740,12 @@ subroutine step_MOM_dyn_split_RK2b(u_av, v_av, h, tv, visc, Time_local, dt, forc
   if (showCallTree) call callTree_enter("btstep(), MOM_barotropic.F90")
   ! This is the predictor step call to btstep.
   ! The CS%ADp argument here stores the weights for certain integrated diagnostics.
-  if (associated(eta_PF_start)) then
-    !$omp target enter data map(to: eta_PF_start)
-  endif
+  !$omp target enter data map(to: eta_PF_start) if (associated(eta_PF_start))
   call btstep(u_inst, v_inst, eta, dt, u_bc_accel, v_bc_accel, forces, CS%pbce, CS%eta_PF, u_av, v_av, &
               CS%u_accel_bt, CS%v_accel_bt, eta_pred, CS%uhbt, CS%vhbt, G, GV, US, &
               CS%barotropic_CSp, CS%visc_rem_u, CS%visc_rem_v, SpV_avg, CS%ADp, CS%OBC, CS%BT_cont, &
               eta_PF_start, taux_bot, tauy_bot, uh_ptr, vh_ptr, u_ptr, v_ptr)
-  if (associated(eta_PF_start)) then
-    !$omp target exit data map(release: eta_PF_start)
-  endif
+  !$omp target exit data map(release: eta_PF_start) if (associated(eta_PF_start))
   if (showCallTree) call callTree_leave("btstep()")
   call cpu_clock_end(id_clock_btstep)
 
@@ -995,16 +991,12 @@ subroutine step_MOM_dyn_split_RK2b(u_av, v_av, h, tv, visc, Time_local, dt, forc
 
   if (showCallTree) call callTree_enter("btstep(), MOM_barotropic.F90")
   ! This is the corrector step call to btstep.
-  if (associated(eta_PF_start)) then
-    !$omp target enter data map(to: eta_PF_start)
-  endif
+  !$omp target enter data map(to: eta_PF_start) if (associated(eta_PF_start))
   call btstep(u_inst, v_inst, eta, dt, u_bc_accel, v_bc_accel, forces, CS%pbce, CS%eta_PF, u_av, v_av, &
               CS%u_accel_bt, CS%v_accel_bt, eta_pred, CS%uhbt, CS%vhbt, G, GV, US, &
               CS%barotropic_CSp, CS%visc_rem_u, CS%visc_rem_v, SpV_avg, CS%ADp, CS%OBC, CS%BT_cont, &
               eta_PF_start, taux_bot, tauy_bot, uh_ptr, vh_ptr, u_ptr, v_ptr, etaav=eta_av)
-  if (associated(eta_PF_start)) then
-    !$omp target exit data map(release: eta_PF_start)
-  endif
+  !$omp target exit data map(release: eta_PF_start) if (associated(eta_PF_start))
   if (CS%id_deta_dt>0) then
     !$omp target update from(eta_pred, eta)
     do j=js,je ; do i=is,ie ; deta_dt(i,j) = (eta_pred(i,j) - eta(i,j))*Idt_bc ; enddo ; enddo
@@ -1634,12 +1626,8 @@ subroutine initialize_dyn_split_RK2b(u, v, h, tv, uh, vh, eta, Time, G, GV, US, 
     !$omp CS%BT_cont%FA_u_E0, CS%BT_cont%FA_u_EE, CS%BT_cont%uBT_WW, CS%BT_cont%uBT_EE, &
     !$omp CS%BT_cont%FA_v_S0, CS%BT_cont%FA_v_SS, CS%BT_cont%FA_v_N0, CS%BT_cont%FA_v_NN, &
     !$omp CS%BT_cont%vBT_SS, CS%BT_cont%vBT_NN)
-    if (allocated(CS%BT_cont%h_u)) then
-      !$omp target enter data map(to: CS%BT_cont%h_u)
-    endif
-    if (allocated(CS%BT_cont%h_v)) then
-      !$omp target enter data map(to: CS%BT_cont%h_v)
-    endif
+    !$omp target enter data map(to: CS%BT_cont%h_u) if (allocated(CS%BT_cont%h_u))
+    !$omp target enter data map(to: CS%BT_cont%h_v) if (allocated(CS%BT_cont%h_v))
   endif
 
   flux_units = get_flux_units(GV)
@@ -1891,12 +1879,8 @@ subroutine end_dyn_split_RK2b(CS)
   DEALLOC_(CS%eta) ; DEALLOC_(CS%eta_PF) ; DEALLOC_(CS%pbce)
 
   if (associated(CS%BT_cont)) then
-    if (allocated(CS%BT_cont%h_u)) then
-      !$omp target exit data map(release: CS%BT_cont%h_u)
-    endif
-    if (allocated(CS%BT_cont%h_v)) then
-      !$omp target exit data map(release: CS%BT_cont%h_v)
-    endif
+    !$omp target exit data map(release: CS%BT_cont%h_u) if (allocated(CS%BT_cont%h_u))
+    !$omp target exit data map(release: CS%BT_cont%h_v) if (allocated(CS%BT_cont%h_v))
     !$omp target exit data map(release: CS%BT_cont%FA_u_W0, CS%BT_cont%FA_u_WW, &
     !$omp CS%BT_cont%FA_u_E0, CS%BT_cont%FA_u_EE, CS%BT_cont%uBT_WW, CS%BT_cont%uBT_EE, &
     !$omp CS%BT_cont%FA_v_S0, CS%BT_cont%FA_v_SS, CS%BT_cont%FA_v_N0, CS%BT_cont%FA_v_NN, &

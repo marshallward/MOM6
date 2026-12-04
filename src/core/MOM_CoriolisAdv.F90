@@ -398,43 +398,22 @@ subroutine CorAdCalc_block(u, v, h, uh, vh, CAu, CAv, OBC, AD, G, GV, US, CS, nk
     Stokes_VF = Waves%Stokes_VF
   endif ; endif
 
-  if (Stokes_VF) then
-    if (CS%id_CAuS>0 .or. CS%id_CAvS>0) then
-      !$omp target enter data map(alloc: dvSdx, duSdy, stk_vort, qS, CAuS, CAvS)
-    endif
-  endif
+  !$omp target enter data map(alloc: dvSdx, duSdy, stk_vort, qS, CAuS, CAvS) &
+  !$omp   if (Stokes_VF .and. (CS%id_CAuS>0 .or. CS%id_CAvS>0))
 
-  if (CS%Coriolis_En_Dis) then
-    !$omp target enter data map(alloc: uh_center, vh_center, uh_min, uh_max, vh_min, vh_max)
-  endif
+  !$omp target enter data map(alloc: uh_center, vh_center, uh_min, uh_max, vh_min, vh_max) if (CS%Coriolis_En_Dis)
 
-  if (CS%id_rv > 0) then
-    !$omp target enter data map(alloc: RV)
-  endif
-  if (CS%id_PV > 0) then
-    !$omp target enter data map(alloc: PV)
-  endif
-  if (associated(AD%rv_x_v) .or. associated(AD%rv_x_u)) then
-    !$omp target enter data map(alloc: q2)
-  endif
+  !$omp target enter data map(alloc: RV) if (CS%id_rv > 0)
+  !$omp target enter data map(alloc: PV) if (CS%id_PV > 0)
+  !$omp target enter data map(alloc: q2) if (associated(AD%rv_x_v) .or. associated(AD%rv_x_u))
 
-  if (associated(AD%gradKEu)) then
-    !$omp target enter data map(alloc: AD%gradKEu)
-  endif
-  if (associated(AD%gradKEv)) then
-    !$omp target enter data map(alloc: AD%gradKEv)
-  endif
-  if (associated(AD%rv_x_u)) then
-    !$omp target enter data map(alloc: AD%rv_x_u)
-  endif
-  if (associated(AD%rv_x_v)) then
-    !$omp target enter data map(alloc: AD%rv_x_v)
-  endif
+  !$omp target enter data map(alloc: AD%gradKEu) if (associated(AD%gradKEu))
+  !$omp target enter data map(alloc: AD%gradKEv) if (associated(AD%gradKEv))
+  !$omp target enter data map(alloc: AD%rv_x_u) if (associated(AD%rv_x_u))
+  !$omp target enter data map(alloc: AD%rv_x_v) if (associated(AD%rv_x_v))
 
-  if ((CS%Coriolis_Scheme == ARAKAWA_HSU90) .or. &
-      (CS%Coriolis_Scheme == ARAKAWA_LAMB81) .or. (CS%Coriolis_Scheme == AL_BLEND)) then
-    !$omp target enter data map(alloc: a, b, c, d, ep_u, ep_v)
-  endif
+  !$omp target enter data map(alloc: a, b, c, d, ep_u, ep_v) if ((CS%Coriolis_Scheme == ARAKAWA_HSU90) .or. &
+  !$omp   (CS%Coriolis_Scheme == ARAKAWA_LAMB81) .or. (CS%Coriolis_Scheme == AL_BLEND))
 
   ! Hoist AL_BLEND k-independent scalars out of the block loop.
   Fe_m2 = 0. ; rat_lin = 0.
@@ -517,9 +496,7 @@ subroutine CorAdCalc_block(u, v, h, uh, vh, CAu, CAv, OBC, AD, G, GV, US, CS, nk
     ! velocity points on open boundaries.
     if (associated(OBC)) then
       !$omp target update from(dvdx, dudy, hArea_u, hArea_v)
-      if (CS%Coriolis_En_Dis) then
-        !$omp target update from(uh_center, vh_center)
-      endif
+      !$omp target update from(uh_center, vh_center) if (CS%Coriolis_En_Dis)
 
       do kk=1,kke
         k = ksb + kk - 1
@@ -662,9 +639,7 @@ subroutine CorAdCalc_block(u, v, h, uh, vh, CAu, CAv, OBC, AD, G, GV, US, CS, nk
       enddo
 
       !$omp target update to(dvdx, dudy, hArea_u, hArea_v)
-      if (CS%Coriolis_En_Dis) then
-        !$omp target update to(uh_center, vh_center)
-      endif
+      !$omp target update to(uh_center, vh_center) if (CS%Coriolis_En_Dis)
     endif
 
     if (CS%no_slip) then
@@ -703,9 +678,7 @@ subroutine CorAdCalc_block(u, v, h, uh, vh, CAu, CAv, OBC, AD, G, GV, US, CS, nk
       q(I,J,kk) = abs_vort(I,J,kk) * Ih_q(I,J,kk)
     enddo
 
-    if (use_weno) then
-      !$omp target update from(q, Ih_q, abs_vort, hArea_u, hArea_v, Area_q)
-    endif
+    !$omp target update from(q, Ih_q, abs_vort, hArea_u, hArea_v, Area_q) if (use_weno)
 
     ! NOTE: `h_q` is only used by WENO, with redundant hArea_q calculation.
     ! It may be preferable to use two full kernels under if-else.
@@ -1086,9 +1059,7 @@ subroutine CorAdCalc_block(u, v, h, uh, vh, CAu, CAv, OBC, AD, G, GV, US, CS, nk
       endif
     endif
 
-    if (use_weno) then
-      !$omp target update to(CAu(:,:,ksb:keb))
-    endif
+    !$omp target update to(CAu(:,:,ksb:keb)) if (use_weno)
 
     if (CS%bound_Coriolis) then
       do concurrent (kk=1:kke, j=js:je, I=Isq:Ieq) &
@@ -1344,9 +1315,7 @@ subroutine CorAdCalc_block(u, v, h, uh, vh, CAu, CAv, OBC, AD, G, GV, US, CS, nk
       endif
     endif
 
-    if (use_weno) then
-      !$omp target update to(CAv(:,:,ksb:keb))
-    endif
+    !$omp target update to(CAv(:,:,ksb:keb)) if (use_weno)
 
     if (CS%bound_Coriolis) then
       do concurrent (kk=1:kke, J=Jsq:Jeq, i=is:ie) &
@@ -1427,49 +1396,24 @@ subroutine CorAdCalc_block(u, v, h, uh, vh, CAu, CAv, OBC, AD, G, GV, US, CS, nk
   !$omp target exit data map(delete: Area_h, Area_q, dvdx, dudy, hArea_u, hArea_v)
   !$omp target exit data map(delete: rel_vort, abs_vort, q, Ih_q, KE, KEx, KEy)
 
-  if (CS%id_rv > 0) then
-    !$omp target exit data map(from: RV)
-  endif
-  if (CS%id_PV > 0) then
-    !$omp target exit data map(from: PV)
-  endif
-  if (associated(AD%rv_x_v) .or. associated(AD%rv_x_u)) then
-    !$omp target exit data map(delete: q2)
-  endif
+  !$omp target exit data map(from: RV) if (CS%id_rv > 0)
+  !$omp target exit data map(from: PV) if (CS%id_PV > 0)
+  !$omp target exit data map(delete: q2) if (associated(AD%rv_x_v) .or. associated(AD%rv_x_u))
 
-  if (associated(AD%gradKEu)) then
-    !$omp target exit data map(from: AD%gradKEu)
-  endif
-  if (associated(AD%gradKEv)) then
-    !$omp target exit data map(from: AD%gradKEv)
-  endif
-  if (associated(AD%rv_x_u)) then
-    !$omp target exit data map(from: AD%rv_x_u)
-  endif
-  if (associated(AD%rv_x_v)) then
-    !$omp target exit data map(from: AD%rv_x_v)
-  endif
+  !$omp target exit data map(from: AD%gradKEu) if (associated(AD%gradKEu))
+  !$omp target exit data map(from: AD%gradKEv) if (associated(AD%gradKEv))
+  !$omp target exit data map(from: AD%rv_x_u) if (associated(AD%rv_x_u))
+  !$omp target exit data map(from: AD%rv_x_v) if (associated(AD%rv_x_v))
 
-  if ((CS%Coriolis_Scheme == ARAKAWA_HSU90) .or. &
-      (CS%Coriolis_Scheme == ARAKAWA_LAMB81) .or. (CS%Coriolis_Scheme == AL_BLEND)) then
-    !$omp target exit data map(delete: a, b, c, d, ep_u, ep_v)
-  endif
+  !$omp target exit data map(delete: a, b, c, d, ep_u, ep_v) if ((CS%Coriolis_Scheme == ARAKAWA_HSU90) .or. &
+  !$omp   (CS%Coriolis_Scheme == ARAKAWA_LAMB81) .or. (CS%Coriolis_Scheme == AL_BLEND))
 
-  if (CS%Coriolis_En_Dis) then
-    !$omp target exit data map(delete: uh_center, vh_center, uh_min, uh_max, vh_min, vh_max)
-  endif
+  !$omp target exit data map(delete: uh_center, vh_center, uh_min, uh_max, vh_min, vh_max) if (CS%Coriolis_En_Dis)
 
-  if (Stokes_VF) then
-    if (CS%id_CAuS>0 .or. CS%id_CAvS>0) then
-      if (CS%id_CAuS > 0) then
-        !$omp target update from(CAuS)
-      endif
-      if (CS%id_CAvS > 0) then
-        !$omp target update from(CAvS)
-      endif
-      !$omp target exit data map(delete: dvSdx, duSdy, stk_vort, qS, CAuS, CAvS)
-    endif
-  endif
+  !$omp target update from(CAuS) if (Stokes_VF .and. CS%id_CAuS > 0)
+  !$omp target update from(CAvS) if (Stokes_VF .and. CS%id_CAvS > 0)
+  !$omp target exit data map(delete: dvSdx, duSdy, stk_vort, qS, CAuS, CAvS) &
+  !$omp   if (Stokes_VF .and. (CS%id_CAuS>0 .or. CS%id_CAvS>0))
 
   ! Here the various Coriolis-related derived quantities are offered for averaging.
   if (query_averaging_enabled(CS%diag)) then
@@ -1664,9 +1608,7 @@ subroutine gradKE(u, v, h, KE, KEx, KEy, ksb, keb, nkk, G, GV, US, CS)
     enddo
   endif
 
-  if (CS%KE_Scheme == KE_UP3) then
-    !$omp target update to(KE)
-  endif
+  !$omp target update to(KE) if (CS%KE_Scheme == KE_UP3)
 
   ! Term - d(KE)/dx.
   do concurrent (kk=1:kke, j=js:je, I=Isq:Ieq)

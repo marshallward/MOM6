@@ -716,6 +716,8 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
   logical :: device_e_anom
     !< Effective blocking exchange location for the surface-height pressure anomaly.
   logical :: add_uh0
+  logical :: need_BT_cont_u_diags ! Whether host diagnostics need the zonal continuity-fit fields.
+  logical :: need_BT_cont_v_diags ! Whether host diagnostics need the meridional continuity-fit fields.
 
   real :: dyn_coef_max ! The maximum stable value of dyn_coef_eta
                       ! [L2 T-2 H-1 ~> m s-2 or m4 s-2 kg-1].
@@ -905,9 +907,7 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
   !$omp target enter data map(alloc: av_rem_u, av_rem_v, bt_rem_u, bt_rem_v)
   !$omp target enter data map(alloc: eta, eta_PF, eta_IC, eta_PF_1, d_eta_PF, dyn_coef_eta)
   !$omp target enter data map(alloc: eta_src)
-  if (CS%linear_wave_drag) then
-    !$omp target enter data map(alloc: Rayleigh_u, Rayleigh_v)
-  endif
+  !$omp target enter data map(alloc: Rayleigh_u, Rayleigh_v) if (CS%linear_wave_drag)
 
 !   Calculate the constant coefficients for the Coriolis force terms in the
 ! barotropic momentum equations.  This has to be done quite early to start
@@ -1120,11 +1120,9 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
       eta_IC(i,j) = eta_in(i,j)
     enddo
   endif
-  if (apply_OBCs .or. CS%debug .or. CS%id_eta_st > 0 &
-      .or. (.not.use_BT_cont .and. CS%Nonlinear_continuity)) then
-    ! Remaining host providers and diagnostics read eta.
-    !$omp target update from(eta)
-  endif
+  ! Remaining host providers and diagnostics read eta.
+  !$omp target update from(eta) if (apply_OBCs .or. CS%debug .or. CS%id_eta_st > 0 .or. (.not.use_BT_cont .and. &
+  !$omp   CS%Nonlinear_continuity))
 
   do concurrent (k=1:nz, j=js:je, I=is-1:ie) DO_LOCALITY(local(visc_rem))
     ! rem needs to be greater than visc_rem_u and 1-Instep/visc_rem_u.
@@ -1233,14 +1231,10 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
     enddo
   enddo
 
-  if (CS%debug) then
-    ! Only debug checksums still read host weights.
-    !$omp target update from(wt_u, wt_v)
-  endif
+  ! Only debug checksums still read host weights.
+  !$omp target update from(wt_u, wt_v) if (CS%debug)
   ! Only the local host OBC adjustments need an early reduced-gravity publication.
-  if (CS%BT_OBC%u_OBCs_on_PE .or. CS%BT_OBC%v_OBCs_on_PE) then
-    !$omp target update from(gtot_E, gtot_W, gtot_N, gtot_S)
-  endif
+  !$omp target update from(gtot_E, gtot_W, gtot_N, gtot_S) if (CS%BT_OBC%u_OBCs_on_PE .or. CS%BT_OBC%v_OBCs_on_PE)
 
   if (CS%BT_OBC%u_OBCs_on_PE) then
     do j=js,je ; do I=is-1,ie
@@ -1258,9 +1252,7 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
         gtot_N(i,j) = gtot_N(i,j+1)  ! Perhaps this should be gtot_S(i,j+1)?
     enddo ; enddo
   endif
-  if (CS%BT_OBC%u_OBCs_on_PE .or. CS%BT_OBC%v_OBCs_on_PE) then
-    !$omp target update to(gtot_E, gtot_W, gtot_N, gtot_S)
-  endif
+  !$omp target update to(gtot_E, gtot_W, gtot_N, gtot_S) if (CS%BT_OBC%u_OBCs_on_PE .or. CS%BT_OBC%v_OBCs_on_PE)
 
   if (CS%calculate_SAL) then
     call scalar_SAL_sensitivity(CS%SAL_CSp, det_de)
@@ -1278,10 +1270,8 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
     call complete_group_pass(CS%pass_q_DCor, CS%BT_Domain, clock=id_clock_pass_pre)
     if (id_clock_calc_pre > 0) call cpu_clock_begin(id_clock_calc_pre)
   endif
-  if (.not.CS%linearized_BT_PV) then
-    ! Nonlinear PV construction and its completed halo pass remain host-side.
-    !$omp target update to(q, DCor_u, DCor_v)
-  endif
+  ! Nonlinear PV construction and its completed halo pass remain host-side.
+  !$omp target update to(q, DCor_u, DCor_v) if (.not.CS%linearized_BT_PV)
 
   ! Calculate the open areas at the velocity points.
   ! The halo updates are needed before Datu is first used, either in set_up_BT_OBC or ubt_Cor.
@@ -1312,14 +1302,12 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
   ! Set up fields related to the open boundary conditions.  These calls include halo updates that
   ! must occur on all PEs when there are open boundary conditions anywhere.
   if (apply_OBCs) then
+    ! The OBC setup still inverts these fits on the host.
     if (use_BT_cont) then
-      ! The OBC setup still inverts these fits on the host.
       !$omp target update from(BTCL_u, BTCL_v)
     endif
-    if (.not.use_BT_cont) then
-      ! Supply the host OBC consumer before its setup calls.
-      !$omp target update from(Datu, Datv)
-    endif
+    ! Supply the host OBC consumer before its setup calls.
+    !$omp target update from(Datu, Datv) if (.not.use_BT_cont)
     if (nonblock_setup .and. apply_OBC_flather .and. .not.GV%Boussinesq) &
       call complete_group_pass(CS%pass_SpV_avg, CS%BT_domain)
 
@@ -1380,13 +1368,9 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
       if (id_clock_pass_pre > 0) call cpu_clock_begin(id_clock_pass_pre)
       call create_group_pass(CS%pass_BT_cont_adjust, ubt, vbt, CS%BT_Domain, halo=1+ievf-ie, offload=.true.)
       call create_group_pass(CS%pass_BT_cont_adjust, uhbt, vhbt, CS%BT_Domain, halo=1+ievf-ie)
-      if (.not.group_pass_uses_device(CS%pass_BT_cont_adjust)) then
-        !$omp target update from(ubt, vbt, uhbt, vhbt)
-      endif
+      !$omp target update from(ubt, vbt, uhbt, vhbt) if (.not.group_pass_uses_device(CS%pass_BT_cont_adjust))
       call do_group_pass(CS%pass_BT_cont_adjust, CS%BT_Domain)
-      if (.not.group_pass_uses_device(CS%pass_BT_cont_adjust)) then
-        !$omp target update to(ubt, vbt, uhbt, vhbt)
-      endif
+      !$omp target update to(ubt, vbt, uhbt, vhbt) if (.not.group_pass_uses_device(CS%pass_BT_cont_adjust))
       if (id_clock_pass_pre > 0) call cpu_clock_end(id_clock_pass_pre)
       if (id_clock_calc_pre > 0) call cpu_clock_begin(id_clock_calc_pre)
 
@@ -1425,9 +1409,7 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
         vhbt0(i,J) = vhbt(i,J) - Datv(i,J)*vbt(i,J)
       enddo
     endif
-    if (CS%BT_OBC%u_OBCs_on_PE .or. CS%BT_OBC%v_OBCs_on_PE) then
-      !$omp target update from(uhbt0, vhbt0)
-    endif
+    !$omp target update from(uhbt0, vhbt0) if (CS%BT_OBC%u_OBCs_on_PE .or. CS%BT_OBC%v_OBCs_on_PE)
     if (CS%BT_OBC%u_OBCs_on_PE) then  ! Zero out the reference transport at OBC points
       !$OMP parallel do default(shared)
       do j=js,je ; do I=is-1,ie ; if (CS%BT_OBC%u_OBC_type(I,j) /= 0) then
@@ -1440,20 +1422,15 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
         vhbt0(i,J) = 0.0
       endif ; enddo ; enddo
     endif
-    if (CS%BT_OBC%u_OBCs_on_PE .or. CS%BT_OBC%v_OBCs_on_PE) then
-      ! The device source bounds must see the host OBC reference-flux corrections.
-      !$omp target update to(uhbt0, vhbt0)
-    endif
+    ! The device source bounds must see the host OBC reference-flux corrections.
+    !$omp target update to(uhbt0, vhbt0) if (CS%BT_OBC%u_OBCs_on_PE .or. CS%BT_OBC%v_OBCs_on_PE)
   endif
 
 ! Calculate the initial barotropic velocities from the layer's velocities.
   call btstep_ubt_from_layer(U_in, V_in, wt_u, wt_v, ubt, vbt, G, GV, CS)
-  if (apply_OBCs .or. CS%use_filter &
-      .or. CS%debug .or. (CS%id_ubtdt > 0) .or. (CS%id_vbtdt > 0) &
-      .or. (CS%id_ubt_st > 0) .or. (CS%id_vbt_st > 0)) then
-    ! These remaining host consumers need the initial barotropic velocities.
-    !$omp target update from(ubt, vbt)
-  endif
+  ! These remaining host consumers need the initial barotropic velocities.
+  !$omp target update from(ubt, vbt) if (apply_OBCs .or. CS%use_filter .or. CS%debug .or. (CS%id_ubtdt > 0) .or. &
+  !$omp   (CS%id_vbtdt > 0) .or. (CS%id_ubt_st > 0) .or. (CS%id_vbt_st > 0))
 
   do concurrent (j=CS%jsdw:CS%jedw, I=CS%isdw-1:CS%iedw)
     uhbt(I,j) = 0.0
@@ -1539,10 +1516,8 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
     enddo
     !$omp target exit data map(release: taux_bot, tauy_bot)
   endif
-  if (CS%nonlin_stress .and. CS%debug) then
-    ! The inverse depths otherwise have only device consumers after initialization.
-    !$omp target update from(CS%IDatu, CS%IDatv)
-  endif
+  ! The inverse depths otherwise have only device consumers after initialization.
+  !$omp target update from(CS%IDatu, CS%IDatv) if (CS%nonlin_stress .and. CS%debug)
 
   ! bc_accel_u & bc_accel_v are only available on the potentially
   ! non-symmetric computational domain.
@@ -1576,9 +1551,7 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
       if (abs(vbt(i,J)) < CS%vel_underflow) vbt(i,J) = 0.0
     enddo
     !$omp target exit data map(release: CS%ubt_IC, CS%vbt_IC)
-    if (CS%use_filter .or. CS%debug .or. CS%id_ubt_st > 0 .or. CS%id_vbt_st > 0) then
-      !$omp target update from(ubt, vbt)
-    endif
+    !$omp target update from(ubt, vbt) if (CS%use_filter .or. CS%debug .or. CS%id_ubt_st > 0 .or. CS%id_vbt_st > 0)
   endif
 
   ! Compute instantaneous tidal velocities and apply frequency-dependent drag.
@@ -1663,9 +1636,7 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
 
   ! Determine the weighted Coriolis parameters for the neighboring velocities.
   call btstep_find_Cor(q, DCor_u, DCor_v, f_4_u, f_4_v, isvf, ievf, jsvf, jevf, CS)
-  if (CS%debug) then
-    !$omp target update from(q, DCor_u, DCor_v)
-  endif
+  !$omp target update from(q, DCor_u, DCor_v) if (CS%debug)
 
 ! Complete the previously initiated message passing.
   if (id_clock_calc_pre > 0) call cpu_clock_end(id_clock_calc_pre)
@@ -1680,18 +1651,12 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
     call complete_group_pass(CS%pass_gtot, CS%BT_Domain)
     call complete_group_pass(CS%pass_ubt_Cor, G%Domain)
   else
-    if (.not.device_gtot) then
-      !$omp target update from(gtot_E, gtot_W, gtot_N, gtot_S)
-    endif
-    if (.not.device_ubt_Cor) then
-      !$omp target update from(ubt_Cor, vbt_Cor)
-    endif
+    !$omp target update from(gtot_E, gtot_W, gtot_N, gtot_S) if (.not.device_gtot)
+    !$omp target update from(ubt_Cor, vbt_Cor) if (.not.device_ubt_Cor)
     call do_group_pass(CS%pass_gtot, CS%BT_Domain)
     call do_group_pass(CS%pass_ubt_Cor, G%Domain)
   endif
-  if (.not.device_gtot) then
-    !$omp target update to(gtot_E, gtot_W, gtot_N, gtot_S)
-  endif
+  !$omp target update to(gtot_E, gtot_W, gtot_N, gtot_S) if (.not.device_gtot)
   ! The various elements of gtot are positive definite but directional, so use
   ! the polarity arrays to sort out when the directions have shifted.
   do concurrent (j=jsvf-1:jevf+1, i=isvf-1:ievf+1)
@@ -1699,9 +1664,7 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
     if (CS%va_polarity(i,j) < 0.0) call swap(gtot_N(i,j), gtot_S(i,j))
   enddo
 
-  if (.not.device_ubt_Cor) then
-    !$omp target update to(ubt_Cor, vbt_Cor)
-  endif
+  !$omp target update to(ubt_Cor, vbt_Cor) if (.not.device_ubt_Cor)
   do concurrent (j=js:je, I=is-1:ie)
     Cor_ref_u(I,j) =  &
         (((f_4_u(4,I,j) * vbt_Cor(i+1,j)) + (f_4_u(1,I,j) * vbt_Cor(i  ,j-1))) + &
@@ -1714,15 +1677,9 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
          ((f_4_v(2,i,J) * ubt_Cor(I  ,j)) + (f_4_v(3,i,J) * ubt_Cor(I-1,j+1))))
   enddo
   ! Now start new halo updates.
-  if (.not.use_BT_cont .and. .not.device_Dat) then
-    !$omp target update from(Datu, Datv)
-  endif
-  if (.not.device_force_ref) then
-    !$omp target update from(BT_force_u, BT_force_v, Cor_ref_u, Cor_ref_v)
-    if (add_uh0) then
-      !$omp target update from(uhbt0, vhbt0)
-    endif
-  endif
+  !$omp target update from(Datu, Datv) if (.not.use_BT_cont .and. .not.device_Dat)
+  !$omp target update from(BT_force_u, BT_force_v, Cor_ref_u, Cor_ref_v) if (.not.device_force_ref)
+  !$omp target update from(uhbt0, vhbt0) if (.not.device_force_ref .and. add_uh0)
   if (nonblock_setup) then
     if (.not.use_BT_cont) &
       call start_group_pass(CS%pass_Dat_uv, CS%BT_Domain)
@@ -1766,9 +1723,7 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
       bt_rem_v(i,J) = G%mask2dCv(i,J) * &
          ((nstep * av_rem_v(i,J)) / (1.0 + (nstep-1)*av_rem_v(i,J)))
     enddo
-    if (CS%rescale_strong_drag) then
-      !$omp target update from(av_rem_u, av_rem_v)
-    endif
+    !$omp target update from(av_rem_u, av_rem_v) if (CS%rescale_strong_drag)
   else
     ! Keep the fractional power on the host: CPU and GPU pow implementations
     ! do not give bitwise-identical results. Revisit when reproducible pow is available.
@@ -1815,10 +1770,8 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
       endif
     enddo
   endif
-  if ((CS%strong_drag .or. CS%linear_wave_drag) .and. &
-      (CS%BT_OBC%u_OBCs_on_PE .or. CS%BT_OBC%v_OBCs_on_PE)) then
-    !$omp target update from(bt_rem_u, bt_rem_v)
-  endif
+  !$omp target update from(bt_rem_u, bt_rem_v) if ((CS%strong_drag .or. CS%linear_wave_drag) .and. &
+  !$omp   (CS%BT_OBC%u_OBCs_on_PE .or. CS%BT_OBC%v_OBCs_on_PE))
 
   ! Avoid changing the velocities at OBC points due to non-OBC calculations.
   !$OMP parallel default(shared)
@@ -1835,9 +1788,7 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
     endif ; enddo ; enddo
   endif
   !$OMP end parallel
-  if (CS%BT_OBC%u_OBCs_on_PE .or. CS%BT_OBC%v_OBCs_on_PE) then
-    !$omp target update to(bt_rem_u, bt_rem_v)
-  endif
+  !$omp target update to(bt_rem_u, bt_rem_v) if (CS%BT_OBC%u_OBCs_on_PE .or. CS%BT_OBC%v_OBCs_on_PE)
 
   ! Set the mass source, after first initializing the halos to 0.
   do concurrent (j=jsvf-1:jevf+1, i=isvf-1:ievf+1)
@@ -1936,9 +1887,7 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
         dyn_coef_eta(i,j) = min(dyn_coef_max, ice_strength * H_to_Z)
       enddo
       !$omp target exit data map(release: forces%rigidity_ice_u, forces%rigidity_ice_v)
-      if (use_BT_cont) then
-        !$omp target exit data map(release: Datu, Datv)
-      endif
+      !$omp target exit data map(release: Datu, Datv) if (use_BT_cont)
     endif
   endif
 
@@ -1949,15 +1898,9 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
     else
       !$omp target update from(eta_PF)
     endif
-    if (integral_BT_cont) then
-      !$omp target update from(eta_IC)
-    endif
-    if (CS%linear_wave_drag) then
-      !$omp target update from(Rayleigh_u, Rayleigh_v)
-    endif
-    if (CS%dynamic_psurf) then
-      !$omp target update from(dyn_coef_eta)
-    endif
+    !$omp target update from(eta_IC) if (integral_BT_cont)
+    !$omp target update from(Rayleigh_u, Rayleigh_v) if (CS%linear_wave_drag)
+    !$omp target update from(dyn_coef_eta) if (CS%dynamic_psurf)
   endif
   if (id_clock_calc_pre > 0) call cpu_clock_end(id_clock_calc_pre)
   if (id_clock_pass_pre > 0) call cpu_clock_begin(id_clock_pass_pre)
@@ -1987,15 +1930,9 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
   endif
 
   ! Host fallback exchanges publish their completed halos before device consumers.
-  if (.not.device_force_ref) then
-    !$omp target update to(BT_force_u, BT_force_v, Cor_ref_u, Cor_ref_v)
-    if (add_uh0) then
-      !$omp target update to(uhbt0, vhbt0)
-    endif
-  endif
-  if (.not.use_BT_cont .and. .not.device_Dat) then
-    !$omp target update to(Datu, Datv)
-  endif
+  !$omp target update to(BT_force_u, BT_force_v, Cor_ref_u, Cor_ref_v) if (.not.device_force_ref)
+  !$omp target update to(uhbt0, vhbt0) if (.not.device_force_ref .and. add_uh0)
+  !$omp target update to(Datu, Datv) if (.not.use_BT_cont .and. .not.device_Dat)
   if (.not.device_eta_rem) then
     !$omp target update to(bt_rem_u, bt_rem_v, eta_src)
     if (interp_eta_PF) then
@@ -2003,15 +1940,9 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
     else
       !$omp target update to(eta_PF)
     endif
-    if (integral_BT_cont) then
-      !$omp target update to(eta_IC)
-    endif
-    if (CS%linear_wave_drag) then
-      !$omp target update to(Rayleigh_u, Rayleigh_v)
-    endif
-    if (CS%dynamic_psurf) then
-      !$omp target update to(dyn_coef_eta)
-    endif
+    !$omp target update to(eta_IC) if (integral_BT_cont)
+    !$omp target update to(Rayleigh_u, Rayleigh_v) if (CS%linear_wave_drag)
+    !$omp target update to(dyn_coef_eta) if (CS%dynamic_psurf)
   endif
 
   if (CS%debug) then
@@ -2021,9 +1952,8 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
     else
       !$omp target update from(eta_PF)
     endif
-    if (.not.use_BT_cont) then
-      !$omp target update from(Datu, Datv)
-    endif
+    !$omp target update from(Datu, Datv) if (.not.use_BT_cont)
+    !$omp target update from(uhbt, vhbt)
     call uvchksum("BT [uv]hbt", uhbt, vhbt, CS%debug_BT_HI, haloshift=0, &
                   unscale=US%s_to_T*US%L_to_m**2*GV%H_to_m)
     call uvchksum("BT Initial [uv]bt", ubt, vbt, CS%debug_BT_HI, haloshift=0, unscale=US%L_T_to_m_s)
@@ -2162,9 +2092,7 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
   !$omp target enter data map(alloc: eta_sum, eta_wtd, ubt_wtd, vbt_wtd, &
   !$omp PFu_avg, PFv_avg, Coru_avg, Corv_avg, LDu_avg, LDv_avg, e_anom)
   !$omp target enter data map(to: eta_out, uhbtav, vhbtav, accel_layer_u, accel_layer_v)
-  if (find_etaav) then
-    !$omp target enter data map(to: etaav)
-  endif
+  !$omp target enter data map(to: etaav) if (find_etaav)
   call btstep_timeloop(eta, ubt, vbt, uhbt0, Datu, BTCL_u, vhbt0, Datv, BTCL_v, eta_IC, &
                 eta_PF_1, d_eta_PF, eta_src, dyn_coef_eta, uhbtav, vhbtav, u_accel_bt, v_accel_bt, &
                 f_4_u, f_4_v, bt_rem_u, bt_rem_v, &
@@ -2181,9 +2109,7 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
     do concurrent (j=js:je, i=is:ie)
       etaav(i,j) = eta_sum(i,j) * I_sum_wt_accel
     enddo
-    if (.not.device_etaav) then
-      !$omp target update from(etaav)
-    endif
+    !$omp target update from(etaav) if (.not.device_etaav)
   endif
   do concurrent (j=js-1:je+1, i=is-1:ie+1)
     e_anom(i,j) = 0.0
@@ -2284,9 +2210,7 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
 
   if (id_clock_calc_post > 0) call cpu_clock_end(id_clock_calc_post)
   if (id_clock_pass_post > 0) call cpu_clock_begin(id_clock_pass_post)
-  if (.not.device_averages) then
-    !$omp target update from(CS%ubtav, CS%vbtav, uhbtav, vhbtav)
-  endif
+  !$omp target update from(CS%ubtav, CS%vbtav, uhbtav, vhbtav) if (.not.device_averages)
   if (G%nonblocking_updates) then
     call complete_group_pass(CS%pass_e_anom, G%Domain)
     !$omp target update to(e_anom)
@@ -2338,43 +2262,19 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
   if (id_clock_calc_post > 0) call cpu_clock_end(id_clock_calc_post)
 
   ! Calculate diagnostic quantities.
-  if (CS%id_frhatu > 0 .or. CS%id_frhatu1 > 0 .or. associated(ADp%diag_hfrac_u)) then
-    !$omp target update from(CS%frhatu)
-  endif
-  if (CS%id_frhatv > 0 .or. CS%id_frhatv1 > 0 .or. associated(ADp%diag_hfrac_v)) then
-    !$omp target update from(CS%frhatv)
-  endif
+  !$omp target update from(CS%frhatu) if (CS%id_frhatu > 0 .or. CS%id_frhatu1 > 0 .or. associated(ADp%diag_hfrac_u))
+  !$omp target update from(CS%frhatv) if (CS%id_frhatv > 0 .or. CS%id_frhatv1 > 0 .or. associated(ADp%diag_hfrac_v))
   if (query_averaging_enabled(CS%diag)) then
-    if (CS%id_PFu_bt > 0 .or. associated(ADp%bt_pgf_u)) then
-      !$omp target update from(PFu_avg)
-    endif
-    if (CS%id_PFv_bt > 0 .or. associated(ADp%bt_pgf_v)) then
-      !$omp target update from(PFv_avg)
-    endif
-    if (CS%id_Coru_bt > 0 .or. associated(ADp%bt_cor_u)) then
-      !$omp target update from(Coru_avg)
-    endif
-    if (CS%id_Corv_bt > 0 .or. associated(ADp%bt_cor_v)) then
-      !$omp target update from(Corv_avg)
-    endif
-    if (CS%id_LDu_bt > 0 .or. associated(ADp%bt_lwd_u)) then
-      !$omp target update from(LDu_avg)
-    endif
-    if (CS%id_LDv_bt > 0 .or. associated(ADp%bt_lwd_v)) then
-      !$omp target update from(LDv_avg)
-    endif
-    if (CS%id_uaccel > 0) then
-      !$omp target update from(u_accel_bt)
-    endif
-    if (CS%id_vaccel > 0) then
-      !$omp target update from(v_accel_bt)
-    endif
-    if (CS%gradual_BT_ICs .or. CS%id_ubtdt > 0 .or. CS%id_ubt > 0) then
-      !$omp target update from(ubt_wtd)
-    endif
-    if (CS%gradual_BT_ICs .or. CS%id_vbtdt > 0 .or. CS%id_vbt > 0) then
-      !$omp target update from(vbt_wtd)
-    endif
+    !$omp target update from(PFu_avg) if (CS%id_PFu_bt > 0 .or. associated(ADp%bt_pgf_u))
+    !$omp target update from(PFv_avg) if (CS%id_PFv_bt > 0 .or. associated(ADp%bt_pgf_v))
+    !$omp target update from(Coru_avg) if (CS%id_Coru_bt > 0 .or. associated(ADp%bt_cor_u))
+    !$omp target update from(Corv_avg) if (CS%id_Corv_bt > 0 .or. associated(ADp%bt_cor_v))
+    !$omp target update from(LDu_avg) if (CS%id_LDu_bt > 0 .or. associated(ADp%bt_lwd_u))
+    !$omp target update from(LDv_avg) if (CS%id_LDv_bt > 0 .or. associated(ADp%bt_lwd_v))
+    !$omp target update from(u_accel_bt) if (CS%id_uaccel > 0)
+    !$omp target update from(v_accel_bt) if (CS%id_vaccel > 0)
+    !$omp target update from(ubt_wtd) if (CS%gradual_BT_ICs .or. CS%id_ubtdt > 0 .or. CS%id_ubt > 0)
+    !$omp target update from(vbt_wtd) if (CS%gradual_BT_ICs .or. CS%id_vbtdt > 0 .or. CS%id_vbt > 0)
 
     if (CS%gradual_BT_ICs) then
       do j=js,je ; do I=is-1,ie ; CS%ubt_IC(I,j) = ubt_wtd(I,j) ; enddo ; enddo
@@ -2433,18 +2333,10 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
     ! Copy decomposed barotropic accelerations to ADp
     !$omp target update from(pbce) if (associated(ADp%bt_pgf_u) .or. associated(ADp%bt_pgf_v))
     !$omp target update from(e_anom) if (associated(ADp%bt_pgf_u) .or. associated(ADp%bt_pgf_v))
-    if ((CS%id_gtote > 0) .or. associated(ADp%bt_pgf_u)) then
-      !$omp target update from(gtot_E)
-    endif
-    if ((CS%id_gtotw > 0) .or. associated(ADp%bt_pgf_u)) then
-      !$omp target update from(gtot_W)
-    endif
-    if ((CS%id_gtotn > 0) .or. associated(ADp%bt_pgf_v)) then
-      !$omp target update from(gtot_N)
-    endif
-    if ((CS%id_gtots > 0) .or. associated(ADp%bt_pgf_v)) then
-      !$omp target update from(gtot_S)
-    endif
+    !$omp target update from(gtot_E) if ((CS%id_gtote > 0) .or. associated(ADp%bt_pgf_u))
+    !$omp target update from(gtot_W) if ((CS%id_gtotw > 0) .or. associated(ADp%bt_pgf_u))
+    !$omp target update from(gtot_N) if ((CS%id_gtotn > 0) .or. associated(ADp%bt_pgf_v))
+    !$omp target update from(gtot_S) if ((CS%id_gtots > 0) .or. associated(ADp%bt_pgf_v))
     if (associated(ADp%bt_pgf_u)) then
       ! Note that CS%IdxCu is 0 at OBC points, so ADp%bt_pgf_u is zeroed out there.
       do k=1,nz ; do j=js,je ; do I=is-1,ie
@@ -2508,15 +2400,11 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
     if (CS%id_ubt > 0) call post_data(CS%id_ubt, ubt_wtd(IsdB:IedB,jsd:jed), CS%diag)
     if (CS%id_vbt > 0) call post_data(CS%id_vbt, vbt_wtd(isd:ied,JsdB:JedB), CS%diag)
     if (CS%id_ubtav > 0) then
-      if (device_averages) then
-        !$omp target update from(CS%ubtav)
-      endif
+      !$omp target update from(CS%ubtav) if (device_averages)
       call post_data(CS%id_ubtav, CS%ubtav, CS%diag)
     endif
     if (CS%id_vbtav > 0) then
-      if (device_averages) then
-        !$omp target update from(CS%vbtav)
-      endif
+      !$omp target update from(CS%vbtav) if (device_averages)
       call post_data(CS%id_vbtav, CS%vbtav, CS%diag)
     endif
     if (CS%id_visc_rem_u > 0) then
@@ -2530,16 +2418,12 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
 
     if (CS%id_frhatu > 0) call post_data(CS%id_frhatu, CS%frhatu, CS%diag)
     if (CS%id_uhbt > 0) then
-      if (device_averages) then
-        !$omp target update from(uhbtav)
-      endif
+      !$omp target update from(uhbtav) if (device_averages)
       call post_data(CS%id_uhbt, uhbtav, CS%diag)
     endif
     if (CS%id_frhatv > 0) call post_data(CS%id_frhatv, CS%frhatv, CS%diag)
     if (CS%id_vhbt > 0) then
-      if (device_averages) then
-        !$omp target update from(vhbtav)
-      endif
+      !$omp target update from(vhbtav) if (device_averages)
       call post_data(CS%id_vhbt, vhbtav, CS%diag)
     endif
     if (CS%id_uhbt0 > 0) then
@@ -2567,20 +2451,18 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
 
     if (use_BT_cont) then
       ! Fit fields stay resident except when these host diagnostics actually consume them.
-      if ((CS%id_BTC_FA_u_EE > 0) .or. (CS%id_BTC_FA_u_E0 > 0) .or. &
+      need_BT_cont_u_diags = (CS%id_BTC_FA_u_EE > 0) .or. (CS%id_BTC_FA_u_E0 > 0) .or. &
           (CS%id_BTC_FA_u_W0 > 0) .or. (CS%id_BTC_FA_u_WW > 0) .or. &
           (CS%id_BTC_uBT_EE > 0) .or. (CS%id_BTC_uBT_WW > 0) .or. &
-          (CS%id_BTC_FA_u_rat0 > 0) .or. (CS%id_BTC_FA_h_rat0 > 0)) then
-        !$omp target update from(BT_cont%FA_u_EE, BT_cont%FA_u_E0, BT_cont%FA_u_W0, BT_cont%FA_u_WW, &
-        !$omp BT_cont%uBT_EE, BT_cont%uBT_WW)
-      endif
-      if ((CS%id_BTC_FA_v_NN > 0) .or. (CS%id_BTC_FA_v_N0 > 0) .or. &
+          (CS%id_BTC_FA_u_rat0 > 0) .or. (CS%id_BTC_FA_h_rat0 > 0)
+      !$omp target update from(BT_cont%FA_u_EE, BT_cont%FA_u_E0, BT_cont%FA_u_W0, BT_cont%FA_u_WW, &
+      !$omp BT_cont%uBT_EE, BT_cont%uBT_WW) if (need_BT_cont_u_diags)
+      need_BT_cont_v_diags = (CS%id_BTC_FA_v_NN > 0) .or. (CS%id_BTC_FA_v_N0 > 0) .or. &
           (CS%id_BTC_FA_v_S0 > 0) .or. (CS%id_BTC_FA_v_SS > 0) .or. &
           (CS%id_BTC_vBT_NN > 0) .or. (CS%id_BTC_vBT_SS > 0) .or. &
-          (CS%id_BTC_FA_v_rat0 > 0) .or. (CS%id_BTC_FA_h_rat0 > 0)) then
-        !$omp target update from(BT_cont%FA_v_NN, BT_cont%FA_v_N0, BT_cont%FA_v_S0, BT_cont%FA_v_SS, &
-        !$omp BT_cont%vBT_NN, BT_cont%vBT_SS)
-      endif
+          (CS%id_BTC_FA_v_rat0 > 0) .or. (CS%id_BTC_FA_h_rat0 > 0)
+      !$omp target update from(BT_cont%FA_v_NN, BT_cont%FA_v_N0, BT_cont%FA_v_S0, BT_cont%FA_v_SS, &
+      !$omp BT_cont%vBT_NN, BT_cont%vBT_SS) if (need_BT_cont_v_diags)
       if (CS%id_BTC_FA_u_EE > 0) call post_data(CS%id_BTC_FA_u_EE, BT_cont%FA_u_EE, CS%diag)
       if (CS%id_BTC_FA_u_E0 > 0) call post_data(CS%id_BTC_FA_u_E0, BT_cont%FA_u_E0, CS%diag)
       if (CS%id_BTC_FA_u_W0 > 0) call post_data(CS%id_BTC_FA_u_W0, BT_cont%FA_u_W0, CS%diag)
@@ -2702,19 +2584,13 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
     if (find_etaav) call complete_group_pass(CS%pass_etaav, G%Domain)
     call complete_group_pass(CS%pass_ubta_uhbta, G%Domain)
   endif
-  if (.not.device_averages) then
-    !$omp target update to(CS%ubtav, CS%vbtav, uhbtav, vhbtav)
-  endif
-  if (find_etaav .and. .not.device_etaav) then
-    !$omp target update to(etaav)
-  endif
+  !$omp target update to(CS%ubtav, CS%vbtav, uhbtav, vhbtav) if (.not.device_averages)
+  !$omp target update to(etaav) if (find_etaav .and. .not.device_etaav)
 
   deallocate(wt_vel, wt_eta, wt_trans, wt_accel, wt_accel2)
   !$omp target exit data map(release: eta, eta_PF, eta_IC, eta_PF_1, d_eta_PF, dyn_coef_eta)
   !$omp target exit data map(release: eta_src)
-  if (CS%linear_wave_drag) then
-    !$omp target exit data map(release: Rayleigh_u, Rayleigh_v)
-  endif
+  !$omp target exit data map(release: Rayleigh_u, Rayleigh_v) if (CS%linear_wave_drag)
   !$omp target exit data map(release: u_accel_bt, v_accel_bt)
   !$omp target exit data map(release: ubt, vbt, Cor_ref_u, Cor_ref_v)
   !$omp target exit data map(release: uhbt, vhbt, uhbt0, vhbt0)
@@ -2724,9 +2600,7 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
   !$omp target exit data map(from: eta_out)
   ! Publish only for callers without an enclosing output mapping.
   !$omp target exit data map(from: uhbtav, vhbtav, accel_layer_u, accel_layer_v)
-  if (find_etaav) then
-    !$omp target exit data map(from: etaav)
-  endif
+  !$omp target exit data map(from: etaav) if (find_etaav)
   !$omp target exit data map(release: q, DCor_u, DCor_v, f_4_u, f_4_v)
   !$omp target exit data map(release: wt_u, wt_v, Iwt_u_tot, Iwt_v_tot, ubt_Cor, vbt_Cor)
   !$omp target exit data map(release: gtot_E, gtot_W, gtot_N, gtot_S, BT_force_u, BT_force_v)
@@ -3119,25 +2993,15 @@ subroutine btstep_timeloop(eta, ubt, vbt, uhbt0, Datu, BTCL_u, vhbt0, Datv, BTCL
     ! Update the range of valid points, either by doing a halo update or by marching inward.
     if ((iev - stencil < ie) .or. (jev - stencil < je)) then
       if (id_clock_calc > 0) call cpu_clock_end(id_clock_calc)
-      if (.not.device_loop_halos) then
-        !$omp target update from(eta, ubt, vbt)
-        if (integral_BT_cont) then
-          !$omp target update from(ubt_int, vbt_int)
-          if (CS%integral_OBCs) then
-            !$omp target update from(uhbt_int, vhbt_int)
-          endif
-        endif
-      endif
+      !$omp target update from(eta, ubt, vbt) if (.not.device_loop_halos)
+      !$omp target update from(ubt_int, vbt_int) if (.not.device_loop_halos .and. integral_BT_cont)
+      !$omp target update from(uhbt_int, vhbt_int) &
+      !$omp   if (.not.device_loop_halos .and. integral_BT_cont .and. CS%integral_OBCs)
       call do_group_pass(CS%pass_eta_ubt, CS%BT_Domain, clock=id_clock_pass_step)
-      if (.not.device_loop_halos) then
-        !$omp target update to(eta, ubt, vbt)
-        if (integral_BT_cont) then
-          !$omp target update to(ubt_int, vbt_int)
-          if (CS%integral_OBCs) then
-            !$omp target update to(uhbt_int, vhbt_int)
-          endif
-        endif
-      endif
+      !$omp target update to(eta, ubt, vbt) if (.not.device_loop_halos)
+      !$omp target update to(ubt_int, vbt_int) if (.not.device_loop_halos .and. integral_BT_cont)
+      !$omp target update to(uhbt_int, vhbt_int) &
+      !$omp   if (.not.device_loop_halos .and. integral_BT_cont .and. CS%integral_OBCs)
       isv = isvf ; iev = ievf ; jsv = jsvf ; jev = jevf
       if (id_clock_calc > 0) call cpu_clock_begin(id_clock_calc)
     else
@@ -3169,12 +3033,8 @@ subroutine btstep_timeloop(eta, ubt, vbt, uhbt0, Datu, BTCL_u, vhbt0, Datv, BTCL
       if ((n>1) .and. (mod(n-1,CS%Nonlin_cont_update_period) == 0)) then
         call find_face_areas(Datu, Datv, G, GV, US, CS, MS, 1+iev-ie, eta)
         ! Only the host velocity OBCs need the updated face areas.
-        if (CS%BT_OBC%u_OBCs_on_PE) then
-          !$omp target update from(Datu)
-        endif
-        if (CS%BT_OBC%v_OBCs_on_PE) then
-          !$omp target update from(Datv)
-        endif
+        !$omp target update from(Datu) if (CS%BT_OBC%u_OBCs_on_PE)
+        !$omp target update from(Datv) if (CS%BT_OBC%v_OBCs_on_PE)
       endif
     endif
 
@@ -3297,10 +3157,9 @@ subroutine btstep_timeloop(eta, ubt, vbt, uhbt0, Datu, BTCL_u, vhbt0, Datv, BTCL
     ! This might need to be moved outside of the OMP do loop directives.
     if (CS%debug_bt) then
       write(mesg,'("BT vel update ",I0)') n
-      !$omp target update from(PFu, PFv, Cor_u, Cor_v, ubt, vbt, ubt_trans, vbt_trans, uhbt, vhbt)
-      if (integral_BT_cont) then
-        !$omp target update from(uhbt_int, vhbt_int)
-      endif
+      !$omp target update from(PFu, PFv, Cor_u, Cor_v, BT_rem_u, BT_rem_v, &
+      !$omp   ubt, vbt, ubt_trans, vbt_trans, uhbt, vhbt)
+      !$omp target update from(uhbt_int, vhbt_int) if (integral_BT_cont)
       debug_halo = 0 ; if  (CS%debug_wide_halos) debug_halo = iev - ie
       call uvchksum(trim(mesg)//" PF[uv]", PFu, PFv, CS%debug_BT_HI, haloshift=debug_halo, &
                     symmetric=.true., unscale=US%L_T_to_m_s*US%s_to_T)
@@ -3308,6 +3167,7 @@ subroutine btstep_timeloop(eta, ubt, vbt, uhbt0, Datu, BTCL_u, vhbt0, Datv, BTCL
                     symmetric=.true., unscale=US%L_T_to_m_s*US%s_to_T)
       call uvchksum(trim(mesg)//" BT_force_[uv]", BT_force_u, BT_force_v, CS%debug_BT_HI, haloshift=debug_halo, &
                     symmetric=.true., unscale=US%L_T_to_m_s*US%s_to_T)
+      !$omp target update from(BT_rem_u, BT_rem_v)
       call uvchksum(trim(mesg)//" BT_rem_[uv]", BT_rem_u, BT_rem_v, CS%debug_BT_HI, haloshift=debug_halo, &
                     symmetric=.true., scalar_pair=.true.)
       call uvchksum(trim(mesg)//" [uv]bt", ubt, vbt, CS%debug_BT_HI, haloshift=debug_halo, &
@@ -3324,30 +3184,22 @@ subroutine btstep_timeloop(eta, ubt, vbt, uhbt0, Datu, BTCL_u, vhbt0, Datv, BTCL
     ! Apply open boundary condition considerations to revise the updated velocities and transports.
     if (CS%BT_OBC%u_OBCs_on_PE) then
       !$omp target update from(ubt, uhbt, ubt_trans, eta, ubt_prev)
-      if (integral_BT_cont) then
-        !$omp target update from(ubt_int, ubt_int_prev, uhbt_int, uhbt_int_prev)
-      endif
+      !$omp target update from(ubt_int, ubt_int_prev, uhbt_int, uhbt_int_prev) if (integral_BT_cont)
       call apply_u_velocity_OBCs(ubt, uhbt, ubt_trans, eta, SpV_col_avg, ubt_prev, BT_OBC, &
              G, MS, GV, US, CS, iev-ie, dtbt, CS%bebt, use_BT_cont, integral_BT_cont, n*dtbt, &
              Datu, BTCL_u, uhbt0, ubt_int, ubt_int_prev, uhbt_int, uhbt_int_prev)
       !$omp target update to(ubt, uhbt, ubt_trans)
-      if (integral_BT_cont) then
-        !$omp target update to(ubt_int, uhbt_int)
-      endif
+      !$omp target update to(ubt_int, uhbt_int) if (integral_BT_cont)
     endif
 
     if (CS%BT_OBC%v_OBCs_on_PE) then
       !$omp target update from(vbt, vhbt, vbt_trans, eta, vbt_prev)
-      if (integral_BT_cont) then
-        !$omp target update from(vbt_int, vbt_int_prev, vhbt_int, vhbt_int_prev)
-      endif
+      !$omp target update from(vbt_int, vbt_int_prev, vhbt_int, vhbt_int_prev) if (integral_BT_cont)
       call apply_v_velocity_OBCs(vbt, vhbt, vbt_trans, eta, SpV_col_avg, vbt_prev, BT_OBC, &
              G, MS, GV, US, CS, iev-ie, dtbt, CS%bebt, use_BT_cont, integral_BT_cont, n*dtbt, &
              Datv, BTCL_v, vhbt0, vbt_int, vbt_int_prev, vhbt_int, vhbt_int_prev)
       !$omp target update to(vbt, vhbt, vbt_trans)
-      if (integral_BT_cont) then
-        !$omp target update to(vbt_int, vhbt_int)
-      endif
+      !$omp target update to(vbt_int, vhbt_int) if (integral_BT_cont)
     endif
 
     ! Contribute to the running sums of the transports and velocities.
@@ -3365,9 +3217,7 @@ subroutine btstep_timeloop(eta, ubt, vbt, uhbt0, Datu, BTCL_u, vhbt0, Datv, BTCL
 
     if (CS%debug_bt) then
       !$omp target update from(uhbt, vhbt)
-      if (integral_BT_cont) then
-        !$omp target update from(uhbt_int, vhbt_int)
-      endif
+      !$omp target update from(uhbt_int, vhbt_int) if (integral_BT_cont)
       call uvchksum("BT [uv]hbt just after OBC", uhbt, vhbt, CS%debug_BT_HI, haloshift=debug_halo, &
                     symmetric=.true., unscale=US%s_to_T*US%L_to_m**2*GV%H_to_m)
       if (integral_BT_cont) &
@@ -5756,20 +5606,13 @@ subroutine set_local_BT_cont_types(BT_cont, BTCL_u, BTCL_v, G, US, MS, BT_Domain
   device_FA = group_pass_uses_device(BT_cont%pass_FA_uv)
 !--- end setup for group halo update
   ! Do halo updates on BT_cont.
-  if (.not.device_polarity) then
-    !$omp target update from(u_polarity, v_polarity, uBT_EE, vBT_NN, uBT_WW, vBT_SS)
-  endif
+  !$omp target update from(u_polarity, v_polarity, uBT_EE, vBT_NN, uBT_WW, vBT_SS) if (.not.device_polarity)
   call do_group_pass(BT_cont%pass_polarity_BT, BT_Domain)
-  if (.not.device_polarity) then
-    !$omp target update to(u_polarity, v_polarity, uBT_EE, vBT_NN, uBT_WW, vBT_SS)
-  endif
-  if (.not.device_FA) then
-    !$omp target update from(FA_u_EE, FA_v_NN, FA_u_E0, FA_v_N0, FA_u_W0, FA_v_S0, FA_u_WW, FA_v_SS)
-  endif
+  !$omp target update to(u_polarity, v_polarity, uBT_EE, vBT_NN, uBT_WW, vBT_SS) if (.not.device_polarity)
+  !$omp target update from(FA_u_EE, FA_v_NN, FA_u_E0, FA_v_N0, FA_u_W0, FA_v_S0, FA_u_WW, FA_v_SS) if &
+  !$omp   (.not.device_FA)
   call do_group_pass(BT_cont%pass_FA_uv, BT_Domain)
-  if (.not.device_FA) then
-    !$omp target update to(FA_u_EE, FA_v_NN, FA_u_E0, FA_v_N0, FA_u_W0, FA_v_S0, FA_u_WW, FA_v_SS)
-  endif
+  !$omp target update to(FA_u_EE, FA_v_NN, FA_u_E0, FA_v_N0, FA_u_W0, FA_v_S0, FA_u_WW, FA_v_SS) if (.not.device_FA)
   if (id_clock_pass_pre > 0) call cpu_clock_end(id_clock_pass_pre)
   if (id_clock_calc_pre > 0) call cpu_clock_begin(id_clock_calc_pre)
 
@@ -7163,17 +7006,11 @@ subroutine barotropic_init(u, v, h, Time, G, GV, US, param_file, diag, CS, &
   !$omp target enter data map(to: CS%OBCmask_u, CS%OBCmask_v)
   !$omp target enter data map(to: CS%IareaT_OBCmask, CS%ubtav, CS%vbtav)
   !$omp target enter data map(to: CS%eta_cor, CS%IareaT)
-  if (allocated(CS%eta_cor_bound)) then
-    !$omp target enter data map(to: CS%eta_cor_bound)
-  endif
+  !$omp target enter data map(to: CS%eta_cor_bound) if (allocated(CS%eta_cor_bound))
   !$omp target enter data map(to: CS%IDatu, CS%IDatv)
   !$omp target enter data map(to: CS%ua_polarity, CS%va_polarity)
-  if (CS%linear_wave_drag) then
-    !$omp target enter data map(to: CS%lin_drag_u, CS%lin_drag_v)
-  endif
-  if (CS%linearized_BT_PV) then
-    !$omp target enter data map(to: CS%q_D, CS%D_u_Cor, CS%D_v_Cor)
-  endif
+  !$omp target enter data map(to: CS%lin_drag_u, CS%lin_drag_v) if (CS%linear_wave_drag)
+  !$omp target enter data map(to: CS%q_D, CS%D_u_Cor, CS%D_v_Cor) if (CS%linearized_BT_PV)
 
 end subroutine barotropic_init
 
@@ -7210,17 +7047,11 @@ subroutine barotropic_end(CS)
   !$omp target exit data map(release: CS%frhatu, CS%frhatv)
   !$omp target exit data map(release: CS%IareaT_OBCmask, CS%ubtav, CS%vbtav)
   !$omp target exit data map(release: CS%eta_cor, CS%IareaT)
-  if (allocated(CS%eta_cor_bound)) then
-    !$omp target exit data map(release: CS%eta_cor_bound)
-  endif
+  !$omp target exit data map(release: CS%eta_cor_bound) if (allocated(CS%eta_cor_bound))
   !$omp target exit data map(release: CS%IDatu, CS%IDatv, CS%bathyT, CS%dy_Cu, CS%dx_Cv)
   !$omp target exit data map(release: CS%ua_polarity, CS%va_polarity)
-  if (allocated(CS%lin_drag_u)) then
-    !$omp target exit data map(release: CS%lin_drag_u, CS%lin_drag_v)
-  endif
-  if (allocated(CS%q_D)) then
-    !$omp target exit data map(release: CS%q_D, CS%D_u_Cor, CS%D_v_Cor)
-  endif
+  !$omp target exit data map(release: CS%lin_drag_u, CS%lin_drag_v) if (allocated(CS%lin_drag_u))
+  !$omp target exit data map(release: CS%q_D, CS%D_u_Cor, CS%D_v_Cor) if (allocated(CS%q_D))
 
   call destroy_BT_OBC(CS%BT_OBC)
 

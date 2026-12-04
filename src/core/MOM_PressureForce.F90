@@ -74,9 +74,7 @@ subroutine PressureForce(h, tv, PFu, PFv, G, GV, US, CS, ALE_CSp, ADp, p_atm, pb
         !$omp target enter data map(to: eta)
       endif
       if (present(pbce)) then
-        if (.not.associated(tv%eqn_of_state)) then
-          !$omp target enter data map(to: pbce)
-        endif
+        !$omp target enter data map(to: pbce) if (.not.associated(tv%eqn_of_state))
       endif
       call PressureForce_FV_Bouss(h, tv, PFu, PFv, G, GV, US, CS%PressureForce_FV, &
                                    ALE_CSp, ADp, p_atm, pbce, eta)
@@ -86,9 +84,7 @@ subroutine PressureForce(h, tv, PFu, PFv, G, GV, US, CS, ALE_CSp, ADp, p_atm, pb
         !$omp target exit data map(from: eta)
       endif
       if (present(pbce)) then
-        if (.not.associated(tv%eqn_of_state)) then
-          !$omp target exit data map(from: pbce)
-        endif
+        !$omp target exit data map(from: pbce) if (.not.associated(tv%eqn_of_state))
       endif
       !$omp end target data
     else

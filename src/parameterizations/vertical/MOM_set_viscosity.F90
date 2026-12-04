@@ -2264,9 +2264,8 @@ subroutine set_viscous_ML(u, v, h, tv, forces, visc, dt, G, GV, US, CS)
   !$omp if (associated(forces%tau_mag) .and. (.not.associated(forces%ustar) .or. .not.GV%Boussinesq))
   ! Retain the child mapping, but upload it only on the tau_mag branch.
   !$omp target enter data map(alloc: tv%SpV_avg) if (allocated(tv%SpV_avg))
-  if (.not.(associated(forces%ustar) .and. (GV%Boussinesq .or. .not.associated(forces%tau_mag)))) then
-    !$omp target update to(tv%SpV_avg) if (allocated(tv%SpV_avg))
-  endif
+  !$omp target update to(tv%SpV_avg) if (allocated(tv%SpV_avg) .and. &
+  !$omp   .not.(associated(forces%ustar) .and. (GV%Boussinesq .or. .not.associated(forces%tau_mag))))
 
   !$omp target update to(U_star_2d)
   call find_ustar(forces, tv, U_star_2d, G, GV, US, halo=1, H_T_units=.true.)
@@ -2899,24 +2898,12 @@ subroutine set_viscous_ML(u, v, h, tv, forces, visc, dt, G, GV, US, CS)
   enddo ! J-loop at v-points
 
   ! Keep the host ML/shelf producers coherent with their device consumers.
-  if (allocated(visc%nkml_visc_u)) then
-    !$omp target update to(visc%nkml_visc_u)
-  endif
-  if (allocated(visc%nkml_visc_v)) then
-    !$omp target update to(visc%nkml_visc_v)
-  endif
-  if (allocated(visc%tbl_thick_shelf_u)) then
-    !$omp target update to(visc%tbl_thick_shelf_u)
-  endif
-  if (allocated(visc%tbl_thick_shelf_v)) then
-    !$omp target update to(visc%tbl_thick_shelf_v)
-  endif
-  if (allocated(visc%Kv_tbl_shelf_u)) then
-    !$omp target update to(visc%Kv_tbl_shelf_u)
-  endif
-  if (allocated(visc%Kv_tbl_shelf_v)) then
-    !$omp target update to(visc%Kv_tbl_shelf_v)
-  endif
+  !$omp target update to(visc%nkml_visc_u) if (allocated(visc%nkml_visc_u))
+  !$omp target update to(visc%nkml_visc_v) if (allocated(visc%nkml_visc_v))
+  !$omp target update to(visc%tbl_thick_shelf_u) if (allocated(visc%tbl_thick_shelf_u))
+  !$omp target update to(visc%tbl_thick_shelf_v) if (allocated(visc%tbl_thick_shelf_v))
+  !$omp target update to(visc%Kv_tbl_shelf_u) if (allocated(visc%Kv_tbl_shelf_u))
+  !$omp target update to(visc%Kv_tbl_shelf_v) if (allocated(visc%Kv_tbl_shelf_v))
 
   if (CS%debug) then
     if (allocated(visc%nkml_visc_u) .and. allocated(visc%nkml_visc_v)) &
@@ -3521,42 +3508,18 @@ subroutine set_visc_init(Time, G, GV, US, param_file, diag, visc, CS, restart_CS
   ! MOM owns the separately allocated container.  Attach components only after
   ! restart values, pointer associations and the initial halo passes are ready.
   !$omp target update to(visc)
-  if (associated(visc%Kv_shear)) then
-    !$omp target enter data map(to: visc%Kv_shear)
-  endif
-  if (associated(visc%Kv_shear_Bu)) then
-    !$omp target enter data map(to: visc%Kv_shear_Bu)
-  endif
-  if (allocated(visc%bbl_thick_u)) then
-    !$omp target enter data map(to: visc%bbl_thick_u)
-  endif
-  if (allocated(visc%bbl_thick_v)) then
-    !$omp target enter data map(to: visc%bbl_thick_v)
-  endif
-  if (allocated(visc%Kv_bbl_u)) then
-    !$omp target enter data map(to: visc%Kv_bbl_u)
-  endif
-  if (allocated(visc%Kv_bbl_v)) then
-    !$omp target enter data map(to: visc%Kv_bbl_v)
-  endif
-  if (allocated(visc%Ray_u)) then
-    !$omp target enter data map(to: visc%Ray_u)
-  endif
-  if (allocated(visc%Ray_v)) then
-    !$omp target enter data map(to: visc%Ray_v)
-  endif
-  if (allocated(visc%nkml_visc_u)) then
-    !$omp target enter data map(to: visc%nkml_visc_u)
-  endif
-  if (allocated(visc%nkml_visc_v)) then
-    !$omp target enter data map(to: visc%nkml_visc_v)
-  endif
-  if (allocated(visc%taux_shelf)) then
-    !$omp target enter data map(to: visc%taux_shelf)
-  endif
-  if (allocated(visc%tauy_shelf)) then
-    !$omp target enter data map(to: visc%tauy_shelf)
-  endif
+  !$omp target enter data map(to: visc%Kv_shear) if (associated(visc%Kv_shear))
+  !$omp target enter data map(to: visc%Kv_shear_Bu) if (associated(visc%Kv_shear_Bu))
+  !$omp target enter data map(to: visc%bbl_thick_u) if (allocated(visc%bbl_thick_u))
+  !$omp target enter data map(to: visc%bbl_thick_v) if (allocated(visc%bbl_thick_v))
+  !$omp target enter data map(to: visc%Kv_bbl_u) if (allocated(visc%Kv_bbl_u))
+  !$omp target enter data map(to: visc%Kv_bbl_v) if (allocated(visc%Kv_bbl_v))
+  !$omp target enter data map(to: visc%Ray_u) if (allocated(visc%Ray_u))
+  !$omp target enter data map(to: visc%Ray_v) if (allocated(visc%Ray_v))
+  !$omp target enter data map(to: visc%nkml_visc_u) if (allocated(visc%nkml_visc_u))
+  !$omp target enter data map(to: visc%nkml_visc_v) if (allocated(visc%nkml_visc_v))
+  !$omp target enter data map(to: visc%taux_shelf) if (allocated(visc%taux_shelf))
+  !$omp target enter data map(to: visc%tauy_shelf) if (allocated(visc%tauy_shelf))
 end subroutine set_visc_init
 
 !> This subroutine dellocates any memory in the set_visc control structure.
@@ -3566,54 +3529,22 @@ subroutine set_visc_end(visc, CS)
   type(set_visc_CS),   intent(inout) :: CS   !< The control structure returned by a previous
                                              !! call to set_visc_init.
 
-  if (allocated(visc%bbl_thick_u)) then
-    !$omp target exit data map(release: visc%bbl_thick_u)
-  endif
-  if (allocated(visc%bbl_thick_v)) then
-    !$omp target exit data map(release: visc%bbl_thick_v)
-  endif
-  if (allocated(visc%Kv_bbl_u)) then
-    !$omp target exit data map(release: visc%Kv_bbl_u)
-  endif
-  if (allocated(visc%Kv_bbl_v)) then
-    !$omp target exit data map(release: visc%Kv_bbl_v)
-  endif
-  if (allocated(visc%Ray_u)) then
-    !$omp target exit data map(release: visc%Ray_u)
-  endif
-  if (allocated(visc%Ray_v)) then
-    !$omp target exit data map(release: visc%Ray_v)
-  endif
-  if (allocated(visc%nkml_visc_u)) then
-    !$omp target exit data map(release: visc%nkml_visc_u)
-  endif
-  if (allocated(visc%nkml_visc_v)) then
-    !$omp target exit data map(release: visc%nkml_visc_v)
-  endif
-  if (associated(visc%Kv_shear)) then
-    !$omp target exit data map(release: visc%Kv_shear)
-  endif
-  if (associated(visc%Kv_shear_Bu)) then
-    !$omp target exit data map(release: visc%Kv_shear_Bu)
-  endif
-  if (allocated(visc%taux_shelf)) then
-    !$omp target exit data map(release: visc%taux_shelf)
-  endif
-  if (allocated(visc%tauy_shelf)) then
-    !$omp target exit data map(release: visc%tauy_shelf)
-  endif
-  if (allocated(visc%tbl_thick_shelf_u)) then
-    !$omp target exit data map(release: visc%tbl_thick_shelf_u)
-  endif
-  if (allocated(visc%tbl_thick_shelf_v)) then
-    !$omp target exit data map(release: visc%tbl_thick_shelf_v)
-  endif
-  if (allocated(visc%Kv_tbl_shelf_u)) then
-    !$omp target exit data map(release: visc%Kv_tbl_shelf_u)
-  endif
-  if (allocated(visc%Kv_tbl_shelf_v)) then
-    !$omp target exit data map(release: visc%Kv_tbl_shelf_v)
-  endif
+  !$omp target exit data map(release: visc%bbl_thick_u) if (allocated(visc%bbl_thick_u))
+  !$omp target exit data map(release: visc%bbl_thick_v) if (allocated(visc%bbl_thick_v))
+  !$omp target exit data map(release: visc%Kv_bbl_u) if (allocated(visc%Kv_bbl_u))
+  !$omp target exit data map(release: visc%Kv_bbl_v) if (allocated(visc%Kv_bbl_v))
+  !$omp target exit data map(release: visc%Ray_u) if (allocated(visc%Ray_u))
+  !$omp target exit data map(release: visc%Ray_v) if (allocated(visc%Ray_v))
+  !$omp target exit data map(release: visc%nkml_visc_u) if (allocated(visc%nkml_visc_u))
+  !$omp target exit data map(release: visc%nkml_visc_v) if (allocated(visc%nkml_visc_v))
+  !$omp target exit data map(release: visc%Kv_shear) if (associated(visc%Kv_shear))
+  !$omp target exit data map(release: visc%Kv_shear_Bu) if (associated(visc%Kv_shear_Bu))
+  !$omp target exit data map(release: visc%taux_shelf) if (allocated(visc%taux_shelf))
+  !$omp target exit data map(release: visc%tauy_shelf) if (allocated(visc%tauy_shelf))
+  !$omp target exit data map(release: visc%tbl_thick_shelf_u) if (allocated(visc%tbl_thick_shelf_u))
+  !$omp target exit data map(release: visc%tbl_thick_shelf_v) if (allocated(visc%tbl_thick_shelf_v))
+  !$omp target exit data map(release: visc%Kv_tbl_shelf_u) if (allocated(visc%Kv_tbl_shelf_u))
+  !$omp target exit data map(release: visc%Kv_tbl_shelf_v) if (allocated(visc%Kv_tbl_shelf_v))
 
   if (allocated(visc%bbl_thick_u)) deallocate(visc%bbl_thick_u)
   if (allocated(visc%bbl_thick_v)) deallocate(visc%bbl_thick_v)

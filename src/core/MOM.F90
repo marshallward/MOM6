@@ -867,9 +867,7 @@ subroutine step_MOM(forces_in, fluxes_in, sfc_state, Time_start, time_int_in, CS
       !$omp target enter data map(to: forces%tau_mag) if (use_forcing_tau_mag)
 
       !$omp target enter data map(alloc: CS%tv%SpV_avg) if (allocated(CS%tv%SpV_avg))
-      if (.not. use_forcing_ustar) then
-        !$omp target update to(CS%tv%SpV_avg) if (allocated(CS%tv%SpV_avg))
-      endif
+      !$omp target update to(CS%tv%SpV_avg) if (.not. use_forcing_ustar .and. allocated(CS%tv%SpV_avg))
 
       ! Preserve output storage outside the requested halo.
       !$omp target update to(U_star)
@@ -909,14 +907,11 @@ subroutine step_MOM(forces_in, fluxes_in, sfc_state, Time_start, time_int_in, CS
   call cpu_clock_end(id_clock_other)
 
   if (do_dyn) then
-    ! Own mechanical forcing through all ocean substeps in this forcing interval.
-    ! Rotation, homogenization and the host forcing halo exchange are complete.
-    ! find_ustar reads one of ustar/tau_mag, not both. Preserve the supplied
-    ! values (including gustiness), but upload only its selected input.
     !$omp target enter data map(to: forces)
+
     !$omp target enter data map(alloc: forces%taux, forces%tauy)
-    ! Refresh incoming values even if the stress storage already has a mapping.
     !$omp target update to(forces%taux, forces%tauy)
+
     !$omp target enter data map(to: forces%ustar) if (use_forcing_ustar)
     !$omp target enter data map(to: forces%tau_mag) if (use_forcing_tau_mag)
     if (CS%interp_p_surf) then
@@ -1238,9 +1233,7 @@ subroutine step_MOM(forces_in, fluxes_in, sfc_state, Time_start, time_int_in, CS
     if (showCallTree) call callTree_waypoint("Done with end cycle diagnostics (step_MOM)")
   endif
 
-  if (CS%time_in_cycle > 0.0) then
-    !$omp target exit data map(release: ssh, CS%ave_ssh_ibc)
-  endif
+  !$omp target exit data map(release: ssh, CS%ave_ssh_ibc) if (CS%time_in_cycle > 0.0)
 
   ! Accumulate the surface fluxes for assessing conservation
   if (do_thermo .and. fluxes%fluxes_used) &
@@ -1423,8 +1416,8 @@ subroutine step_MOM_dynamics(forces, p_surf_begin, p_surf_end, dt, dt_tr_adv, &
 
   if (CS%do_dynamics) then
     !$omp target enter data map(alloc: CS%tv)
+    !$omp target update to(CS%tv)
   endif
-  !$omp target update to(CS%tv) if (CS%do_dynamics)
   !$omp target enter data map(alloc: CS%tv%SpV_avg) if (CS%do_dynamics .and. allocated(CS%tv%SpV_avg))
   !$omp target update to(CS%tv%SpV_avg) if (CS%do_dynamics .and. allocated(CS%tv%SpV_avg))
 
@@ -2248,10 +2241,8 @@ subroutine post_diabatic_halo_updates(CS, G, GV, US, u, v, h, tv)
     call create_group_pass(pass_uv_h_device, h, G%Domain, halo=dynamics_stencil)
     device_halos = group_pass_uses_device(pass_uv_h_device)
     if (device_halos) call do_group_pass(pass_uv_h_device, G%Domain, clock=id_clock_pass)
-    if (.not.device_halos) then
-      ! A backend without device halo support must exchange current host values.
-      !$omp target update from(u, v, h)
-    endif
+    ! A backend without device halo support must exchange current host values.
+    !$omp target update from(u, v, h) if (.not.device_halos)
   endif
 
   if (.not.device_halos) &
@@ -4162,24 +4153,12 @@ subroutine initialize_MOM(Time, Time_init, param_file, dirs, CS, &
   ! All modules have now associated their diagnostic fields.  The borrowed
   ! timestepper aliases refer to this separately allocated owner.
   !$omp target enter data map(to: CS%AD)
-  if (associated(CS%AD%du_dt_visc)) then
-    !$omp target enter data map(to: CS%AD%du_dt_visc)
-  endif
-  if (associated(CS%AD%dv_dt_visc)) then
-    !$omp target enter data map(to: CS%AD%dv_dt_visc)
-  endif
-  if (associated(CS%AD%du_dt_visc_gl90)) then
-    !$omp target enter data map(to: CS%AD%du_dt_visc_gl90)
-  endif
-  if (associated(CS%AD%dv_dt_visc_gl90)) then
-    !$omp target enter data map(to: CS%AD%dv_dt_visc_gl90)
-  endif
-  if (associated(CS%AD%du_dt_str)) then
-    !$omp target enter data map(to: CS%AD%du_dt_str)
-  endif
-  if (associated(CS%AD%dv_dt_str)) then
-    !$omp target enter data map(to: CS%AD%dv_dt_str)
-  endif
+  !$omp target enter data map(to: CS%AD%du_dt_visc) if (associated(CS%AD%du_dt_visc))
+  !$omp target enter data map(to: CS%AD%dv_dt_visc) if (associated(CS%AD%dv_dt_visc))
+  !$omp target enter data map(to: CS%AD%du_dt_visc_gl90) if (associated(CS%AD%du_dt_visc_gl90))
+  !$omp target enter data map(to: CS%AD%dv_dt_visc_gl90) if (associated(CS%AD%dv_dt_visc_gl90))
+  !$omp target enter data map(to: CS%AD%du_dt_str) if (associated(CS%AD%du_dt_str))
+  !$omp target enter data map(to: CS%AD%dv_dt_str) if (associated(CS%AD%dv_dt_str))
 
   ! Initial conditions/restart loading and all host initialization are complete.
   ! All dynamics schemes retain authoritative device state until MOM_end.
@@ -4188,10 +4167,8 @@ subroutine initialize_MOM(Time, Time_init, param_file, dirs, CS, &
   !$omp if (CS%do_dynamics)
   !$omp target update to(CS%u, CS%v, CS%h) if (CS%do_dynamics)
 
-  if (CS%do_dynamics) then
-    !$omp target enter data map(alloc: CS%uh, CS%vh)
-    !$omp target update to(CS%uh, CS%vh)
-  endif
+  !$omp target enter data map(alloc: CS%uh, CS%vh) if (CS%do_dynamics)
+  !$omp target update to(CS%uh, CS%vh) if (CS%do_dynamics)
 
   call callTree_leave("initialize_MOM()")
   call cpu_clock_end(id_clock_init) ; call cpu_clock_end(id_clock_ocean)
@@ -4524,14 +4501,15 @@ subroutine extract_surface_state(CS, sfc_state_in)
     sfc_state%Hml(i,j) = CS%Hml(i,j)
   enddo ; enddo
 
-  ! A Fortran guard avoids GCC's conditional derived-type deep-mapping ICE.
   if (CS%do_dynamics) then
     !$omp target enter data map(alloc: sfc_state, CS%tv, depth)
   endif
   !$omp target update to(CS%answer_date) if (CS%do_dynamics)
   !$omp target enter data map(alloc: sfc_state%u, sfc_state%v) if (CS%do_dynamics)
   if (use_temperature) then
-    !$omp target update to(CS%tv) if (CS%do_dynamics)
+    if (CS%do_dynamics) then
+      !$omp target update to(CS%tv)
+    endif
     !$omp target enter data map(alloc: CS%tv%T, CS%tv%S) if (CS%do_dynamics)
     !$omp target update to(CS%tv%T(is:ie,js:je,1:nz), CS%tv%S(is:ie,js:je,1:nz)) if (CS%do_dynamics)
     !$omp target enter data map(alloc: sfc_state%SST, sfc_state%SSS) if (CS%do_dynamics)
@@ -5049,24 +5027,12 @@ subroutine MOM_end(CS)
 
   ! Release persistent friction diagnostic mappings before diagnostics_end
   ! deallocates their host storage.
-  if (associated(CS%AD%du_dt_visc)) then
-    !$omp target exit data map(release: CS%AD%du_dt_visc)
-  endif
-  if (associated(CS%AD%dv_dt_visc)) then
-    !$omp target exit data map(release: CS%AD%dv_dt_visc)
-  endif
-  if (associated(CS%AD%du_dt_visc_gl90)) then
-    !$omp target exit data map(release: CS%AD%du_dt_visc_gl90)
-  endif
-  if (associated(CS%AD%dv_dt_visc_gl90)) then
-    !$omp target exit data map(release: CS%AD%dv_dt_visc_gl90)
-  endif
-  if (associated(CS%AD%du_dt_str)) then
-    !$omp target exit data map(release: CS%AD%du_dt_str)
-  endif
-  if (associated(CS%AD%dv_dt_str)) then
-    !$omp target exit data map(release: CS%AD%dv_dt_str)
-  endif
+  !$omp target exit data map(release: CS%AD%du_dt_visc) if (associated(CS%AD%du_dt_visc))
+  !$omp target exit data map(release: CS%AD%dv_dt_visc) if (associated(CS%AD%dv_dt_visc))
+  !$omp target exit data map(release: CS%AD%du_dt_visc_gl90) if (associated(CS%AD%du_dt_visc_gl90))
+  !$omp target exit data map(release: CS%AD%dv_dt_visc_gl90) if (associated(CS%AD%dv_dt_visc_gl90))
+  !$omp target exit data map(release: CS%AD%du_dt_str) if (associated(CS%AD%du_dt_str))
+  !$omp target exit data map(release: CS%AD%dv_dt_str) if (associated(CS%AD%dv_dt_str))
   call MOM_diagnostics_end(CS%diagnostics_CSp, CS%AD, CS%CDp)
 
   if (CS%offline_tracer_mode) call offline_transport_end(CS%offline_CSp)

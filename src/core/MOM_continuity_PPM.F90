@@ -718,10 +718,8 @@ subroutine zonal_mass_flux(u, h_in, h_W, h_E, uh, dt, G, GV, US, CS, OBC, por_fa
     local_open_BC = OBC%open_u_BCs_exist_globally
   endif ; endif
 
-  if (local_open_BC .or. local_specified_BC) then
-    ! Inputs may be device-only (including velocity snapshots); host OBC recalculation borrows them.
-    !$omp target update from(u, h_in, h_W, h_E)
-  endif
+  ! Inputs may be device-only (including velocity snapshots); host OBC recalculation borrows them.
+  !$omp target update from(u, h_in, h_W, h_E) if (local_open_BC .or. local_specified_BC)
 
   ! Public inputs and outputs are caller-mapped; initialize the optional correction on device.
   if (present(du_cor)) then
@@ -766,9 +764,7 @@ subroutine zonal_mass_flux(u, h_in, h_W, h_E, uh, dt, G, GV, US, CS, OBC, por_fa
           vol_CFL, por_face_areaU(I,j,k), h_marg_min)
     enddo
     ! OBC overrides remain host-side and retain their per-layer ordering.
-    if (local_open_BC .or. local_specified_BC) then
-      !$omp target update from(uh_b, duhdu, visc_rem)
-    endif
+    !$omp target update from(uh_b, duhdu, visc_rem) if (local_open_BC .or. local_specified_BC)
     do k=1,nz
       if (local_open_BC) then
         do jj=1,jje ; do II=1,IIe
@@ -795,13 +791,9 @@ subroutine zonal_mass_flux(u, h_in, h_W, h_E, uh, dt, G, GV, US, CS, OBC, por_fa
       endif
     enddo
 
-    if (local_open_BC .or. local_specified_BC) then
-      !$omp target update to(uh_b)
-    endif
+    !$omp target update to(uh_b) if (local_open_BC .or. local_specified_BC)
     if (present(uhbt) .or. set_BT_cont) then
-      if (local_open_BC .or. local_specified_BC) then
-        !$omp target update to(duhdu)
-      endif
+      !$omp target update to(duhdu) if (local_open_BC .or. local_specified_BC)
       !$omp target data map(alloc: visc_rem_max, du_max_CFL, du_min_CFL, uh_tot_0, duhdu_tot_0, do_ij)
       if (use_visc_rem .and. CS%use_visc_rem_max) then
         do concurrent (jj=1:jje, II=1:IIe) DO_LOCALITY(local(k))
@@ -1545,10 +1537,8 @@ subroutine zonal_flux_adjust(u, h_in, h_W, h_E, uhbt, uh_tot_0, duhdu_tot_0, &
 
   tol_vel = CS%tol_vel
   vol_CFL = CS%vol_CFL ; h_marg_min = CS%h_marg_min ; better_iter = CS%better_iter
-  if (local_open_BC) then
-    ! The accepted host OBC recalculation reads this device-produced block.
-    !$omp target update from(visc_rem)
-  endif
+  ! The accepted host OBC recalculation reads this device-produced block.
+  !$omp target update from(visc_rem) if (local_open_BC)
 
   !$omp target data map(alloc: uh_err, uh_err_best, duhdu_tot, du_min, du_max, do_ij) &
   !$omp map(to: vol_CFL, h_marg_min, dt)
@@ -2026,10 +2016,8 @@ subroutine meridional_mass_flux(v, h_in, h_S, h_N, vh, dt, G, GV, US, CS, OBC, p
     local_open_BC = OBC%open_v_BCs_exist_globally
   endif ; endif
 
-  if (local_open_BC .or. local_specified_BC) then
-    ! Inputs may be device-only (including velocity snapshots); host OBC recalculation borrows them.
-    !$omp target update from(v, h_in, h_S, h_N)
-  endif
+  ! Inputs may be device-only (including velocity snapshots); host OBC recalculation borrows them.
+  !$omp target update from(v, h_in, h_S, h_N) if (local_open_BC .or. local_specified_BC)
 
   ! Public inputs and outputs are caller-mapped; initialize the optional correction on device.
   if (present(dv_cor)) then
@@ -2074,9 +2062,7 @@ subroutine meridional_mass_flux(v, h_in, h_S, h_N, vh, dt, G, GV, US, CS, OBC, p
           vol_CFL, por_face_areaV(i,J,k), h_marg_min)
     enddo
     ! OBC overrides remain host-side and retain their per-layer ordering.
-    if (local_open_BC .or. local_specified_BC) then
-      !$omp target update from(vh_b, dvhdv, visc_rem)
-    endif
+    !$omp target update from(vh_b, dvhdv, visc_rem) if (local_open_BC .or. local_specified_BC)
     do k=1,nz
       if (local_open_BC) then
         do JJ=1,JJe ; do ii=1,iie
@@ -2103,13 +2089,9 @@ subroutine meridional_mass_flux(v, h_in, h_S, h_N, vh, dt, G, GV, US, CS, OBC, p
       endif
     enddo ! k-loop
 
-    if (local_open_BC .or. local_specified_BC) then
-      !$omp target update to(vh_b)
-    endif
+    !$omp target update to(vh_b) if (local_open_BC .or. local_specified_BC)
     if (present(vhbt) .or. set_BT_cont) then
-      if (local_open_BC .or. local_specified_BC) then
-        !$omp target update to(dvhdv)
-      endif
+      !$omp target update to(dvhdv) if (local_open_BC .or. local_specified_BC)
       !$omp target data map(alloc: visc_rem_max, dv_max_CFL, dv_min_CFL, vh_tot_0, dvhdv_tot_0, do_ij)
       if (use_visc_rem .and. CS%use_visc_rem_max) then
         do concurrent (JJ=1:JJe, ii=1:iie) DO_LOCALITY(local(k))
@@ -2717,10 +2699,8 @@ subroutine meridional_flux_adjust(v, h_in, h_S, h_N, vhbt, vh_tot_0, dvhdv_tot_0
   JJe = JebB - JsbB + 1
   tol_vel = CS%tol_vel
   vol_CFL = CS%vol_CFL ; h_marg_min = CS%h_marg_min ; better_iter = CS%better_iter
-  if (local_open_BC) then
-    ! The accepted host OBC recalculation reads this device-produced block.
-    !$omp target update from(visc_rem)
-  endif
+  ! The accepted host OBC recalculation reads this device-produced block.
+  !$omp target update from(visc_rem) if (local_open_BC)
 
   !$omp target data map(alloc: vh_err, vh_err_best, dvhdv_tot, dv_min, dv_max, do_ij) &
   !$omp map(to: vol_CFL, h_marg_min, dt)

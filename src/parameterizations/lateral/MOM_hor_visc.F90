@@ -518,6 +518,8 @@ subroutine horizontal_viscosity_block(u, v, h, uh, vh, diffu, diffv, MEKE, VarMi
   real :: dudx_smooth, dvdy_smooth ! components in the horizontal tension from smoothed velocity [T-1 ~> s-1]
 
   logical :: rescale_Kh
+  logical :: need_diffu_host ! Whether diagnostics or ZB2020 need the zonal tendency on the host.
+  logical :: need_diffv_host ! Whether diagnostics or ZB2020 need the meridional tendency on the host.
   logical :: find_FrictWork
   logical :: find_FrictWork_bh
   logical :: apply_OBC = .false.
@@ -619,19 +621,13 @@ subroutine horizontal_viscosity_block(u, v, h, uh, vh, diffu, diffv, MEKE, VarMi
   use_MEKE_Au = allocated(MEKE%Au)
 
   use_cont_huv = CS%use_cont_thick .and. present(hu_cont) .and. present(hv_cont)
-  if (use_cont_huv) then
-    !$omp target enter data map(to: hu_cont, hv_cont)
-  endif
+  !$omp target enter data map(to: hu_cont, hv_cont) if (use_cont_huv)
   if (use_cont_huv .and. .not.CS%use_cont_thick_bug) then
     call create_group_pass(CS%pass_cont_huv, hu_cont, hv_cont, G%domain, To_All+Scalar_Pair, &
                            halo=2, offload=.true.)
-    if (.not.group_pass_uses_device(CS%pass_cont_huv)) then
-      !$omp target update from(hu_cont, hv_cont)
-    endif
+    !$omp target update from(hu_cont, hv_cont) if (.not.group_pass_uses_device(CS%pass_cont_huv))
     call do_group_pass(CS%pass_cont_huv, G%domain)
-    if (.not.group_pass_uses_device(CS%pass_cont_huv)) then
-      !$omp target update to(hu_cont, hv_cont)
-    endif
+    !$omp target update to(hu_cont, hv_cont) if (.not.group_pass_uses_device(CS%pass_cont_huv))
   endif
 
   rescale_Kh = .false.
@@ -734,80 +730,43 @@ subroutine horizontal_viscosity_block(u, v, h, uh, vh, diffu, diffv, MEKE, VarMi
 
   !$omp target enter data map(alloc: dudx, dvdy, sh_xx, dvdx, dudy, h_u, h_v, hq, sh_xy, ShSt)
   !$omp target enter data map(to: H_to_RZ)
-  if (CS%id_normstress > 0) then
-    !$omp target enter data map(alloc: NoSt)
-  endif
-  if (find_FrictWork) then
-    !$omp target enter data map(alloc: FrictWork)
-  endif
-  if (find_FrictWork_bh) then
-    !$omp target enter data map(alloc: FrictWork_bh)
-  endif
-  if (CS%biharmonic) then
-    !$omp target enter data map(alloc: Del2u, Del2v, Ah, bhstr_xx, bhstr_xy, Kh_BS, dDel2vdx, dDel2udy)
-    ! The biharmonic stress kernel references this under an in-kernel guard.
-    !$omp target enter data map(alloc: sh_xx_smooth)
-    if (CS%id_Ah_h > 0 .or. CS%debug .or. CS%use_Leithy) then
-      !$omp target enter data map(alloc: Ah_h)
-    endif
-    if (CS%id_grid_Re_Ah > 0) then
-      !$omp target enter data map(alloc: grid_Re_Ah)
-    endif
-    if (CS%id_Ah_q > 0 .or. CS%debug) then
-      !$omp target enter data map(alloc: Ah_q)
-    endif
-  endif
-  if (use_vort_xy) then
-    !$omp target enter data map(alloc: vort_xy)
-  endif
-  if (use_Leith) then
-    !$omp target enter data map(alloc: Del2vort_q, grad_vort_mag_h, grad_vort_mag_q)
-    !$omp target enter data map(alloc: grad_vort_mag_h_2d, grad_vort_mag_q_2d, grad_div_mag_h, grad_div_mag_q)
-    !$omp target enter data map(alloc: vert_vort_mag_smooth)
-  endif
-  if (CS%use_Leithy .or. CS%EY24_EBT_BS) then
-    !$omp target enter data map(alloc: BS_coeff_h, BS_coeff_q)
-  endif
-  if (CS%EY24_EBT_BS) then
-    !$omp target enter data map(to: visc_limit_h, visc_limit_q, visc_limit_h_flag, visc_limit_q_flag)
-    !$omp target enter data map(to: visc_limit_h_frac, visc_limit_q_frac)
-  endif
+  !$omp target enter data map(alloc: NoSt) if (CS%id_normstress > 0)
+  !$omp target enter data map(alloc: FrictWork) if (find_FrictWork)
+  !$omp target enter data map(alloc: FrictWork_bh) if (find_FrictWork_bh)
+  !$omp target enter data map(alloc: Del2u, Del2v, Ah, bhstr_xx, bhstr_xy, Kh_BS, dDel2vdx, dDel2udy) if (CS%biharmonic)
+  ! The biharmonic stress kernel references this under an in-kernel guard.
+  !$omp target enter data map(alloc: sh_xx_smooth) if (CS%biharmonic)
+  !$omp target enter data map(alloc: Ah_h) &
+  !$omp   if (CS%biharmonic .and. (CS%id_Ah_h > 0 .or. CS%debug .or. CS%use_Leithy))
+  !$omp target enter data map(alloc: grid_Re_Ah) if (CS%biharmonic .and. CS%id_grid_Re_Ah > 0)
+  !$omp target enter data map(alloc: Ah_q) if (CS%biharmonic .and. (CS%id_Ah_q > 0 .or. CS%debug))
+  !$omp target enter data map(alloc: vort_xy) if (use_vort_xy)
+  !$omp target enter data map(alloc: Del2vort_q, grad_vort_mag_h, grad_vort_mag_q) if (use_Leith)
+  !$omp target enter data map(alloc: grad_vort_mag_h_2d, grad_vort_mag_q_2d, grad_div_mag_h, grad_div_mag_q) if &
+  !$omp   (use_Leith)
+  !$omp target enter data map(alloc: vert_vort_mag_smooth) if (use_Leith)
+  !$omp target enter data map(alloc: BS_coeff_h, BS_coeff_q) if (CS%use_Leithy .or. CS%EY24_EBT_BS)
+  !$omp target enter data map(to: visc_limit_h, visc_limit_q, visc_limit_h_flag, visc_limit_q_flag) if &
+  !$omp   (CS%EY24_EBT_BS)
+  !$omp target enter data map(to: visc_limit_h_frac, visc_limit_q_frac) if (CS%EY24_EBT_BS)
   if (rescale_Kh) then
     !$omp target enter data map(to: VarMix)
-    !$omp target enter data map(to: VarMix%Res_fn_h, VarMix%Res_fn_q)
   endif
+  !$omp target enter data map(to: VarMix%Res_fn_h, VarMix%Res_fn_q) if (rescale_Kh)
   !$omp target enter data map(alloc: Shear_mag, vert_vort_mag, Kh, str_xx, str_xy)
   !$omp target enter data map(alloc: hrat_min, visc_bound_rem)
-  if (CS%use_Leithy) then
-    !$omp target enter data map(to: u_smooth, v_smooth)
-    !$omp target enter data map(to: m_leithy)
-    !$omp target enter data map(alloc: dvdx_smooth, dudy_smooth)
-    !$omp target enter data map(alloc: sh_xy_smooth, vort_xy_smooth)
-    if (CS%taper_leithy) then
-      !$omp target enter data map(to: zc)
-    endif
-  endif
-  if (CS%id_Kh_h > 0 .or. CS%debug) then
-    !$omp target enter data map(alloc: Kh_h)
-  endif
-  if (CS%id_grid_Re_Kh > 0) then
-    !$omp target enter data map(alloc: grid_Re_Kh)
-  endif
-  if (CS%id_div_xx_h > 0) then
-    !$omp target enter data map(alloc: div_xx_h)
-  endif
-  if (CS%id_sh_xx_h > 0) then
-    !$omp target enter data map(alloc: sh_xx_h)
-  endif
-  if (CS%id_Kh_q > 0 .or. CS%debug) then
-    !$omp target enter data map(alloc: Kh_q)
-  endif
-  if (CS%id_vort_xy_q > 0) then
-    !$omp target enter data map(alloc: vort_xy_q)
-  endif
-  if (CS%id_sh_xy_q > 0) then
-    !$omp target enter data map(alloc: sh_xy_q)
-  endif
+  !$omp target enter data map(to: u_smooth, v_smooth) if (CS%use_Leithy)
+  !$omp target enter data map(to: m_leithy) if (CS%use_Leithy)
+  !$omp target enter data map(alloc: dvdx_smooth, dudy_smooth) if (CS%use_Leithy)
+  !$omp target enter data map(alloc: sh_xy_smooth, vort_xy_smooth) if (CS%use_Leithy)
+  !$omp target enter data map(to: zc) if (CS%use_Leithy .and. CS%taper_leithy)
+  !$omp target enter data map(alloc: Kh_h) if (CS%id_Kh_h > 0 .or. CS%debug)
+  !$omp target enter data map(alloc: grid_Re_Kh) if (CS%id_grid_Re_Kh > 0)
+  !$omp target enter data map(alloc: div_xx_h) if (CS%id_div_xx_h > 0)
+  !$omp target enter data map(alloc: sh_xx_h) if (CS%id_sh_xx_h > 0)
+  !$omp target enter data map(alloc: Kh_q) if (CS%id_Kh_q > 0 .or. CS%debug)
+  !$omp target enter data map(alloc: vort_xy_q) if (CS%id_vort_xy_q > 0)
+  !$omp target enter data map(alloc: sh_xy_q) if (CS%id_sh_xy_q > 0)
 
   do ksb=1,nz,nkk
     keb = min(ksb + nkk - 1, nz)
@@ -900,9 +859,7 @@ subroutine horizontal_viscosity_block(u, v, h, uh, vh, diffu, diffv, MEKE, VarMi
     ! thicknesses on open boundaries.
     if (apply_OBC) then
       !$omp target update from(dvdx, dudy, h_u, h_v)
-      if (CS%use_Leithy .and. apply_OBC_strain) then
-        !$omp target update from(dvdx_smooth, dudy_smooth)
-      endif
+      !$omp target update from(dvdx_smooth, dudy_smooth) if (CS%use_Leithy .and. apply_OBC_strain)
       do n=1,OBC%number_of_segments
       J = OBC%segment(n)%HI%JsdB ; I = OBC%segment(n)%HI%IsdB
       if (apply_OBC_strain) then
@@ -1031,9 +988,7 @@ subroutine horizontal_viscosity_block(u, v, h, uh, vh, diffu, diffv, MEKE, VarMi
       endif
       enddo
       !$omp target update to(dvdx, dudy, h_u, h_v)
-      if (CS%use_Leithy .and. apply_OBC_strain) then
-        !$omp target update to(dvdx_smooth, dudy_smooth)
-      endif
+      !$omp target update to(dvdx_smooth, dudy_smooth) if (CS%use_Leithy .and. apply_OBC_strain)
     endif
 
     ! Shearing strain (including no-slip boundary conditions at the 2-D land-sea mask).
@@ -2200,119 +2155,74 @@ subroutine horizontal_viscosity_block(u, v, h, uh, vh, diffu, diffv, MEKE, VarMi
 
   !$omp target exit data map(delete: dudx, dvdy, sh_xx, dvdx, dudy, h_u, h_v, hq, sh_xy)
   !$omp target exit data map(delete: H_to_RZ)
-  if (CS%id_normstress > 0) then
-    !$omp target update from(NoSt)
-    !$omp target exit data map(delete: NoSt)
-  endif
-  if (find_FrictWork) then
-    !$omp target exit data map(delete: FrictWork)
-  endif
-  if (find_FrictWork_bh) then
-    !$omp target exit data map(delete: FrictWork_bh)
-  endif
-  if (CS%use_GME) then
-    !$omp target update from(GME_coeff_h, GME_coeff_q)
-    !$omp target exit data map(delete: sh_xx_bt, sh_xy_bt, GME_effic_h, GME_effic_q, KH_u_GME, KH_v_GME)
-    !$omp target exit data map(delete: GME_coeff_h, GME_coeff_q, str_xx_GME, str_xy_GME, FrictWork_GME)
-  endif
-  if (CS%biharmonic) then
-    !$omp target exit data map(delete: Del2u, Del2v, Ah, bhstr_xx, bhstr_xy, Kh_BS, sh_xx_smooth)
-    !$omp target exit data map(delete: dDel2vdx, dDel2udy)
-    if (CS%id_Ah_h > 0 .or. CS%debug .or. CS%use_Leithy) then
-      if (CS%id_Ah_h > 0 .or. CS%debug) then
-        !$omp target update from(Ah_h)
-      endif
-      !$omp target exit data map(delete: Ah_h)
-    endif
-    if (CS%id_grid_Re_Ah > 0) then
-      !$omp target update from(grid_Re_Ah)
-      !$omp target exit data map(delete: grid_Re_Ah)
-    endif
-    if (CS%id_Ah_q > 0 .or. CS%debug) then
-      !$omp target update from(Ah_q)
-      !$omp target exit data map(delete: Ah_q)
-    endif
-  endif
-  if (use_vort_xy) then
-    !$omp target exit data map(delete: vort_xy)
-  endif
-  if (use_Leith) then
-    !$omp target exit data map(delete: Del2vort_q, grad_vort_mag_h, grad_vort_mag_q)
-    !$omp target exit data map(delete: grad_vort_mag_h_2d, grad_vort_mag_q_2d, grad_div_mag_h, grad_div_mag_q)
-    !$omp target exit data map(delete: vert_vort_mag_smooth)
-  endif
-  if (CS%use_Leithy .or. CS%EY24_EBT_BS) then
-    !$omp target update from(BS_coeff_h, BS_coeff_q)
-    !$omp target exit data map(delete: BS_coeff_h, BS_coeff_q)
-  endif
-  if (CS%EY24_EBT_BS) then
-    !$omp target update from(visc_limit_h, visc_limit_q, visc_limit_h_flag, visc_limit_q_flag)
-    !$omp target update from(visc_limit_h_frac, visc_limit_q_frac)
-    !$omp target exit data map(delete: visc_limit_h, visc_limit_q, visc_limit_h_flag, visc_limit_q_flag)
-    !$omp target exit data map(delete: visc_limit_h_frac, visc_limit_q_frac)
-  endif
+  !$omp target update from(NoSt) if (CS%id_normstress > 0)
+  !$omp target exit data map(delete: NoSt) if (CS%id_normstress > 0)
+  !$omp target exit data map(delete: FrictWork) if (find_FrictWork)
+  !$omp target exit data map(delete: FrictWork_bh) if (find_FrictWork_bh)
+  !$omp target update from(GME_coeff_h, GME_coeff_q) if (CS%use_GME)
+  !$omp target exit data map(delete: sh_xx_bt, sh_xy_bt, GME_effic_h, GME_effic_q, KH_u_GME, KH_v_GME) if &
+  !$omp   (CS%use_GME)
+  !$omp target exit data map(delete: GME_coeff_h, GME_coeff_q, str_xx_GME, str_xy_GME, FrictWork_GME) if &
+  !$omp   (CS%use_GME)
+  !$omp target exit data map(delete: Del2u, Del2v, Ah, bhstr_xx, bhstr_xy, Kh_BS, sh_xx_smooth) if (CS%biharmonic)
+  !$omp target exit data map(delete: dDel2vdx, dDel2udy) if (CS%biharmonic)
+  !$omp target update from(Ah_h) if (CS%biharmonic .and. (CS%id_Ah_h > 0 .or. CS%debug))
+  !$omp target exit data map(delete: Ah_h) &
+  !$omp   if (CS%biharmonic .and. (CS%id_Ah_h > 0 .or. CS%debug .or. CS%use_Leithy))
+  !$omp target update from(grid_Re_Ah) if (CS%biharmonic .and. CS%id_grid_Re_Ah > 0)
+  !$omp target exit data map(delete: grid_Re_Ah) if (CS%biharmonic .and. CS%id_grid_Re_Ah > 0)
+  !$omp target update from(Ah_q) if (CS%biharmonic .and. (CS%id_Ah_q > 0 .or. CS%debug))
+  !$omp target exit data map(delete: Ah_q) if (CS%biharmonic .and. (CS%id_Ah_q > 0 .or. CS%debug))
+  !$omp target exit data map(delete: vort_xy) if (use_vort_xy)
+  !$omp target exit data map(delete: Del2vort_q, grad_vort_mag_h, grad_vort_mag_q) if (use_Leith)
+  !$omp target exit data map(delete: grad_vort_mag_h_2d, grad_vort_mag_q_2d, grad_div_mag_h, grad_div_mag_q) if &
+  !$omp   (use_Leith)
+  !$omp target exit data map(delete: vert_vort_mag_smooth) if (use_Leith)
+  !$omp target update from(BS_coeff_h, BS_coeff_q) if (CS%use_Leithy .or. CS%EY24_EBT_BS)
+  !$omp target exit data map(delete: BS_coeff_h, BS_coeff_q) if (CS%use_Leithy .or. CS%EY24_EBT_BS)
+  !$omp target update from(visc_limit_h, visc_limit_q, visc_limit_h_flag, visc_limit_q_flag) if (CS%EY24_EBT_BS)
+  !$omp target update from(visc_limit_h_frac, visc_limit_q_frac) if (CS%EY24_EBT_BS)
+  !$omp target exit data map(delete: visc_limit_h, visc_limit_q, visc_limit_h_flag, visc_limit_q_flag) if &
+  !$omp   (CS%EY24_EBT_BS)
+  !$omp target exit data map(delete: visc_limit_h_frac, visc_limit_q_frac) if (CS%EY24_EBT_BS)
+  !$omp target exit data map(release: VarMix%Res_fn_h, VarMix%Res_fn_q) if (rescale_Kh)
   if (rescale_Kh) then
-    !$omp target exit data map(release: VarMix%Res_fn_h, VarMix%Res_fn_q)
     !$omp target exit data map(release: VarMix)
   endif
   !$omp target exit data map(delete: Shear_mag, vert_vort_mag, Kh, str_xx, str_xy)
   !$omp target exit data map(delete: visc_bound_rem, hrat_min)
-  if (CS%id_Kh_h > 0 .or. CS%debug) then
-    !$omp target update from(Kh_h)
-    !$omp target exit data map(delete: Kh_h)
-  endif
-  if (CS%id_grid_Re_Kh > 0) then
-    !$omp target update from(grid_Re_Kh)
-    !$omp target exit data map(delete: grid_Re_Kh)
-  endif
-  if (CS%id_div_xx_h > 0) then
-    !$omp target update from(div_xx_h)
-    !$omp target exit data map(delete: div_xx_h)
-  endif
-  if (CS%id_sh_xx_h > 0) then
-    !$omp target update from(sh_xx_h)
-    !$omp target exit data map(delete: sh_xx_h)
-  endif
-  if (CS%id_Kh_q > 0 .or. CS%debug) then
-    !$omp target update from(Kh_q)
-    !$omp target exit data map(delete: Kh_q)
-  endif
-  if (CS%id_vort_xy_q > 0) then
-    !$omp target update from(vort_xy_q)
-    !$omp target exit data map(delete: vort_xy_q)
-  endif
-  if (CS%id_sh_xy_q > 0) then
-    !$omp target update from(sh_xy_q)
-    !$omp target exit data map(delete: sh_xy_q)
-  endif
-  if (CS%id_shearstress > 0) then
-    !$omp target update from(ShSt)
-  endif
+  !$omp target update from(Kh_h) if (CS%id_Kh_h > 0 .or. CS%debug)
+  !$omp target exit data map(delete: Kh_h) if (CS%id_Kh_h > 0 .or. CS%debug)
+  !$omp target update from(grid_Re_Kh) if (CS%id_grid_Re_Kh > 0)
+  !$omp target exit data map(delete: grid_Re_Kh) if (CS%id_grid_Re_Kh > 0)
+  !$omp target update from(div_xx_h) if (CS%id_div_xx_h > 0)
+  !$omp target exit data map(delete: div_xx_h) if (CS%id_div_xx_h > 0)
+  !$omp target update from(sh_xx_h) if (CS%id_sh_xx_h > 0)
+  !$omp target exit data map(delete: sh_xx_h) if (CS%id_sh_xx_h > 0)
+  !$omp target update from(Kh_q) if (CS%id_Kh_q > 0 .or. CS%debug)
+  !$omp target exit data map(delete: Kh_q) if (CS%id_Kh_q > 0 .or. CS%debug)
+  !$omp target update from(vort_xy_q) if (CS%id_vort_xy_q > 0)
+  !$omp target exit data map(delete: vort_xy_q) if (CS%id_vort_xy_q > 0)
+  !$omp target update from(sh_xy_q) if (CS%id_sh_xy_q > 0)
+  !$omp target exit data map(delete: sh_xy_q) if (CS%id_sh_xy_q > 0)
+  !$omp target update from(ShSt) if (CS%id_shearstress > 0)
   !$omp target exit data map(delete: ShSt)
-  if (CS%use_Leithy) then
-    !$omp target exit data map(delete: u_smooth, v_smooth, dvdx_smooth, dudy_smooth)
-    !$omp target exit data map(delete: sh_xy_smooth, vort_xy_smooth)
-    !$omp target exit data map(delete: m_leithy)
-    if (CS%taper_leithy) then
-      !$omp target exit data map(delete: zc)
-    endif
-  endif
-  if (use_cont_huv) then
-    ! Retaining callers own publication; otherwise return the updated halos to the host.
-    !$omp target exit data map(from: hu_cont, hv_cont)
-  endif
+  !$omp target exit data map(delete: u_smooth, v_smooth, dvdx_smooth, dudy_smooth) if (CS%use_Leithy)
+  !$omp target exit data map(delete: sh_xy_smooth, vort_xy_smooth) if (CS%use_Leithy)
+  !$omp target exit data map(delete: m_leithy) if (CS%use_Leithy)
+  !$omp target exit data map(delete: zc) if (CS%use_Leithy .and. CS%taper_leithy)
+  ! Retaining callers own publication; otherwise return the updated halos to the host.
+  !$omp target exit data map(from: hu_cont, hv_cont) if (use_cont_huv)
 
   ! Download tendencies only for internal host consumers. Preserve posting before ZB2020.
-  if ((CS%id_diffu > 0) .or. CS%use_ZB2020 .or. &
+  need_diffu_host = (CS%id_diffu > 0) .or. CS%use_ZB2020 .or. &
       (present(ADp) .and. ((CS%id_hf_diffu_2d > 0) .or. (CS%id_intz_diffu_2d > 0) .or. &
-                          (CS%id_h_diffu > 0) .or. (CS%id_diffu_visc_rem > 0)))) then
-    !$omp target update from(diffu)
-  endif
-  if ((CS%id_diffv > 0) .or. CS%use_ZB2020 .or. &
+                          (CS%id_h_diffu > 0) .or. (CS%id_diffu_visc_rem > 0)))
+  !$omp target update from(diffu) if (need_diffu_host)
+  need_diffv_host = (CS%id_diffv > 0) .or. CS%use_ZB2020 .or. &
       (present(ADp) .and. ((CS%id_hf_diffv_2d > 0) .or. (CS%id_intz_diffv_2d > 0) .or. &
-                          (CS%id_h_diffv > 0) .or. (CS%id_diffv_visc_rem > 0)))) then
-    !$omp target update from(diffv)
-  endif
+                          (CS%id_h_diffv > 0) .or. (CS%id_diffv_visc_rem > 0)))
+  !$omp target update from(diffv) if (need_diffv_host)
 
   ! Offer fields for diagnostic averaging.
   if (CS%id_normstress > 0) call post_data(CS%id_normstress, NoSt, CS%diag)
@@ -4080,46 +3990,22 @@ subroutine hor_visc_init(Time, G, GV, US, param_file, diag, CS, ADp)
   !$omp target enter data map(to: CS%dx_dyT, CS%dy_dxT, CS%dx_dyBu, CS%dy_dxBu)
   !$omp target enter data map(to: CS%dx2h, CS%dy2h, CS%dx2q, CS%dy2q)
   !$omp target enter data map(to: CS%reduction_xx, CS%reduction_xy)
-  if (CS%anisotropic) then
-    !$omp target enter data map(to: CS%n1n2_h, CS%n1n1_m_n2n2_h, CS%n1n2_q, CS%n1n1_m_n2n2_q)
-  endif
-  if (CS%Laplacian) then
-    !$omp target enter data map(to: CS%Kh_bg_xx, CS%Kh_bg_xy, CS%grid_sp_h2)
-    if (CS%Smagorinsky_Kh) then
-      !$omp target enter data map(to: CS%Laplac2_const_xx, CS%Laplac2_const_xy)
-    endif
-    if (CS%Leith_Kh) then
-      !$omp target enter data map(to: CS%Laplac3_const_xx, CS%Laplac3_const_xy)
-    endif
-    if (CS%bound_Kh) then
-      !$omp target enter data map(to: CS%Kh_Max_xx, CS%Kh_Max_xy)
-    endif
-  endif
-  if (CS%biharmonic) then
-    !$omp target enter data map(to: CS%Idx2dyCu, CS%Idx2dyCv, CS%Idxdy2u, CS%Idxdy2v)
-    !$omp target enter data map(to: CS%Ah_bg_xx, CS%Ah_bg_xy, CS%grid_sp_h3)
-    if (CS%Smagorinsky_Ah) then
-      !$omp target enter data map(to: CS%Biharm_const_xx, CS%Biharm_const_xy)
-      if (CS%bound_Coriolis) then
-        !$omp target enter data map(to: CS%Biharm_const2_xx, CS%Biharm_const2_xy)
-      endif
-    endif
-    if (CS%Leith_Ah .or. CS%use_Leithy) then
-      !$omp target enter data map(to: CS%Biharm6_const_xx, CS%Biharm6_const_xy)
-    endif
-    if (CS%use_Leithy) then
-      !$omp target enter data map(to: CS%m_const_leithy, CS%m_leithy_max)
-    endif
-    if (CS%EY24_EBT_BS) then
-      !$omp target enter data map(to: CS%Ah_Max_xx_KS, CS%Ah_Max_xy_KS)
-    endif
-    if (CS%Re_Ah > 0.) then
-      !$omp target enter data map(to: CS%Re_Ah_const_xx, CS%Re_Ah_const_xy)
-    endif
-    if (CS%bound_Ah) then
-      !$omp target enter data map(to: CS%Ah_Max_xx, CS%Ah_Max_xy)
-    endif
-  endif
+  !$omp target enter data map(to: CS%n1n2_h, CS%n1n1_m_n2n2_h, CS%n1n2_q, CS%n1n1_m_n2n2_q) if (CS%anisotropic)
+  !$omp target enter data map(to: CS%Kh_bg_xx, CS%Kh_bg_xy, CS%grid_sp_h2) if (CS%Laplacian)
+  !$omp target enter data map(to: CS%Laplac2_const_xx, CS%Laplac2_const_xy) if (CS%Laplacian .and. CS%Smagorinsky_Kh)
+  !$omp target enter data map(to: CS%Laplac3_const_xx, CS%Laplac3_const_xy) if (CS%Laplacian .and. CS%Leith_Kh)
+  !$omp target enter data map(to: CS%Kh_Max_xx, CS%Kh_Max_xy) if (CS%Laplacian .and. CS%bound_Kh)
+  !$omp target enter data map(to: CS%Idx2dyCu, CS%Idx2dyCv, CS%Idxdy2u, CS%Idxdy2v) if (CS%biharmonic)
+  !$omp target enter data map(to: CS%Ah_bg_xx, CS%Ah_bg_xy, CS%grid_sp_h3) if (CS%biharmonic)
+  !$omp target enter data map(to: CS%Biharm_const_xx, CS%Biharm_const_xy) if (CS%biharmonic .and. CS%Smagorinsky_Ah)
+  !$omp target enter data map(to: CS%Biharm_const2_xx, CS%Biharm_const2_xy) &
+  !$omp   if (CS%biharmonic .and. CS%Smagorinsky_Ah .and. CS%bound_Coriolis)
+  !$omp target enter data map(to: CS%Biharm6_const_xx, CS%Biharm6_const_xy) &
+  !$omp   if (CS%biharmonic .and. (CS%Leith_Ah .or. CS%use_Leithy))
+  !$omp target enter data map(to: CS%m_const_leithy, CS%m_leithy_max) if (CS%biharmonic .and. CS%use_Leithy)
+  !$omp target enter data map(to: CS%Ah_Max_xx_KS, CS%Ah_Max_xy_KS) if (CS%biharmonic .and. CS%EY24_EBT_BS)
+  !$omp target enter data map(to: CS%Re_Ah_const_xx, CS%Re_Ah_const_xy) if (CS%biharmonic .and. CS%Re_Ah > 0.)
+  !$omp target enter data map(to: CS%Ah_Max_xx, CS%Ah_Max_xy) if (CS%biharmonic .and. CS%bound_Ah)
 
 end subroutine hor_visc_init
 
@@ -4379,46 +4265,24 @@ subroutine hor_visc_end(CS)
     !$omp target exit data map(delete: CS%dx_dyT, CS%dy_dxT, CS%dx_dyBu, CS%dy_dxBu)
     !$omp target exit data map(delete: CS%dx2h, CS%dy2h, CS%dx2q, CS%dy2q)
     !$omp target exit data map(delete: CS%reduction_xx, CS%reduction_xy)
-    if (CS%anisotropic) then
-      !$omp target exit data map(delete: CS%n1n2_h, CS%n1n1_m_n2n2_h, CS%n1n2_q, CS%n1n1_m_n2n2_q)
-    endif
-    if (CS%Laplacian) then
-      !$omp target exit data map(delete: CS%Kh_bg_xx, CS%Kh_bg_xy, CS%grid_sp_h2)
-      if (CS%Smagorinsky_Kh) then
-        !$omp target exit data map(delete: CS%Laplac2_const_xx, CS%Laplac2_const_xy)
-      endif
-      if (CS%Leith_Kh) then
-        !$omp target exit data map(delete: CS%Laplac3_const_xx, CS%Laplac3_const_xy)
-      endif
-      if (CS%bound_Kh) then
-        !$omp target exit data map(delete: CS%Kh_Max_xx, CS%Kh_Max_xy)
-      endif
-    endif
-    if (CS%biharmonic) then
-      !$omp target exit data map(delete: CS%Idx2dyCu, CS%Idx2dyCv, CS%Idxdy2u, CS%Idxdy2v)
-      !$omp target exit data map(delete: CS%Ah_bg_xx, CS%Ah_bg_xy, CS%grid_sp_h3)
-      if (CS%Smagorinsky_Ah) then
-        !$omp target exit data map(delete: CS%Biharm_const_xx, CS%Biharm_const_xy)
-        if (CS%bound_Coriolis) then
-          !$omp target exit data map(delete: CS%Biharm_const2_xx, CS%Biharm_const2_xy)
-        endif
-      endif
-      if (CS%Leith_Ah .or. CS%use_Leithy) then
-        !$omp target exit data map(delete: CS%Biharm6_const_xx, CS%Biharm6_const_xy)
-      endif
-      if (CS%use_Leithy) then
-        !$omp target exit data map(delete: CS%m_const_leithy, CS%m_leithy_max)
-      endif
-      if (CS%EY24_EBT_BS) then
-        !$omp target exit data map(delete: CS%Ah_Max_xx_KS, CS%Ah_Max_xy_KS)
-      endif
-      if (CS%Re_Ah > 0.) then
-        !$omp target exit data map(delete: CS%Re_Ah_const_xx, CS%Re_Ah_const_xy)
-      endif
-      if (CS%bound_Ah) then
-        !$omp target exit data map(delete: CS%Ah_Max_xx, CS%Ah_Max_xy)
-      endif
-    endif
+    !$omp target exit data map(delete: CS%n1n2_h, CS%n1n1_m_n2n2_h, CS%n1n2_q, CS%n1n1_m_n2n2_q) if (CS%anisotropic)
+    !$omp target exit data map(delete: CS%Kh_bg_xx, CS%Kh_bg_xy, CS%grid_sp_h2) if (CS%Laplacian)
+    !$omp target exit data map(delete: CS%Laplac2_const_xx, CS%Laplac2_const_xy) &
+    !$omp   if (CS%Laplacian .and. CS%Smagorinsky_Kh)
+    !$omp target exit data map(delete: CS%Laplac3_const_xx, CS%Laplac3_const_xy) if (CS%Laplacian .and. CS%Leith_Kh)
+    !$omp target exit data map(delete: CS%Kh_Max_xx, CS%Kh_Max_xy) if (CS%Laplacian .and. CS%bound_Kh)
+    !$omp target exit data map(delete: CS%Idx2dyCu, CS%Idx2dyCv, CS%Idxdy2u, CS%Idxdy2v) if (CS%biharmonic)
+    !$omp target exit data map(delete: CS%Ah_bg_xx, CS%Ah_bg_xy, CS%grid_sp_h3) if (CS%biharmonic)
+    !$omp target exit data map(delete: CS%Biharm_const_xx, CS%Biharm_const_xy) &
+    !$omp   if (CS%biharmonic .and. CS%Smagorinsky_Ah)
+    !$omp target exit data map(delete: CS%Biharm_const2_xx, CS%Biharm_const2_xy) &
+    !$omp   if (CS%biharmonic .and. CS%Smagorinsky_Ah .and. CS%bound_Coriolis)
+    !$omp target exit data map(delete: CS%Biharm6_const_xx, CS%Biharm6_const_xy) &
+    !$omp   if (CS%biharmonic .and. (CS%Leith_Ah .or. CS%use_Leithy))
+    !$omp target exit data map(delete: CS%m_const_leithy, CS%m_leithy_max) if (CS%biharmonic .and. CS%use_Leithy)
+    !$omp target exit data map(delete: CS%Ah_Max_xx_KS, CS%Ah_Max_xy_KS) if (CS%biharmonic .and. CS%EY24_EBT_BS)
+    !$omp target exit data map(delete: CS%Re_Ah_const_xx, CS%Re_Ah_const_xy) if (CS%biharmonic .and. CS%Re_Ah > 0.)
+    !$omp target exit data map(delete: CS%Ah_Max_xx, CS%Ah_Max_xy) if (CS%biharmonic .and. CS%bound_Ah)
     DEALLOC_(CS%dx2h) ; DEALLOC_(CS%dx2q) ; DEALLOC_(CS%dy2h) ; DEALLOC_(CS%dy2q)
     DEALLOC_(CS%dx_dyT) ; DEALLOC_(CS%dy_dxT) ; DEALLOC_(CS%dx_dyBu) ; DEALLOC_(CS%dy_dxBu)
     DEALLOC_(CS%reduction_xx) ; DEALLOC_(CS%reduction_xy)

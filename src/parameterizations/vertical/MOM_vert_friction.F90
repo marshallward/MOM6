@@ -954,42 +954,22 @@ subroutine vertvisc(u, v, h, forces, visc, dt, OBC, ADp, CDp, G, GV, US, CS, &
   endif
 
   ! Acceleration reports and diagnostic posting consume host tendencies.
-  if (associated(ADp%du_dt_visc)) then
-    !$omp target update from(ADp%du_dt_visc)
-  endif
-  if (associated(ADp%dv_dt_visc)) then
-    !$omp target update from(ADp%dv_dt_visc)
-  endif
-  if (associated(ADp%du_dt_visc_gl90)) then
-    !$omp target update from(ADp%du_dt_visc_gl90)
-  endif
-  if (associated(ADp%dv_dt_visc_gl90)) then
-    !$omp target update from(ADp%dv_dt_visc_gl90)
-  endif
-  if (associated(ADp%du_dt_str)) then
-    !$omp target update from(ADp%du_dt_str)
-  endif
-  if (associated(ADp%dv_dt_str)) then
-    !$omp target update from(ADp%dv_dt_str)
-  endif
+  !$omp target update from(ADp%du_dt_visc) if (associated(ADp%du_dt_visc))
+  !$omp target update from(ADp%dv_dt_visc) if (associated(ADp%dv_dt_visc))
+  !$omp target update from(ADp%du_dt_visc_gl90) if (associated(ADp%du_dt_visc_gl90))
+  !$omp target update from(ADp%dv_dt_visc_gl90) if (associated(ADp%dv_dt_visc_gl90))
+  !$omp target update from(ADp%du_dt_str) if (associated(ADp%du_dt_str))
+  !$omp target update from(ADp%dv_dt_str) if (associated(ADp%dv_dt_str))
   if (present(taux_bot)) then
-    if (host_bottom_stress .or. &
-        (query_averaging_enabled(CS%diag) .and. (CS%id_taux_bot > 0))) then
-      !$omp target update from(taux_bot)
-    endif
+    !$omp target update from(taux_bot) if (host_bottom_stress .or. (query_averaging_enabled(CS%diag) .and. &
+    !$omp   (CS%id_taux_bot > 0)))
   endif
   if (present(tauy_bot)) then
-    if (host_bottom_stress .or. &
-        (query_averaging_enabled(CS%diag) .and. (CS%id_tauy_bot > 0))) then
-      !$omp target update from(tauy_bot)
-    endif
+    !$omp target update from(tauy_bot) if (host_bottom_stress .or. (query_averaging_enabled(CS%diag) .and. &
+    !$omp   (CS%id_tauy_bot > 0)))
   endif
-  if (allocated(visc%taux_shelf)) then
-    !$omp target update from(visc%taux_shelf)
-  endif
-  if (allocated(visc%tauy_shelf)) then
-    !$omp target update from(visc%tauy_shelf)
-  endif
+  !$omp target update from(visc%taux_shelf) if (allocated(visc%taux_shelf))
+  !$omp target update from(visc%tauy_shelf) if (allocated(visc%tauy_shelf))
   !$omp target exit data map(release: surface_stress)
 
   call vertvisc_limit_vel(u, v, h, ADp, CDp, forces, visc, dt, G, GV, US, CS)
@@ -1863,46 +1843,26 @@ subroutine vertvisc_coef(u, v, h, dz, forces, visc, tv, dt, G, GV, US, CS, OBC, 
     !$omp target enter data map(to: CS%a1_shelf_v)
   endif
 
-  if (associated(forces%frac_shelf_u)) then
-    !$omp target enter data map(to: forces%frac_shelf_u)
-  endif
-  if (associated(forces%frac_shelf_v)) then
-    !$omp target enter data map(to: forces%frac_shelf_v)
-  endif
+  !$omp target enter data map(to: forces%frac_shelf_u) if (associated(forces%frac_shelf_u))
+  !$omp target enter data map(to: forces%frac_shelf_v) if (associated(forces%frac_shelf_v))
 
   !$omp target enter data map(alloc: Ustar_2d)
   call find_ustar(forces, tv, Ustar_2d, G, GV, US, halo=1)
   ! Shear fields still have host producers in diabatic mixing, ALE and halo passes.
   ! Their storage is persistent; refresh values without creating a new mapping.
-  if (associated(visc%Kv_shear)) then
-    !$omp target update to(visc%Kv_shear)
-  endif
-  if (associated(visc%Kv_shear_Bu)) then
-    !$omp target update to(visc%Kv_shear_Bu)
-  endif
+  !$omp target update to(visc%Kv_shear) if (associated(visc%Kv_shear))
+  !$omp target update to(visc%Kv_shear_Bu) if (associated(visc%Kv_shear_Bu))
   ! VarMix owns its control mapping and publishes GL90 structure at its producer.
   if (associated(OBC)) then
     !$omp target enter data map(to: OBC)
     !$omp target enter data map(to: OBC%segnum_u, OBC%segnum_v)
   endif
-  if (allocated(hML_u)) then
-    !$omp target enter data map(to: hML_u)
-  endif
-  if (allocated(hML_v)) then
-    !$omp target enter data map(to: hML_v)
-  endif
-  if (allocated(Kv_u)) then
-    !$omp target enter data map(to: Kv_u)
-  endif
-  if (allocated(Kv_v)) then
-    !$omp target enter data map(to: Kv_v)
-  endif
-  if (allocated(Kv_gl90_u)) then
-    !$omp target enter data map(to: Kv_gl90_u)
-  endif
-  if (allocated(Kv_gl90_v)) then
-    !$omp target enter data map(to: Kv_gl90_v)
-  endif
+  !$omp target enter data map(to: hML_u) if (allocated(hML_u))
+  !$omp target enter data map(to: hML_v) if (allocated(hML_v))
+  !$omp target enter data map(to: Kv_u) if (allocated(Kv_u))
+  !$omp target enter data map(to: Kv_v) if (allocated(Kv_v))
+  !$omp target enter data map(to: Kv_gl90_u) if (allocated(Kv_gl90_u))
+  !$omp target enter data map(to: Kv_gl90_v) if (allocated(Kv_gl90_v))
 
   nIIB = CS%niblock
   if (nIIB == 0) nIIB = G%IecB - G%IscB + 1
@@ -1917,55 +1877,27 @@ subroutine vertvisc_coef(u, v, h, dz, forces, visc, tv, dt, G, GV, US, CS, OBC, 
   call vertvisc_coef_v(v, h, dz, forces, visc, tv, dt, G, GV, US, CS, OBC, VarMix, Ustar_2d, &
                        hML_v, Kv_v, Kv_gl90_v, nii, nJJB)
 
-  if (allocated(hML_u)) then
-    !$omp target exit data map(from: hML_u)
-  endif
-  if (allocated(hML_v)) then
-    !$omp target exit data map(from: hML_v)
-  endif
-  if (allocated(Kv_u)) then
-    !$omp target exit data map(from: Kv_u)
-  endif
-  if (allocated(Kv_v)) then
-    !$omp target exit data map(from: Kv_v)
-  endif
-  if (allocated(Kv_gl90_u)) then
-    !$omp target exit data map(from: Kv_gl90_u)
-  endif
-  if (allocated(Kv_gl90_v)) then
-    !$omp target exit data map(from: Kv_gl90_v)
-  endif
+  !$omp target exit data map(from: hML_u) if (allocated(hML_u))
+  !$omp target exit data map(from: hML_v) if (allocated(hML_v))
+  !$omp target exit data map(from: Kv_u) if (allocated(Kv_u))
+  !$omp target exit data map(from: Kv_v) if (allocated(Kv_v))
+  !$omp target exit data map(from: Kv_gl90_u) if (allocated(Kv_gl90_u))
+  !$omp target exit data map(from: Kv_gl90_v) if (allocated(Kv_gl90_v))
   if (associated(OBC)) then
     !$omp target exit data map(release: OBC%segnum_u, OBC%segnum_v)
     !$omp target exit data map(release: OBC)
   endif
-  if (associated(forces%frac_shelf_v)) then
-    !$omp target exit data map(release: forces%frac_shelf_v)
-  endif
-  if (associated(forces%frac_shelf_u)) then
-    !$omp target exit data map(release: forces%frac_shelf_u)
-  endif
+  !$omp target exit data map(release: forces%frac_shelf_v) if (associated(forces%frac_shelf_v))
+  !$omp target exit data map(release: forces%frac_shelf_u) if (associated(forces%frac_shelf_u))
   !$omp target exit data map(release: Ustar_2d)
 
   ! Host debug/diagnostic consumers need only the requested coefficients.
-  if (CS%debug .or. (CS%id_h_u > 0)) then
-    !$omp target update from(CS%h_u)
-  endif
-  if (CS%debug .or. (CS%id_h_v > 0)) then
-    !$omp target update from(CS%h_v)
-  endif
-  if (CS%debug .or. (CS%id_au_vv > 0)) then
-    !$omp target update from(CS%a_u)
-  endif
-  if (CS%debug .or. (CS%id_av_vv > 0)) then
-    !$omp target update from(CS%a_v)
-  endif
-  if (CS%id_au_gl90_vv > 0) then
-    !$omp target update from(CS%a_u_gl90)
-  endif
-  if (CS%id_av_gl90_vv > 0) then
-    !$omp target update from(CS%a_v_gl90)
-  endif
+  !$omp target update from(CS%h_u) if (CS%debug .or. (CS%id_h_u > 0))
+  !$omp target update from(CS%h_v) if (CS%debug .or. (CS%id_h_v > 0))
+  !$omp target update from(CS%a_u) if (CS%debug .or. (CS%id_au_vv > 0))
+  !$omp target update from(CS%a_v) if (CS%debug .or. (CS%id_av_vv > 0))
+  !$omp target update from(CS%a_u_gl90) if (CS%id_au_gl90_vv > 0)
+  !$omp target update from(CS%a_v_gl90) if (CS%id_av_gl90_vv > 0)
 
   if (CS%debug) then
     call uvchksum("vertvisc_coef h_[uv]", CS%h_u, CS%h_v, G%HI, haloshift=0, &
@@ -4308,9 +4240,7 @@ subroutine vertvisc_init(MIS, Time, G, GV, US, param_file, diag, ADp, dirs, &
   !$omp target enter data map(to: CS)
   !$omp target enter data map(to: CS%a_u, CS%a_v, CS%h_u, CS%h_v)
   !$omp target enter data map(to: CS%a_u_gl90, CS%a_v_gl90)
-  if (allocated(CS%kappa_gl90_2d)) then
-    !$omp target enter data map(to: CS%kappa_gl90_2d)
-  endif
+  !$omp target enter data map(to: CS%kappa_gl90_2d) if (allocated(CS%kappa_gl90_2d))
 
 end subroutine vertvisc_init
 
@@ -4366,15 +4296,9 @@ subroutine vertvisc_end(CS)
 
   !$omp target exit data map(release: CS%a_u, CS%a_v, CS%h_u, CS%h_v)
   !$omp target exit data map(release: CS%a_u_gl90, CS%a_v_gl90)
-  if (associated(CS%a1_shelf_u)) then
-    !$omp target exit data map(release: CS%a1_shelf_u)
-  endif
-  if (associated(CS%a1_shelf_v)) then
-    !$omp target exit data map(release: CS%a1_shelf_v)
-  endif
-  if (allocated(CS%kappa_gl90_2d)) then
-    !$omp target exit data map(release: CS%kappa_gl90_2d)
-  endif
+  !$omp target exit data map(release: CS%a1_shelf_u) if (associated(CS%a1_shelf_u))
+  !$omp target exit data map(release: CS%a1_shelf_v) if (associated(CS%a1_shelf_v))
+  !$omp target exit data map(release: CS%kappa_gl90_2d) if (allocated(CS%kappa_gl90_2d))
   !$omp target exit data map(release: CS)
 
   DEALLOC_(CS%a_u) ; DEALLOC_(CS%h_u)

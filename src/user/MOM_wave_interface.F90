@@ -2149,8 +2149,8 @@ subroutine Waves_end(CS)
   type(wave_parameters_CS), pointer :: CS !< Control structure
 
   ! Partial initialization (disabled/statistical-only waves) does not create mappings.
+  !$omp target exit data map(release: CS%Us_x, CS%Us_y) if (allocated(CS%Us_x))
   if (allocated(CS%Us_x)) then
-    !$omp target exit data map(release: CS%Us_x, CS%Us_y)
     !$omp target exit data map(release: CS)
   endif
 

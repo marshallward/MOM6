@@ -187,9 +187,7 @@ subroutine find_eta_3d(h, tv, G, GV, US, eta, eta_bt, halo_size, dZref)
       ! EOS integration is host-side until int_specific_vol_dp is ported.
       !$omp target update from(h)
       !$omp target update from(tv%T, tv%S)
-      if (associated(tv%p_surf)) then
-        !$omp target update from(tv%p_surf)
-      endif
+      !$omp target update from(tv%p_surf) if (associated(tv%p_surf))
       call find_dz_for_eta(h, tv, G, GV, US, dz_lay, halo_size)
       !$omp target update to(dz_lay)
     else
@@ -290,9 +288,7 @@ subroutine find_eta_2d(h, tv, G, GV, US, eta, eta_bt, halo_size, dZref)
       ! EOS integration is host-side until int_specific_vol_dp is ported.
       !$omp target update from(h)
       !$omp target update from(tv%T, tv%S)
-      if (associated(tv%p_surf)) then
-        !$omp target update from(tv%p_surf)
-      endif
+      !$omp target update from(tv%p_surf) if (associated(tv%p_surf))
       call find_dz_for_eta(h, tv, G, GV, US, dz_lay, halo_size)
       !$omp target update to(dz_lay)
     else

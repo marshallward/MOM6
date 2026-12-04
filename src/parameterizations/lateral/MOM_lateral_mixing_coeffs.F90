@@ -347,10 +347,8 @@ subroutine calc_resoln_function(h, tv, G, GV, US, CS, MEKE, OBC, dt, on_device)
       CS%kdgl90_struct(i,j,k) = CS%sqg_struct(i,j,k)
     enddo ; enddo ; enddo
   endif
-  if (allocated(CS%kdgl90_struct)) then
-    ! Publish the halo-complete host product once, not at each friction consumer.
-    !$omp target update to(CS%kdgl90_struct)
-  endif
+  ! Publish the halo-complete host product once, not at each friction consumer.
+  !$omp target update to(CS%kdgl90_struct) if (allocated(CS%kdgl90_struct))
 
   ! Calculate and store the ratio between deformation radius and grid-spacing
   ! at h-points [nondim].
@@ -2160,24 +2158,16 @@ subroutine VarMix_init(Time, G, GV, US, param_file, diag, CS)
   ! Only fields with current device consumers are mapped; other payloads remain host-owned.
   !$omp target enter data map(alloc: CS)
   !$omp target update to(CS)
-  if (allocated(CS%kdgl90_struct)) then
-    !$omp target enter data map(to: CS%kdgl90_struct)
-  endif
-  if (allocated(CS%Res_fn_h)) then
-    !$omp target enter data map(to: CS%Res_fn_h, CS%Res_fn_q)
-  endif
+  !$omp target enter data map(to: CS%kdgl90_struct) if (allocated(CS%kdgl90_struct))
+  !$omp target enter data map(to: CS%Res_fn_h, CS%Res_fn_q) if (allocated(CS%Res_fn_h))
 end subroutine VarMix_init
 
 !> Destructor for VarMix control structure
 subroutine VarMix_end(CS)
   type(VarMix_CS), intent(inout) :: CS
 
-  if (allocated(CS%kdgl90_struct)) then
-    !$omp target exit data map(release: CS%kdgl90_struct)
-  endif
-  if (allocated(CS%Res_fn_h)) then
-    !$omp target exit data map(release: CS%Res_fn_h, CS%Res_fn_q)
-  endif
+  !$omp target exit data map(release: CS%kdgl90_struct) if (allocated(CS%kdgl90_struct))
+  !$omp target exit data map(release: CS%Res_fn_h, CS%Res_fn_q) if (allocated(CS%Res_fn_h))
   !$omp target exit data map(release: CS)
 
   if (allocated(CS%ebt_struct))  deallocate(CS%ebt_struct)

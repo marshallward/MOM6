@@ -1362,9 +1362,7 @@ subroutine PressureForce_FV_Bouss(h, tv, PFu, PFv, G, GV, US, CS, ALE_CSp, ADp, 
   enddo
   !$omp target exit data map(delete: dpa)
 
-  if ((CS%calculate_SAL .or. CS%tides) .and. CS%tides_answer_date>20250131) then
-    !$omp target update from(e, pa)
-  endif
+  !$omp target update from(e, pa) if ((CS%calculate_SAL .or. CS%tides) .and. CS%tides_answer_date>20250131)
 
   ! Calculate and add SAL geopotential anomaly to interface height (new answers)
   if (CS%calculate_SAL .and. CS%tides_answer_date>20250131) then
@@ -1404,9 +1402,7 @@ subroutine PressureForce_FV_Bouss(h, tv, PFu, PFv, G, GV, US, CS, ALE_CSp, ADp, 
     enddo ; endif
   endif
 
-  if ((CS%calculate_SAL .or. CS%tides) .and. CS%tides_answer_date>20250131) then
-    !$omp target update to(e, pa)
-  endif
+  !$omp target update to(e, pa) if ((CS%calculate_SAL .or. CS%tides) .and. CS%tides_answer_date>20250131)
 
   if (CS%correction_intxpa .or. CS%reset_intxpa_integral) then
     !$omp target update from(e, pa)
@@ -1846,19 +1842,13 @@ subroutine PressureForce_FV_Bouss(h, tv, PFu, PFv, G, GV, US, CS, ALE_CSp, ADp, 
                   ((h(i,j,k) + h(i,j+1,k)) + h_neglect))
   enddo
 
-  if (CS%calculate_SAL .or. CS%tides) then
-    ! Preserve the later host diagnostic consumers before releasing device integrals.
-    !$omp target update from(intx_dpa, inty_dpa)
-  endif
+  ! Preserve the later host diagnostic consumers before releasing device integrals.
+  !$omp target update from(intx_dpa, inty_dpa) if (CS%calculate_SAL .or. CS%tides)
   !$omp target exit data map(delete: pa, intz_dpa, intx_dpa, inty_dpa, intx_pa, inty_pa)
 
   ! SAL and tide providers remain host-side; map their results for force/eta kernels.
-  if (CS%calculate_SAL) then
-    !$omp target enter data map(to: e_sal)
-  endif
-  if (CS%tides) then
-    !$omp target enter data map(to: e_tidal_eq, e_tidal_sal, e_sal_and_tide)
-  endif
+  !$omp target enter data map(to: e_sal) if (CS%calculate_SAL)
+  !$omp target enter data map(to: e_tidal_eq, e_tidal_sal, e_sal_and_tide) if (CS%tides)
 
   if (CS%tides_answer_date>20230630 .and. CS%bq_sal_tides) then
     ! Calculate SAL geopotential anomaly and add its gradient to pressure
@@ -1923,9 +1913,7 @@ subroutine PressureForce_FV_Bouss(h, tv, PFu, PFv, G, GV, US, CS, ALE_CSp, ADp, 
   endif
 
   if (present(pbce)) then
-    if (use_EOS) then
-      !$omp target update from(e)
-    endif
+    !$omp target update from(e) if (use_EOS)
     call set_pbce_Bouss(e, tv_tmp, G, GV, US, rho0_set_pbce, CS%GFS_scale, pbce)
     !$omp target update to(pbce) if (use_EOS)
   endif
@@ -1956,12 +1944,8 @@ subroutine PressureForce_FV_Bouss(h, tv, PFu, PFv, G, GV, US, CS, ALE_CSp, ADp, 
     endif
   endif
 
-  if (CS%calculate_SAL) then
-    !$omp target exit data map(release: e_sal)
-  endif
-  if (CS%tides) then
-    !$omp target exit data map(release: e_tidal_eq, e_tidal_sal, e_sal_and_tide)
-  endif
+  !$omp target exit data map(release: e_sal) if (CS%calculate_SAL)
+  !$omp target exit data map(release: e_tidal_eq, e_tidal_sal, e_sal_and_tide) if (CS%tides)
   !$omp end target data
 
   if (CS%use_stanley_pgf) then

@@ -414,6 +414,8 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
     !< Captured pressure-force time weighting [nondim].
   logical :: dyn_p_surf
   logical :: debug_redundant  ! If true, check redundant values on PE boundaries when debugging
+  logical :: need_u_BT_accel_diags ! Whether host diagnostics need zonal barotropic acceleration.
+  logical :: need_v_BT_accel_diags ! Whether host diagnostics need meridional barotropic acceleration.
   logical :: device_visc_rem
     !< The remnant group exchanges device fields without host staging.
   logical :: device_uvp, device_uv, device_hp_uv
@@ -685,9 +687,7 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
 
   call cpu_clock_begin(id_clock_btcalc)
 
-  if (associated(CS%OBC)) then
-    !$omp target update from(eta)
-  endif
+  !$omp target update from(eta) if (associated(CS%OBC))
   ! Calculate the relative layer weights for determining barotropic quantities.
   if (.not.BT_cont_BT_thick) then
     call btcalc(h, G, GV, CS%barotropic_CSp, OBC=CS%OBC)
@@ -741,19 +741,13 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
   if (showCallTree) call callTree_enter("btstep(), MOM_barotropic.F90")
   ! This is the predictor step call to btstep.
   ! The CS%ADp argument here stores the weights for certain integrated diagnostics.
-  if (associated(eta_PF_start)) then
-    !$omp target enter data map(to: eta_PF_start)
-  endif
+  !$omp target enter data map(to: eta_PF_start) if (associated(eta_PF_start))
   call btstep(u_inst, v_inst, eta, dt, u_bc_accel, v_bc_accel, forces, CS%pbce, CS%eta_PF, u_av, v_av, &
               CS%u_accel_bt, CS%v_accel_bt, eta_pred, CS%uhbt, CS%vhbt, G, GV, US, &
               CS%barotropic_CSp, CS%visc_rem_u, CS%visc_rem_v, SpV_avg, CS%ADp, CS%OBC, CS%BT_cont, &
               eta_PF_start, taux_bot, tauy_bot, uh_ptr, vh_ptr, u_ptr, v_ptr)
-  if (associated(CS%BT_cont) .or. CS%BT_use_layer_fluxes) then
-    !$omp target exit data map(release: uh_in, vh_in)
-  endif
-  if (associated(eta_PF_start)) then
-    !$omp target exit data map(release: eta_PF_start)
-  endif
+  !$omp target exit data map(release: uh_in, vh_in) if (associated(CS%BT_cont) .or. CS%BT_use_layer_fluxes)
+  !$omp target exit data map(release: eta_PF_start) if (associated(eta_PF_start))
   if (showCallTree) call callTree_leave("btstep()")
   call cpu_clock_end(id_clock_btstep)
 
@@ -1034,16 +1028,12 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
 
   if (showCallTree) call callTree_enter("btstep(), MOM_barotropic.F90")
   ! This is the corrector step call to btstep.
-  if (associated(eta_PF_start)) then
-    !$omp target enter data map(to: eta_PF_start)
-  endif
+  !$omp target enter data map(to: eta_PF_start) if (associated(eta_PF_start))
   call btstep(u_inst, v_inst, eta, dt, u_bc_accel, v_bc_accel, forces, CS%pbce, CS%eta_PF, u_av, v_av, &
               CS%u_accel_bt, CS%v_accel_bt, eta_pred, CS%uhbt, CS%vhbt, G, GV, US, &
               CS%barotropic_CSp, CS%visc_rem_u, CS%visc_rem_v, SpV_avg, CS%ADp, CS%OBC, CS%BT_cont, &
               eta_PF_start, taux_bot, tauy_bot, uh_ptr, vh_ptr, u_ptr, v_ptr, etaav=eta_av)
-  if (associated(eta_PF_start)) then
-    !$omp target exit data map(release: eta_PF_start)
-  endif
+  !$omp target exit data map(release: eta_PF_start) if (associated(eta_PF_start))
   if (CS%id_deta_dt>0) then
     !$omp target data map(from: deta_dt)
     do concurrent (j=js:je, i=is:ie)
@@ -1054,9 +1044,7 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
   do concurrent (j=js:je, i=is:ie)
     eta(i,j) = eta_pred(i,j)
   enddo
-  if (associated(CS%OBC)) then
-    !$omp target update from(eta)
-  endif
+  !$omp target update from(eta) if (associated(CS%OBC))
 
   call cpu_clock_end(id_clock_btstep)
   if (showCallTree) call callTree_leave("btstep()")
@@ -1172,9 +1160,7 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
                   uhbt=CS%uhbt, vhbt=CS%vhbt, visc_rem_u=CS%visc_rem_u, visc_rem_v=CS%visc_rem_v, &
                   u_cor=u_av, v_cor=v_av)
   ! OBC and debugging are the remaining host consumers of instantaneous velocities here.
-  if (associated(CS%OBC) .or. CS%debug) then
-    !$omp target update from(u_inst, v_inst)
-  endif
+  !$omp target update from(u_inst, v_inst) if (associated(CS%OBC) .or. CS%debug)
   call cpu_clock_end(id_clock_continuity)
   !$omp target update from(h) if (.not. device_h)
   call do_group_pass(CS%pass_h, G%Domain, clock=id_clock_pass)
@@ -1218,11 +1204,8 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
     vhtr(i,J,k) = vhtr(i,J,k) + vh(i,J,k)*dt
   enddo
 
-  if (device_av_uvh) then
-    if (CS%debug .or. (CS%id_uh > 0) .or. (CS%id_vh > 0)) then
-      !$omp target update from(uh, vh)
-    endif
-  endif
+  !$omp target update from(uh, vh) if (device_av_uvh .and. &
+  !$omp   (CS%debug .or. (CS%id_uh > 0) .or. (CS%id_vh > 0)))
   if (associated(CS%OBC)) then
     !$omp target update from(uhtr, vhtr, h)
     call update_segment_thickness_reservoirs(G, GV, uhtr, vhtr, h, CS%OBC)
@@ -1275,16 +1258,14 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
   !$omp target update from(v_av) if (CS%debug .or. (CS%id_vav > 0))
   if (CS%id_uav        > 0) call post_data(CS%id_uav, u_av,                 CS%diag)
   if (CS%id_vav        > 0) call post_data(CS%id_vav, v_av,                 CS%diag)
-  if ((CS%id_u_BT_accel > 0) .or. (CS%id_intz_u_BT_accel_2d > 0) .or. &
+  need_u_BT_accel_diags = (CS%id_u_BT_accel > 0) .or. (CS%id_intz_u_BT_accel_2d > 0) .or. &
       (CS%id_hf_u_BT_accel_2d > 0) .or. (CS%id_h_u_BT_accel > 0) .or. &
-      (CS%id_u_BT_accel_visc_rem > 0)) then
-    !$omp target update from(CS%u_accel_bt)
-  endif
-  if ((CS%id_v_BT_accel > 0) .or. (CS%id_intz_v_BT_accel_2d > 0) .or. &
+      (CS%id_u_BT_accel_visc_rem > 0)
+  !$omp target update from(CS%u_accel_bt) if (need_u_BT_accel_diags)
+  need_v_BT_accel_diags = (CS%id_v_BT_accel > 0) .or. (CS%id_intz_v_BT_accel_2d > 0) .or. &
       (CS%id_hf_v_BT_accel_2d > 0) .or. (CS%id_h_v_BT_accel > 0) .or. &
-      (CS%id_v_BT_accel_visc_rem > 0)) then
-    !$omp target update from(CS%v_accel_bt)
-  endif
+      (CS%id_v_BT_accel_visc_rem > 0)
+  !$omp target update from(CS%v_accel_bt) if (need_v_BT_accel_diags)
   if (CS%id_u_BT_accel > 0) call post_data(CS%id_u_BT_accel, CS%u_accel_bt, CS%diag)
   if (CS%id_v_BT_accel > 0) call post_data(CS%id_v_BT_accel, CS%v_accel_bt, CS%diag)
 
@@ -1540,9 +1521,7 @@ subroutine remap_dyn_split_RK2_aux_vars(G, GV, CS, h_old_u, h_old_v, h_new_u, h_
   call pass_vector(CS%diffu, CS%diffv, G%Domain, complete=.true.)
   ! Host remapping and its completed halo passes produce next-step RHS inputs.
   !$omp target update to(CS%diffu, CS%diffv)
-  if (CS%store_CAu) then
-    !$omp target update to(CS%u_av, CS%v_av, CS%CAu_pred, CS%CAv_pred)
-  endif
+  !$omp target update to(CS%u_av, CS%v_av, CS%CAu_pred, CS%CAv_pred) if (CS%store_CAu)
 
 end subroutine remap_dyn_split_RK2_aux_vars
 
@@ -1851,12 +1830,8 @@ subroutine initialize_dyn_split_RK2(u, v, h, tv, uh, vh, eta, Time, G, GV, US, p
     !$omp CS%BT_cont%FA_u_E0, CS%BT_cont%FA_u_EE, CS%BT_cont%uBT_WW, CS%BT_cont%uBT_EE, &
     !$omp CS%BT_cont%FA_v_S0, CS%BT_cont%FA_v_SS, CS%BT_cont%FA_v_N0, CS%BT_cont%FA_v_NN, &
     !$omp CS%BT_cont%vBT_SS, CS%BT_cont%vBT_NN)
-    if (allocated(CS%BT_cont%h_u)) then
-      !$omp target enter data map(to: CS%BT_cont%h_u)
-    endif
-    if (allocated(CS%BT_cont%h_v)) then
-      !$omp target enter data map(to: CS%BT_cont%h_v)
-    endif
+    !$omp target enter data map(to: CS%BT_cont%h_u) if (allocated(CS%BT_cont%h_u))
+    !$omp target enter data map(to: CS%BT_cont%h_v) if (allocated(CS%BT_cont%h_v))
   endif
 
   if (.not. query_initialized(CS%diffu, "diffu", restart_CS) .or. &
@@ -1932,9 +1907,7 @@ subroutine initialize_dyn_split_RK2(u, v, h, tv, uh, vh, eta, Time, G, GV, US, p
                    stagger=CGRID_NE, filename=dirs%input_filename, directory=dirs%restart_input_dir, &
                    success=read_uv, scale=US%m_s_to_L_T*US%T_to_s)
       CS%CAu_pred_stored = read_uv
-      if (read_uv) then
-        !$omp target update to(CS%CAu_pred, CS%CAv_pred)
-      endif
+      !$omp target update to(CS%CAu_pred, CS%CAv_pred) if (read_uv)
     else
       if (.not. query_initialized(CS%h_av, "h2", restart_CS)) then
         CS%h_av(:,:,:) = h(:,:,:)
@@ -1955,9 +1928,7 @@ subroutine initialize_dyn_split_RK2(u, v, h, tv, uh, vh, eta, Time, G, GV, US, p
   call do_group_pass(pass_av_h_uvh, G%Domain)
   ! Preserve the completed host halos in the retained state used by the first step.
   !$omp target update to(CS%u_av, CS%v_av, CS%h_av, CS%eta)
-  if (CS%CAu_pred_stored) then
-    !$omp target update to(CS%CAu_pred, CS%CAv_pred)
-  endif
+  !$omp target update to(CS%CAu_pred, CS%CAv_pred) if (CS%CAu_pred_stored)
   call cpu_clock_end(id_clock_pass_init)
 
   flux_units = get_flux_units(GV)
@@ -2223,12 +2194,8 @@ subroutine end_dyn_split_RK2(CS)
   DEALLOC_(CS%h_av) ; DEALLOC_(CS%u_av) ; DEALLOC_(CS%v_av)
 
   if (associated(CS%BT_cont)) then
-    if (allocated(CS%BT_cont%h_u)) then
-      !$omp target exit data map(release: CS%BT_cont%h_u)
-    endif
-    if (allocated(CS%BT_cont%h_v)) then
-      !$omp target exit data map(release: CS%BT_cont%h_v)
-    endif
+    !$omp target exit data map(release: CS%BT_cont%h_u) if (allocated(CS%BT_cont%h_u))
+    !$omp target exit data map(release: CS%BT_cont%h_v) if (allocated(CS%BT_cont%h_v))
     !$omp target exit data map(release: CS%BT_cont%FA_u_W0, CS%BT_cont%FA_u_WW, &
     !$omp CS%BT_cont%FA_u_E0, CS%BT_cont%FA_u_EE, CS%BT_cont%uBT_WW, CS%BT_cont%uBT_EE, &
     !$omp CS%BT_cont%FA_v_S0, CS%BT_cont%FA_v_SS, CS%BT_cont%FA_v_N0, CS%BT_cont%FA_v_NN, &
