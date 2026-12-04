@@ -707,10 +707,11 @@ subroutine step_MOM(forces_in, fluxes_in, sfc_state, Time_start, time_int_in, CS
   ! First determine the time step that is consistent with this call and an
   ! integer fraction of time_interval.
   if (do_dyn) then
-    use_forcing_ustar = associated(forces%ustar) .and. &
-                       (GV%Boussinesq .or. .not.associated(forces%tau_mag))
-    use_forcing_tau_mag = associated(forces%tau_mag) .and. &
-                         (.not.associated(forces%ustar) .or. .not.GV%Boussinesq)
+    use_forcing_ustar = associated(forces%ustar) &
+        .and. (GV%Boussinesq .or. .not. associated(forces%tau_mag))
+    use_forcing_tau_mag = associated(forces%tau_mag) &
+        .and. (.not. associated(forces%ustar) .or. .not. GV%Boussinesq)
+
     n_max = 1
     if (time_interval > CS%dt) n_max = ceiling(time_interval/CS%dt - 0.001)
 
@@ -822,12 +823,9 @@ subroutine step_MOM(forces_in, fluxes_in, sfc_state, Time_start, time_int_in, CS
 
   if (cycle_start) then
     CS%time_in_cycle = 0.0
-    do j=js,je ; do i=is,ie ; CS%ssh_rint(i,j) = 0.0 ; enddo ; enddo
-    if (CS%do_dynamics) then
-      do concurrent (j=js:je, i=is:ie)
-        CS%ssh_rint(i,j) = 0.0
-      enddo
-    endif
+    do concurrent (j=js:je, i=is:ie)
+      CS%ssh_rint(i,j) = 0.
+    enddo
 
     if (CS%VarMix%use_variable_mixing) then
       Time_end_diag = Time_start + real_to_time(cycle_time, unscale=US%T_to_s)
@@ -864,14 +862,12 @@ subroutine step_MOM(forces_in, fluxes_in, sfc_state, Time_start, time_int_in, CS
       call enable_averages(time_interval, Time_end_diag, CS%diag)
 
       !$omp target data map(to: forces) map(alloc: CS%tv, U_star)
-      ! find_ustar reads no thermo scalars. Do not overwrite a borrowed
-      ! parent's attached child descriptors with a whole-parent update.
 
       !$omp target enter data map(to: forces%ustar) if (use_forcing_ustar)
       !$omp target enter data map(to: forces%tau_mag) if (use_forcing_tau_mag)
-      ! Borrow/allocate the child without refreshing its parent.
+
       !$omp target enter data map(alloc: CS%tv%SpV_avg) if (allocated(CS%tv%SpV_avg))
-      if (.not.use_forcing_ustar) then
+      if (.not. use_forcing_ustar) then
         !$omp target update to(CS%tv%SpV_avg) if (allocated(CS%tv%SpV_avg))
       endif
 
@@ -885,6 +881,7 @@ subroutine step_MOM(forces_in, fluxes_in, sfc_state, Time_start, time_int_in, CS
       !$omp target exit data map(release: forces%ustar) if (use_forcing_ustar)
 
       !$omp end target data
+
       !$omp target update from(h) if (CS%do_dynamics)
       call thickness_to_dz(h, CS%tv, dz, G, GV, US, halo_size=1)
       call Update_Stokes_Drift(G, GV, US, Waves, dz, U_star, time_interval, do_dyn)
@@ -1115,21 +1112,16 @@ subroutine step_MOM(forces_in, fluxes_in, sfc_state, Time_start, time_int_in, CS
       ! Determining the time-average sea surface height is part of the algorithm.
       ! This may be eta_av if Boussinesq, or need to be diagnosed if not.
       CS%time_in_cycle = CS%time_in_cycle + dt
-      !$omp target data map(alloc: ssh) &
-      !$omp if (CS%do_dynamics)
-      call find_eta(h, CS%tv, G, GV, US, ssh, CS%eta_av_bc, dZref=G%Z_ref, &
-                    on_device=CS%do_dynamics)
-      if (CS%do_dynamics) then
-        do concurrent (j=js:je, i=is:ie)
-          CS%ssh_rint(i,j) = CS%ssh_rint(i,j) + dt*ssh(i,j)
-        enddo
-      else
-        do j=js,je ; do i=is,ie
-          CS%ssh_rint(i,j) = CS%ssh_rint(i,j) + dt*ssh(i,j)
-        enddo ; enddo
-      endif
+
+      !$omp target data map(alloc: ssh)
+      call find_eta(h, CS%tv, G, GV, US, ssh, CS%eta_av_bc, dZref=G%Z_ref)
+
+      do concurrent (j=js:je, i=is:ie)
+        CS%ssh_rint(i,j) = CS%ssh_rint(i,j) + dt * ssh(i,j)
+      enddo
+
       if (CS%IDs%id_ssh_inst > 0) then
-        !$omp target update from(ssh) if (CS%do_dynamics)
+        !$omp target update from(ssh)
         call enable_averages(dt, Time_local, CS%diag)
         call post_data(CS%IDs%id_ssh_inst, ssh, CS%diag)
         call disable_averaging(CS%diag)
@@ -1173,19 +1165,30 @@ subroutine step_MOM(forces_in, fluxes_in, sfc_state, Time_start, time_int_in, CS
   call cpu_clock_begin(id_clock_other)
 
   if (CS%time_in_cycle > 0.0) then
-    !$omp target update from(CS%ssh_rint) if (CS%do_dynamics)
+    !$omp target enter data map(alloc: ssh, CS%ave_ssh_ibc)
     I_wt_ssh = 1.0/CS%time_in_cycle
-    do j=js,je ; do i=is,ie
+    do concurrent (j=js:je, i=is:ie)
       ssh(i,j) = CS%ssh_rint(i,j)*I_wt_ssh
       CS%ave_ssh_ibc(i,j) = ssh(i,j)
-    enddo ; enddo
-    if (associated(CS%HA_CSp)) call HA_accum('ssh', ssh, Time_local, G, CS%HA_CSp)
+    enddo
+    if (associated(CS%HA_CSp)) then
+      !$omp target update from(ssh)
+      call HA_accum('ssh', ssh, Time_local, G, CS%HA_CSp)
+    endif
     if (do_dyn) then
-      call adjust_ssh_for_p_atm(CS%tv, G, GV, US, CS%ave_ssh_ibc, forces%p_surf_SSH, &
-                                CS%calc_rho_for_sea_lev)
+      if (associated(forces%p_surf_SSH)) then
+        !$omp target data map(to: forces%p_surf_SSH)
+        call adjust_ssh_for_p_atm(CS%tv, G, GV, US, CS%ave_ssh_ibc, forces%p_surf_SSH, &
+                                  CS%calc_rho_for_sea_lev)
+        !$omp end target data
+      endif
     elseif (do_thermo) then
-      call adjust_ssh_for_p_atm(CS%tv, G, GV, US, CS%ave_ssh_ibc, fluxes%p_surf_SSH, &
-                                CS%calc_rho_for_sea_lev)
+      if (associated(fluxes%p_surf_SSH)) then
+        !$omp target data map(to: fluxes%p_surf_SSH)
+        call adjust_ssh_for_p_atm(CS%tv, G, GV, US, CS%ave_ssh_ibc, fluxes%p_surf_SSH, &
+                                  CS%calc_rho_for_sea_lev)
+        !$omp end target data
+      endif
     endif
   endif
 
@@ -1233,6 +1236,10 @@ subroutine step_MOM(forces_in, fluxes_in, sfc_state, Time_start, time_int_in, CS
       call deallocate_surface_state(sfc_state_diag)
     endif
     if (showCallTree) call callTree_waypoint("Done with end cycle diagnostics (step_MOM)")
+  endif
+
+  if (CS%time_in_cycle > 0.0) then
+    !$omp target exit data map(release: ssh, CS%ave_ssh_ibc)
   endif
 
   ! Accumulate the surface fluxes for assessing conservation
@@ -2463,8 +2470,12 @@ subroutine step_offline(forces, fluxes, sfc_state, Time_start, time_interval, CS
 
   endif
 
-  call adjust_ssh_for_p_atm(CS%tv, G, GV, US, CS%ave_ssh_ibc, forces%p_surf_SSH, &
-                            CS%calc_rho_for_sea_lev)
+  if (associated(forces%p_surf_SSH)) then
+    !$omp target data map(tofrom: CS%ave_ssh_ibc) map(to: forces%p_surf_SSH)
+    call adjust_ssh_for_p_atm(CS%tv, G, GV, US, CS%ave_ssh_ibc, &
+        forces%p_surf_SSH, CS%calc_rho_for_sea_lev)
+    !$omp end target data
+  endif
   call extract_surface_state(CS, sfc_state)
 
   call disable_averaging(CS%diag)
@@ -3235,11 +3246,9 @@ subroutine initialize_MOM(Time, Time_init, param_file, dirs, CS, &
 
   call tracer_registry_init(param_file, CS%tracer_Reg)
 
-  ! Own the parent before any embedded structures are mapped. Device consumers
-  ! receive initialized child descriptors explicitly; host-only controls stay on the host.
-  if (CS%do_dynamics) then
-    !$omp target enter data map(alloc: CS)
-  endif
+  ! The caller owns the parent mapping. Initialize it before mapping any children;
+  ! later scalar changes are published explicitly without overwriting child descriptors.
+  !$omp target update to(CS)
 
   ! Allocate and initialize space for the primary time-varying MOM variables.
   is   = HI%isc   ; ie   = HI%iec  ; js   = HI%jsc  ; je   = HI%jec ; nz = GV%ke
@@ -3349,12 +3358,15 @@ subroutine initialize_MOM(Time, Time_init, param_file, dirs, CS, &
 
   if (CS%interp_p_surf) allocate(CS%p_surf_prev(isd:ied,jsd:jed), source=0.0)
 
-  ALLOC_(CS%ssh_rint(isd:ied,jsd:jed)) ; CS%ssh_rint(:,:) = 0.0
+  ALLOC_(CS%ssh_rint(isd:ied,jsd:jed))
   ALLOC_(CS%ave_ssh_ibc(isd:ied,jsd:jed)) ; CS%ave_ssh_ibc(:,:) = 0.0
   ALLOC_(CS%eta_av_bc(isd:ied,jsd:jed)) ; CS%eta_av_bc(:,:) = 0.0 ! -G%Z_ref
-  !$omp target enter data map(alloc: CS%eta_av_bc, CS%ssh_rint) &
-  !$omp if (CS%do_dynamics)
-  !$omp target update to(CS%eta_av_bc, CS%ssh_rint) if (CS%do_dynamics)
+  !$omp target enter data map(alloc: CS%ssh_rint)
+  do concurrent (j=jsd:jed, i=isd:ied)
+    CS%ssh_rint(i,j) = 0.0
+  enddo
+  !$omp target enter data map(alloc: CS%eta_av_bc) if (CS%do_dynamics)
+  !$omp target update to(CS%eta_av_bc) if (CS%do_dynamics)
   CS%time_in_cycle = 0.0 ; CS%time_in_thermo_cycle = 0.0
 
   !allocate porous topography variables
@@ -4112,11 +4124,14 @@ subroutine initialize_MOM(Time, Time_init, param_file, dirs, CS, &
   endif
 
   if (.not.query_initialized(CS%ave_ssh_ibc, "ave_ssh", restart_CSp)) then
+    !$omp target data map(alloc: CS%ave_ssh_ibc)
     if (CS%split) then
       call find_eta(CS%h, CS%tv, G, GV, US, CS%ave_ssh_ibc, eta, dZref=G%Z_ref)
     else
       call find_eta(CS%h, CS%tv, G, GV, US, CS%ave_ssh_ibc, dZref=G%Z_ref)
     endif
+    !$omp target update from(CS%ave_ssh_ibc)
+    !$omp end target data
     call set_initialized(CS%ave_ssh_ibc, "ave_ssh", restart_CSp)
   endif
   if (CS%split) deallocate(eta)
@@ -4207,7 +4222,10 @@ subroutine finish_MOM_initialization(Time, dirs, CS)
     restart_CSp_tmp = CS%restart_CS
     call restart_registry_lock(restart_CSp_tmp, unlocked=.true.)
     allocate(z_interface(SZI_(G),SZJ_(G),SZK_(GV)+1))
+    !$omp target data map(alloc: z_interface)
     call find_eta(CS%h, CS%tv, G, GV, US, z_interface, dZref=G%Z_ref)
+    !$omp target update from(z_interface)
+    !$omp end target data
     call register_restart_field(z_interface, "eta", .true., restart_CSp_tmp, &
                                 "Interface heights", "meter", z_grid='i', conversion=US%Z_to_m)
     ! NOTE: write_ic=.true. routes routine to fms2 IO write_initial_conditions interface
@@ -4362,13 +4380,15 @@ end subroutine set_restart_fields
 
 !> Apply a correction to the sea surface height to compensate
 !! for the atmospheric pressure (the inverse barometer).
+!! The caller supplies mapped, device-current ssh and pressure. The corrected result
+!! is device-current; EOS evaluation is fenced on the host until it is ported.
 subroutine adjust_ssh_for_p_atm(tv, G, GV, US, ssh, p_atm, use_EOS)
   type(thermo_var_ptrs),             intent(in)    :: tv  !< A structure pointing to various thermodynamic variables
   type(ocean_grid_type),             intent(in)    :: G   !< ocean grid structure
   type(verticalGrid_type),           intent(in)    :: GV  !< ocean vertical grid structure
   type(unit_scale_type),             intent(in)    :: US  !< A dimensional unit scaling type
   real, dimension(SZI_(G),SZJ_(G)),  intent(inout) :: ssh !< time mean surface height [Z ~> m]
-  real, dimension(:,:),              pointer       :: p_atm !< Ocean surface pressure [R L2 T-2 ~> Pa]
+  real, dimension(SZI_(G),SZJ_(G)),  intent(in)    :: p_atm !< Ocean surface pressure [R L2 T-2 ~> Pa]
   logical,                           intent(in)    :: use_EOS !< If true, calculate the density for
                                                        !! the SSH correction using the equation of state.
 
@@ -4380,24 +4400,25 @@ subroutine adjust_ssh_for_p_atm(tv, G, GV, US, ssh, p_atm, use_EOS)
   integer :: i, j, is, ie, js, je
 
   is = G%isc ; ie = G%iec ; js = G%jsc ; je = G%jec
-  EOSdom(:) = EOS_domain(G%HI)
-  if (associated(p_atm)) then
-    calc_rho = use_EOS .and. associated(tv%eqn_of_state)
-    ! Correct the output sea surface height for the contribution from the ice pressure.
+  calc_rho = use_EOS .and. associated(tv%eqn_of_state)
+  ! Correct the output sea surface height for the contribution from the ice pressure.
+  if (calc_rho) then
+    ! TODO: Port EOS evaluation; these transfers fence the remaining host work.
+    !$omp target update from(ssh, p_atm, tv%T, tv%S)
+    EOSdom(:) = EOS_domain(G%HI)
     do j=js,je
-      if (calc_rho) then
-        call calculate_density(tv%T(:,j,1), tv%S(:,j,1), 0.5*p_atm(:,j), Rho_conv, &
-                               tv%eqn_of_state, EOSdom)
-        do i=is,ie
-          IgR0 = 1.0 / (Rho_conv(i) * GV%g_Earth)
-          ssh(i,j) = ssh(i,j) + p_atm(i,j) * IgR0
-        enddo
-      else
-        IgR0 = 1.0 / (GV%Rho0 * GV%g_Earth)
-        do i=is,ie
-          ssh(i,j) = ssh(i,j) + p_atm(i,j) * IgR0
-        enddo
-      endif
+      call calculate_density(tv%T(:,j,1), tv%S(:,j,1), 0.5*p_atm(:,j), Rho_conv, &
+                             tv%eqn_of_state, EOSdom)
+      do i=is,ie
+        IgR0 = 1.0 / (Rho_conv(i) * GV%g_Earth)
+        ssh(i,j) = ssh(i,j) + p_atm(i,j) * IgR0
+      enddo
+    enddo
+    !$omp target update to(ssh)
+  else
+    IgR0 = 1.0 / (GV%Rho0 * GV%g_Earth)
+    do concurrent (j=js:je, i=is:ie)
+      ssh(i,j) = ssh(i,j) + p_atm(i,j) * IgR0
     enddo
   endif
 
@@ -4480,6 +4501,7 @@ subroutine extract_surface_state(CS, sfc_state_in)
   sfc_state%T_is_conT = CS%tv%T_is_conT
   sfc_state%S_is_absS = CS%tv%S_is_absS
 
+  !$omp target update from(CS%ave_ssh_ibc)
   do j=js,je ; do i=is,ie
     sfc_state%sea_lev(i,j) = CS%ave_ssh_ibc(i,j)
   enddo ; enddo
@@ -5069,8 +5091,8 @@ subroutine MOM_end(CS)
   if (associated(CS%tv%internal_heat)) deallocate(CS%tv%internal_heat)
   if (associated(CS%tv%TempxPmE)) deallocate(CS%tv%TempxPmE)
 
-  !$omp target exit data map(release: CS%eta_av_bc, CS%ssh_rint) &
-  !$omp if (CS%do_dynamics)
+  !$omp target exit data map(release: CS%ssh_rint)
+  !$omp target exit data map(release: CS%eta_av_bc) if (CS%do_dynamics)
   DEALLOC_(CS%ave_ssh_ibc) ; DEALLOC_(CS%ssh_rint) ; DEALLOC_(CS%eta_av_bc)
 
   ! TODO: debug_truncations deallocation
@@ -5135,9 +5157,6 @@ subroutine MOM_end(CS)
   ! TODO: This may create a domain memory leak, and needs investigation.
   call deallocate_MOM_domain(CS%G_in%domain, cursory=.true.)
 
-  if (CS%do_dynamics) then
-    !$omp target exit data map(release: CS)
-  endif
   call unit_scaling_end(CS%US)
 
   call cpu_clock_end(id_clock_MOM_end) ; call cpu_clock_end(id_clock_ocean)

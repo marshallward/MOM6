@@ -603,10 +603,11 @@ subroutine write_energy(u, v, h, tv, day, n, G, GV, US, CS, tracer_CSp, dt_forci
     do k=1,nz ; vol_lay(k) = (1.0 / GV%Rho0) * mass_lay(k) ; enddo
   else
     if (CS%do_APE_calc) then
-      ! The non-Boussinesq interface-height/EOS calculation is still host-owned.
-      !$omp target update from(h) if (run_device)
+      !$omp target data map(to: h) map(alloc: eta)
+      !$omp target update to(h) if (.not.run_device)
       call find_eta(h, tv, G, GV, US, eta, dZref=G%Z_ref)
-      !$omp target update to(eta) if (run_device)
+      !$omp target update from(eta) if (.not.run_device)
+      !$omp end target data
       !$omp target teams distribute parallel do collapse(3) if (run_device)
       do k=1,nz ; do j=js,je ; do i=is,ie
         tmp1(i,j,k) = (eta(i,j,K)-eta(i,j,K+1)) * areaTm(i,j)

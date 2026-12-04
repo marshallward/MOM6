@@ -996,7 +996,12 @@ subroutine calculate_vertical_integrals(h, tv, p_surf, G, GV, US, CS)
   endif
 
   if (CS%id_col_ht > 0) then
+    !$omp target data map(to: h) map(alloc: z_top)
+    ! This diagnostic is host-owned, including any host-updated input thickness.
+    !$omp target update to(h)
     call find_eta(h, tv, G, GV, US, z_top)
+    !$omp target update from(z_top)
+    !$omp end target data
     do j=js,je ; do i=is,ie
       z_bot(i,j) = z_top(i,j) + G%bathyT(i,j)
     enddo ; enddo
@@ -1643,8 +1648,10 @@ subroutine post_surface_dyn_diags(IDs, G, diag, sfc_state, ssh)
 
   is = G%isc ; ie = G%iec ; js = G%jsc ; je = G%jec
 
-  if (IDs%id_ssh > 0) &
+  if (IDs%id_ssh > 0) then
+    !$omp target update from(ssh)
     call post_data(IDs%id_ssh, ssh, diag)
+  endif
 
   if (IDs%id_ssu > 0) &
     call post_data(IDs%id_ssu, sfc_state%u, diag)
@@ -1705,6 +1712,7 @@ subroutine post_surface_thermo_diags(IDs, G, GV, US, diag, dt_int, sfc_state, tv
 
   ! area mean SSH
   if (IDs%id_ssh_ga > 0) then
+    !$omp target update from(ssh)
     ssh_ga = global_area_mean(ssh, G, tmp_scale=US%Z_to_m)
     call post_data(IDs%id_ssh_ga, ssh_ga, diag)
   endif
@@ -1712,6 +1720,7 @@ subroutine post_surface_thermo_diags(IDs, G, GV, US, diag, dt_int, sfc_state, tv
   ! post the dynamic sea level, zos, and zossq.
   ! zos is ave_ssh with sea ice inverse barometer removed, and with zero global area mean.
   if (IDs%id_zos > 0 .or. IDs%id_zossq > 0) then
+    !$omp target update from(ssh_ibc)
     zos_area_mean = global_area_mean(ssh_ibc, G, tmp_scale=US%Z_to_m)
     do j=js,je ; do i=is,ie
       zos(i,j) = ssh_ibc(i,j) - G%mask2dT(i,j)*zos_area_mean
@@ -1727,6 +1736,7 @@ subroutine post_surface_thermo_diags(IDs, G, GV, US, diag, dt_int, sfc_state, tv
 
   ! post total volume of the liquid ocean
   if (IDs%id_volo > 0) then
+    !$omp target update from(ssh)
     do j=js,je ; do i=is,ie
       work_2d(i,j) = G%mask2dT(i,j) * (ssh(i,j) + G%bathyT(i,j))
     enddo ; enddo

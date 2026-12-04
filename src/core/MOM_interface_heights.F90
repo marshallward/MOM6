@@ -121,6 +121,8 @@ end subroutine find_dz_for_eta
 !! form for consistency with the calculation of the pressure gradient forces.
 !! Additionally, these height may be dilated for consistency with the
 !! corresponding time-average quantity from the barotropic calculation.
+!! The caller must map eta; the result is device-current. Host consumers must
+!! explicitly download eta. Unmapped input arrays are staged from the host.
 subroutine find_eta_3d(h, tv, G, GV, US, eta, eta_bt, halo_size, dZref)
   type(ocean_grid_type),                      intent(in)  :: G   !< The ocean's grid structure.
   type(verticalGrid_type),                    intent(in)  :: GV  !< The ocean's vertical grid structure.
@@ -141,8 +143,8 @@ subroutine find_eta_3d(h, tv, G, GV, US, eta, eta_bt, halo_size, dZref)
 
   ! Local variables
   real :: dz_lay(SZI_(G),SZJ_(G),SZK_(GV)) ! The change in height across a layer [Z ~> m]
-  real :: dilate(SZI_(G))                 ! A non-dimensional dilation factor [nondim]
-  real :: htot(SZI_(G))                   ! total thickness [H ~> m or kg m-2]
+  real :: dilate(SZI_(G),SZJ_(G))         ! A non-dimensional dilation factor [nondim]
+  real :: htot(SZI_(G),SZJ_(G))           ! total thickness [H ~> m or kg m-2]
   real :: dZ_ref    ! The difference in the reference height between G%bathyT and eta [Z ~> m].
                     ! dZ_ref is 0 unless the optional argument dZref is present.
   integer :: i, j, k, isv, iev, jsv, jev, nz, halo
@@ -157,58 +159,71 @@ subroutine find_eta_3d(h, tv, G, GV, US, eta, eta_bt, halo_size, dZref)
 
   dZ_ref = 0.0 ; if (present(dZref)) dZ_ref = dZref
 
+  !$omp target data map(to: h)
   if (GV%Boussinesq) then
-    !$OMP parallel default(shared) private(dilate,htot)
-    !$OMP do
-    do j=jsv,jev ; do i=isv,iev ; eta(i,j,nz+1) = -(G%bathyT(i,j) + dZ_ref) ; enddo ; enddo
-    !$OMP do
-    do j=jsv,jev ; do k=nz,1,-1 ; do i=isv,iev
-      eta(i,j,K) = eta(i,j,K+1) + h(i,j,k)*GV%H_to_Z
-    enddo ; enddo ; enddo
+    do concurrent (j=jsv:jev, i=isv:iev)
+      eta(i,j,nz+1) = -(G%bathyT(i,j) + dZ_ref)
+      do k=nz,1,-1
+        eta(i,j,K) = eta(i,j,K+1) + h(i,j,k)*GV%H_to_Z
+      enddo
+    enddo
     if (present(eta_bt)) then
       ! Dilate the water column to agree with the free surface height
       ! that is used for the dynamics.
-      !$OMP do
-      do j=jsv,jev    !$OMP parallel do default(shared)
-
-        do i=isv,iev
-          dilate(i) = (eta_bt(i,j)*GV%H_to_Z + G%bathyT(i,j)) / &
-                      (eta(i,j,1) + (G%bathyT(i,j) + dZ_ref))
+      !$omp target data map(to: eta_bt) map(alloc: dilate)
+      do concurrent (j=jsv:jev, i=isv:iev)
+        dilate(i,j) = (eta_bt(i,j)*GV%H_to_Z + G%bathyT(i,j)) / &
+                     (eta(i,j,1) + (G%bathyT(i,j) + dZ_ref))
+        do k=1,nz
+          eta(i,j,K) = dilate(i,j) * (eta(i,j,K) + (G%bathyT(i,j) + dZ_ref)) - &
+                        (G%bathyT(i,j) + dZ_ref)
         enddo
-        do k=1,nz ; do i=isv,iev
-          eta(i,j,K) = dilate(i) * (eta(i,j,K) + (G%bathyT(i,j) + dZ_ref)) - &
-                       (G%bathyT(i,j) + dZ_ref)
-        enddo ; enddo
+      enddo
+      !$omp end target data
+    endif
+  else
+    !$omp target data map(alloc: dz_lay)
+    if (associated(tv%eqn_of_state)) then
+      ! EOS integration is host-side until int_specific_vol_dp is ported.
+      !$omp target update from(h)
+      !$omp target update from(tv%T, tv%S)
+      if (associated(tv%p_surf)) then
+        !$omp target update from(tv%p_surf)
+      endif
+      call find_dz_for_eta(h, tv, G, GV, US, dz_lay, halo_size)
+      !$omp target update to(dz_lay)
+    else
+      do concurrent (k=1:nz, j=jsv:jev, i=isv:iev)
+        dz_lay(i,j,k) = GV%H_to_RZ*h(i,j,k) / GV%Rlay(k)
       enddo
     endif
-    !$OMP end parallel
-  else
-    call find_dz_for_eta(h, tv, G, GV, US, dz_lay, halo_size)
-    !$OMP parallel default(shared) private(dilate,htot)
-    !$OMP do
-    do j=jsv,jev
-      do i=isv,iev ; eta(i,j,nz+1) = -(G%bathyT(i,j) + dZ_ref) ; enddo
-      do k=nz,1,-1 ; do i=isv,iev
+    do concurrent (j=jsv:jev, i=isv:iev)
+      eta(i,j,nz+1) = -(G%bathyT(i,j) + dZ_ref)
+      do k=nz,1,-1
         eta(i,j,K) = eta(i,j,K+1) + dz_lay(i,j,k)
-      enddo ; enddo
+      enddo
     enddo
 
     if (present(eta_bt)) then
       ! Dilate the water column to agree with the free surface height
       ! from the time-averaged barotropic solution.
-      !$OMP do
-      do j=jsv,jev
-        do i=isv,iev ; htot(i) = GV%H_subroundoff ; enddo
-        do k=1,nz ; do i=isv,iev ; htot(i) = htot(i) + h(i,j,k) ; enddo ; enddo
-        do i=isv,iev ; dilate(i) = eta_bt(i,j) / htot(i) ; enddo
-        do k=1,nz ; do i=isv,iev
-          eta(i,j,K) = dilate(i) * (eta(i,j,K) + (G%bathyT(i,j) + dZ_ref)) - &
-                       (G%bathyT(i,j) + dZ_ref)
-        enddo ; enddo
+      !$omp target data map(to: eta_bt) map(alloc: dilate, htot)
+      do concurrent (j=jsv:jev, i=isv:iev)
+        htot(i,j) = GV%H_subroundoff
+        do k=1,nz
+          htot(i,j) = htot(i,j) + h(i,j,k)
+        enddo
+        dilate(i,j) = eta_bt(i,j) / htot(i,j)
+        do k=1,nz
+          eta(i,j,K) = dilate(i,j) * (eta(i,j,K) + (G%bathyT(i,j) + dZ_ref)) - &
+                        (G%bathyT(i,j) + dZ_ref)
+        enddo
       enddo
+      !$omp end target data
     endif
-    !$OMP end parallel
+    !$omp end target data
   endif
+  !$omp end target data
 
 end subroutine find_eta_3d
 
@@ -216,7 +231,9 @@ end subroutine find_eta_3d
 !! with the calculation of the pressure gradient forces.  Additionally, the sea
 !! surface height may be adjusted for consistency with the corresponding
 !! time-average quantity from the barotropic calculation.
-subroutine find_eta_2d(h, tv, G, GV, US, eta, eta_bt, halo_size, dZref, on_device)
+!! The caller must map eta; the result is device-current. Host consumers must
+!! explicitly download eta. Unmapped input arrays are staged from the host.
+subroutine find_eta_2d(h, tv, G, GV, US, eta, eta_bt, halo_size, dZref)
   type(ocean_grid_type),                      intent(in)  :: G   !< The ocean's grid structure.
   type(verticalGrid_type),                    intent(in)  :: GV  !< The ocean's vertical grid structure.
   type(unit_scale_type),                      intent(in)  :: US  !< A dimensional unit scaling type
@@ -233,80 +250,78 @@ subroutine find_eta_2d(h, tv, G, GV, US, eta, eta_bt, halo_size, dZref, on_devic
                                                                  !! which to calculate eta.
   real,                             optional, intent(in)  :: dZref !< The difference in the
                      !! reference height between G%bathyT and eta [Z ~> m]. The default is 0.
-  logical, optional, intent(in) :: on_device
-    !< If true, use caller-mapped fields and return eta device-current; default false.
 
   ! Local variables
   real :: dz_lay(SZI_(G),SZJ_(G),SZK_(GV)) ! The change in height across a layer [Z ~> m]
-  real :: htot(SZI_(G))  ! The sum of all layers' thicknesses [H ~> m or kg m-2].
+  real :: htot(SZI_(G),SZJ_(G)) ! The sum of all layers' thicknesses [H ~> m or kg m-2].
   real :: dZ_ref    ! The difference in the reference height between G%bathyT and eta [Z ~> m].
                     ! dZ_ref is 0 unless the optional argument dZref is present.
   integer :: i, j, k, is, ie, js, je, nz, halo
-  logical :: use_device
-    !< Whether the caller supplies device-current inputs and mapped output storage.
 
-  use_device = .false. ; if (present(on_device)) use_device = on_device
   halo = 0 ; if (present(halo_size)) halo = max(0,halo_size)
   is = G%isc-halo ; ie = G%iec+halo ; js = G%jsc-halo ; je = G%jec+halo
   nz = GV%ke
 
   dZ_ref = 0.0 ; if (present(dZref)) dZ_ref = dZref
 
-  if (use_device .and. GV%Boussinesq) then
+  ! The caller maps eta and explicitly downloads it for any host consumers.
+  ! Existing input mappings retain device authority; host-only callers stage h here.
+  if (GV%Boussinesq) then
     if (present(eta_bt)) then
+      !$omp target data map(to: eta_bt)
       do concurrent (j=js:je, i=is:ie)
         eta(i,j) = GV%H_to_Z*eta_bt(i,j) - dZ_ref
       enddo
+      !$omp end target data
       return
-    endif
-  endif
-
-  ! Retain the host algorithms and ordered vertical sums for other cases.
-  !$omp target update from(h) if (use_device)
-  if (present(eta_bt)) then
-    !$omp target update from(eta_bt) if (use_device)
-  endif
-  if (GV%Boussinesq) then
-    if (present(eta_bt)) then
-      !$OMP parallel do default(shared)
-      do j=js,je ; do i=is,ie
-        eta(i,j) = GV%H_to_Z*eta_bt(i,j) - dZ_ref
-      enddo ; enddo
     else
-      !$OMP parallel do default(shared)
-      do j=js,je
-        do i=is,ie ; eta(i,j) = -(G%bathyT(i,j) + dZ_ref) ; enddo
-        do k=1,nz ; do i=is,ie
+      !$omp target data map(to: h)
+      do concurrent (j=js:je, i=is:ie)
+        eta(i,j) = -(G%bathyT(i,j) + dZ_ref)
+        do k=1,nz
           eta(i,j) = eta(i,j) + h(i,j,k)*GV%H_to_Z
-        enddo ; enddo
+        enddo
       enddo
+      !$omp end target data
     endif
   else
-    call find_dz_for_eta(h, tv, G, GV, US, dz_lay, halo_size)
-    !$OMP parallel default(shared) private(htot)
-    !$OMP do
-    do j=js,je
-      do i=is,ie ; eta(i,j) = -(G%bathyT(i,j) + dZ_ref) ; enddo
-      do k=1,nz ; do i=is,ie
+    !$omp target data map(to: h) map(alloc: dz_lay)
+    if (associated(tv%eqn_of_state)) then
+      ! EOS integration is host-side until int_specific_vol_dp is ported.
+      !$omp target update from(h)
+      !$omp target update from(tv%T, tv%S)
+      if (associated(tv%p_surf)) then
+        !$omp target update from(tv%p_surf)
+      endif
+      call find_dz_for_eta(h, tv, G, GV, US, dz_lay, halo_size)
+      !$omp target update to(dz_lay)
+    else
+      do concurrent (k=1:nz, j=js:je, i=is:ie)
+        dz_lay(i,j,k) = GV%H_to_RZ*h(i,j,k) / GV%Rlay(k)
+      enddo
+    endif
+    do concurrent (j=js:je, i=is:ie)
+      eta(i,j) = -(G%bathyT(i,j) + dZ_ref)
+      do k=1,nz
         eta(i,j) = eta(i,j) + dz_lay(i,j,k)
-      enddo ; enddo
+      enddo
     enddo
     if (present(eta_bt)) then
       !   Dilate the water column to agree with the time-averaged column
       ! mass from the barotropic solution.
-      !$OMP do
-      do j=js,je
-        do i=is,ie ; htot(i) = GV%H_subroundoff ; enddo
-        do k=1,nz ; do i=is,ie ; htot(i) = htot(i) + h(i,j,k) ; enddo ; enddo
-        do i=is,ie
-          eta(i,j) = (eta_bt(i,j) / htot(i)) * (eta(i,j) + (G%bathyT(i,j) + dZ_ref)) - &
-                     (G%bathyT(i,j) + dZ_ref)
+      !$omp target data map(to: eta_bt) map(alloc: htot)
+      do concurrent (j=js:je, i=is:ie)
+        htot(i,j) = GV%H_subroundoff
+        do k=1,nz
+          htot(i,j) = htot(i,j) + h(i,j,k)
         enddo
+        eta(i,j) = (eta_bt(i,j) / htot(i,j)) * (eta(i,j) + (G%bathyT(i,j) + dZ_ref)) - &
+                   (G%bathyT(i,j) + dZ_ref)
       enddo
+      !$omp end target data
     endif
-    !$OMP end parallel
+    !$omp end target data
   endif
-  !$omp target update to(eta) if (use_device)
 
 end subroutine find_eta_2d
 
