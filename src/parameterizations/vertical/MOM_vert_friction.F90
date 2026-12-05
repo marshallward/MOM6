@@ -1645,30 +1645,28 @@ subroutine vertvisc_remnant_u(visc_rem_u, visc, dt, G, GV, CS, nIIB, njj)
     enddo
     do concurrent (jj=1:jje) DO_LOCALITY(local(k))
       do k=2,nz
-        do concurrent (II=1:IIe) DO_LOCALITY(local(I,j,Ray,b_denom_1))
+        do concurrent (II=1:IIe, do_ij(II,jj)) DO_LOCALITY(local(I,j,Ray,b_denom_1))
           I = IsbB + II - 1
           j = jsb + jj - 1
 
-          if (do_ij(II,jj)) then
-            Ray = 0.
-            if (have_Ray) Ray = visc%Ray_u(I,j,k)
-            c1(II,jj,k) = dt * CS%a_u(I,j,K) * b1(II,jj)
-            b_denom_1 = CS%h_u(I,j,k) + dt * (Ray + CS%a_u(I,j,K) * d1(II,jj))
-            b1(II,jj) = 1.0 / (b_denom_1 + dt * CS%a_u(I,j,K+1))
-            d1(II,jj) = b_denom_1 * b1(II,jj)
-            visc_rem_u(I,j,k) = (CS%h_u(I,j,k) + dt * CS%a_u(I,j,K) * visc_rem_u(I,j,k-1)) * b1(II,jj)
-          endif
+          Ray = 0.
+          if (have_Ray) Ray = visc%Ray_u(I,j,k)
+          c1(II,jj,k) = dt * CS%a_u(I,j,K) * b1(II,jj)
+          b_denom_1 = CS%h_u(I,j,k) + dt * (Ray + CS%a_u(I,j,K) * d1(II,jj))
+          b1(II,jj) = 1.0 / (b_denom_1 + dt * CS%a_u(I,j,K+1))
+          d1(II,jj) = b_denom_1 * b1(II,jj)
+          visc_rem_u(I,j,k) = (CS%h_u(I,j,k) + dt * CS%a_u(I,j,K) * visc_rem_u(I,j,k-1)) * b1(II,jj)
         enddo
         !### Force FMA evaluation of b1 by blocking lookahead with an impossible branch.
         ! TODO: Before finalization, restore this workaround for Intel CPU FMA builds only.
         ! if (dt < 0) exit
       enddo
       do k=nz-1,1,-1
-        do concurrent (II=1:IIe) DO_LOCALITY(local(I,j))
+        do concurrent (II=1:IIe, do_ij(II,jj)) DO_LOCALITY(local(I,j))
           I = IsbB + II - 1
           j = jsb + jj - 1
 
-          if (do_ij(II,jj)) visc_rem_u(I,j,k) = visc_rem_u(I,j,k) + c1(II,jj,k+1) * visc_rem_u(I,j,k+1)
+          visc_rem_u(I,j,k) = visc_rem_u(I,j,k) + c1(II,jj,k+1) * visc_rem_u(I,j,k+1)
         enddo
       enddo
     enddo ! jj-loop over rows within a block
@@ -1738,30 +1736,28 @@ subroutine vertvisc_remnant_v(visc_rem_v, visc, dt, G, GV, CS, nii, nJJB)
     enddo
     do concurrent (JJ=1:JJe) DO_LOCALITY(local(k))
       do k=2,nz
-        do concurrent (ii=1:iie) DO_LOCALITY(local(i,J,Ray,b_denom_1))
+        do concurrent (ii=1:iie, do_ij(ii,JJ)) DO_LOCALITY(local(i,J,Ray,b_denom_1))
           i = isb + ii - 1
           J = JsbB + JJ - 1
 
-          if (do_ij(ii,JJ)) then
-            Ray = 0.
-            if (have_Ray) Ray = visc%Ray_v(i,J,k)
-            c1(ii,JJ,k) = dt * CS%a_v(i,J,K) * b1(ii,JJ)
-            b_denom_1 = CS%h_v(i,J,k) + dt * (Ray + CS%a_v(i,J,K) * d1(ii,JJ))
-            b1(ii,JJ) = 1.0 / (b_denom_1 + dt * CS%a_v(i,J,K+1))
-            d1(ii,JJ) = b_denom_1 * b1(ii,JJ)
-            visc_rem_v(i,J,k) = (CS%h_v(i,J,k) + dt * CS%a_v(i,J,K) * visc_rem_v(i,J,k-1)) * b1(ii,JJ)
-          endif
+          Ray = 0.
+          if (have_Ray) Ray = visc%Ray_v(i,J,k)
+          c1(ii,JJ,k) = dt * CS%a_v(i,J,K) * b1(ii,JJ)
+          b_denom_1 = CS%h_v(i,J,k) + dt * (Ray + CS%a_v(i,J,K) * d1(ii,JJ))
+          b1(ii,JJ) = 1.0 / (b_denom_1 + dt * CS%a_v(i,J,K+1))
+          d1(ii,JJ) = b_denom_1 * b1(ii,JJ)
+          visc_rem_v(i,J,k) = (CS%h_v(i,J,k) + dt * CS%a_v(i,J,K) * visc_rem_v(i,J,k-1)) * b1(ii,JJ)
         enddo
         !### Force FMA evaluation of b1 by blocking lookahead with an impossible branch.
         ! TODO: Before finalization, restore this workaround for Intel CPU FMA builds only.
         ! if (dt < 0) exit
       enddo
       do k=nz-1,1,-1
-        do concurrent (ii=1:iie) DO_LOCALITY(local(i,J))
+        do concurrent (ii=1:iie, do_ij(ii,JJ)) DO_LOCALITY(local(i,J))
           i = isb + ii - 1
           J = JsbB + JJ - 1
 
-          if (do_ij(ii,JJ)) visc_rem_v(i,J,k) = visc_rem_v(i,J,k) + c1(ii,JJ,k+1) * visc_rem_v(i,J,k+1)
+          visc_rem_v(i,J,k) = visc_rem_v(i,J,k) + c1(ii,JJ,k+1) * visc_rem_v(i,J,k+1)
         enddo
       enddo
     enddo ! JJ-loop over rows within a block
