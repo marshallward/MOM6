@@ -796,10 +796,14 @@ subroutine zonal_mass_flux(u, h_in, h_W, h_E, uh, dt, G, GV, US, CS, OBC, por_fa
       !$omp target update to(duhdu) if (local_open_BC .or. local_specified_BC)
       !$omp target data map(alloc: visc_rem_max, du_max_CFL, du_min_CFL, uh_tot_0, duhdu_tot_0, do_ij)
       if (use_visc_rem .and. CS%use_visc_rem_max) then
-        do concurrent (jj=1:jje, II=1:IIe) DO_LOCALITY(local(k))
-          visc_rem_max(II,jj) = 0.0
+        do concurrent (jj=1:jje) DO_LOCALITY(local(k))
+          do concurrent (II=1:IIe)
+            visc_rem_max(II,jj) = 0.0
+          enddo
           do k=1,nz
-            visc_rem_max(II,jj) = max(visc_rem_max(II,jj), visc_rem(II,jj,k))
+            do concurrent (II=1:IIe)
+              visc_rem_max(II,jj) = max(visc_rem_max(II,jj), visc_rem(II,jj,k))
+            enddo
           enddo
         enddo
       else
@@ -824,19 +828,21 @@ subroutine zonal_mass_flux(u, h_in, h_W, h_E, uh, dt, G, GV, US, CS, OBC, por_fa
         uh_tot_0(II,jj) = 0.0 ; duhdu_tot_0(II,jj) = 0.0
       enddo
 
-      do concurrent (jj=1:jje, II=1:IIe) DO_LOCALITY(local(k,I,j))
+      do concurrent (jj=1:jje) DO_LOCALITY(local(k))
         do k=1,nz
+          do concurrent (II=1:IIe) DO_LOCALITY(local(I,j))
           I = IsbB + II - 1
           j = jsb + jj - 1
           duhdu_tot_0(II,jj) = duhdu_tot_0(II,jj) + duhdu(II,jj,k)
           uh_tot_0(II,jj) = uh_tot_0(II,jj) + uh_b(II,jj,k)
-        enddo
+        enddo ; enddo
       enddo
 
       if (use_visc_rem) then
         if (CS%aggress_adjust) then
-          do concurrent (jj=1:jje, II=1:IIe) DO_LOCALITY(local(k,I,j,dx_W,dx_E,du_lim))
+          do concurrent (jj=1:jje) DO_LOCALITY(local(k))
             do k=1,nz
+              do concurrent (II=1:IIe) DO_LOCALITY(local(I,j,dx_W,dx_E,du_lim))
               I = IsbB + II - 1
               j = jsb + jj - 1
 
@@ -852,11 +858,12 @@ subroutine zonal_mass_flux(u, h_in, h_W, h_E, uh, dt, G, GV, US, CS, OBC, por_fa
               du_lim = 0.499*((-dx_E*I_dt - u(I,j,k)) + MAX(0.0,u(I+1,j,k)))
               if (du_min_CFL(II,jj) * visc_rem(II,jj,k) < du_lim) &
                 du_min_CFL(II,jj) = du_lim / visc_rem(II,jj,k)
-            enddo
+            enddo ; enddo
           enddo
         else
-          do concurrent (jj=1:jje, II=1:IIe) DO_LOCALITY(local(k,I,j,dx_W,dx_E))
+          do concurrent (jj=1:jje) DO_LOCALITY(local(k))
             do k=1,nz
+              do concurrent (II=1:IIe) DO_LOCALITY(local(I,j,dx_W,dx_E))
               I = IsbB + II - 1
               j = jsb + jj - 1
 
@@ -869,13 +876,14 @@ subroutine zonal_mass_flux(u, h_in, h_W, h_E, uh, dt, G, GV, US, CS, OBC, por_fa
                 du_max_CFL(II,jj) = (dx_W*CFL_dt - u(I,j,k)) / visc_rem(II,jj,k)
               if (du_min_CFL(II,jj) * visc_rem(II,jj,k) < -dx_E*CFL_dt - u(I,j,k)*G%mask2dCu(I,j)) &
                 du_min_CFL(II,jj) = -(dx_E*CFL_dt + u(I,j,k)) / visc_rem(II,jj,k)
-            enddo
+            enddo ; enddo
           enddo
         endif
       else
         if (CS%aggress_adjust) then
-          do concurrent (jj=1:jje, II=1:IIe) DO_LOCALITY(local(k,I,j,dx_W,dx_E))
+          do concurrent (jj=1:jje) DO_LOCALITY(local(k))
             do k=1,nz
+              do concurrent (II=1:IIe) DO_LOCALITY(local(I,j,dx_W,dx_E))
               I = IsbB + II - 1
               j = jsb + jj - 1
 
@@ -888,11 +896,12 @@ subroutine zonal_mass_flux(u, h_in, h_W, h_E, uh, dt, G, GV, US, CS, OBC, por_fa
                           ((dx_W*I_dt - u(I,j,k)) + MIN(0.0,u(I-1,j,k))) )
               du_min_CFL(II,jj) = MAX(du_min_CFL(II,jj), 0.499 * &
                           ((-dx_E*I_dt - u(I,j,k)) + MAX(0.0,u(I+1,j,k))) )
-            enddo
+            enddo ; enddo
           enddo
         else
-          do concurrent (jj=1:jje, II=1:IIe) DO_LOCALITY(local(k,I,j,dx_W,dx_E))
+          do concurrent (jj=1:jje) DO_LOCALITY(local(k))
             do k=1,nz
+              do concurrent (II=1:IIe) DO_LOCALITY(local(I,j,dx_W,dx_E))
               I = IsbB + II - 1
               j = jsb + jj - 1
 
@@ -903,7 +912,7 @@ subroutine zonal_mass_flux(u, h_in, h_W, h_E, uh, dt, G, GV, US, CS, OBC, por_fa
 
               du_max_CFL(II,jj) = MIN(du_max_CFL(II,jj), dx_W*CFL_dt - u(I,j,k))
               du_min_CFL(II,jj) = MAX(du_min_CFL(II,jj), -(dx_E*CFL_dt + u(I,j,k)))
-            enddo
+            enddo ; enddo
           enddo
         endif
       endif
@@ -2094,10 +2103,14 @@ subroutine meridional_mass_flux(v, h_in, h_S, h_N, vh, dt, G, GV, US, CS, OBC, p
       !$omp target update to(dvhdv) if (local_open_BC .or. local_specified_BC)
       !$omp target data map(alloc: visc_rem_max, dv_max_CFL, dv_min_CFL, vh_tot_0, dvhdv_tot_0, do_ij)
       if (use_visc_rem .and. CS%use_visc_rem_max) then
-        do concurrent (JJ=1:JJe, ii=1:iie) DO_LOCALITY(local(k))
-          visc_rem_max(ii,JJ) = 0.0
+        do concurrent (JJ=1:JJe) DO_LOCALITY(local(k))
+          do concurrent (ii=1:iie)
+            visc_rem_max(ii,JJ) = 0.0
+          enddo
           do k=1,nz
-            visc_rem_max(ii,JJ) = max(visc_rem_max(ii,JJ), visc_rem(ii,JJ,k))
+            do concurrent (ii=1:iie)
+              visc_rem_max(ii,JJ) = max(visc_rem_max(ii,JJ), visc_rem(ii,JJ,k))
+            enddo
           enddo
         enddo
       else
@@ -2123,19 +2136,21 @@ subroutine meridional_mass_flux(v, h_in, h_S, h_N, vh, dt, G, GV, US, CS, OBC, p
         vh_tot_0(ii,JJ) = 0.0 ; dvhdv_tot_0(ii,JJ) = 0.0
       enddo
 
-      do concurrent (JJ=1:JJe, ii=1:iie) DO_LOCALITY(local(k,i,J))
+      do concurrent (JJ=1:JJe) DO_LOCALITY(local(k))
         do k=1,nz
+          do concurrent (ii=1:iie) DO_LOCALITY(local(i,J))
           i = isb + ii - 1
           J = JsbB + JJ - 1
           dvhdv_tot_0(ii,JJ) = dvhdv_tot_0(ii,JJ) + dvhdv(ii,JJ,k)
           vh_tot_0(ii,JJ) = vh_tot_0(ii,JJ) + vh_b(ii,JJ,k)
-        enddo
+        enddo ; enddo
       enddo
 
       if (use_visc_rem) then
         if (CS%aggress_adjust) then
-          do concurrent (JJ=1:JJe, ii=1:iie) DO_LOCALITY(local(k,i,J,dy_S,dy_N,dv_lim))
+          do concurrent (JJ=1:JJe) DO_LOCALITY(local(k))
             do k=1,nz
+              do concurrent (ii=1:iie) DO_LOCALITY(local(i,J,dy_S,dy_N,dv_lim))
               i = isb + ii - 1
               J = JsbB + JJ - 1
 
@@ -2150,11 +2165,12 @@ subroutine meridional_mass_flux(v, h_in, h_S, h_N, vh, dt, G, GV, US, CS, OBC, p
               dv_lim = 0.499*((-dy_N*CFL_dt - v(i,J,k)) + MAX(0.0,v(i,J+1,k)))
               if (dv_min_CFL(ii,JJ) * visc_rem(ii,JJ,k) < dv_lim) &
                 dv_min_CFL(ii,JJ) = dv_lim / visc_rem(ii,JJ,k)
-            enddo
+            enddo ; enddo
           enddo
         else
-          do concurrent (JJ=1:JJe, ii=1:iie) DO_LOCALITY(local(k,i,J,dy_S,dy_N))
+          do concurrent (JJ=1:JJe) DO_LOCALITY(local(k))
             do k=1,nz
+              do concurrent (ii=1:iie) DO_LOCALITY(local(i,J,dy_S,dy_N))
               i = isb + ii - 1
               J = JsbB + JJ - 1
 
@@ -2168,13 +2184,14 @@ subroutine meridional_mass_flux(v, h_in, h_S, h_N, vh, dt, G, GV, US, CS, OBC, p
               if (dv_min_CFL(ii,JJ) * visc_rem(ii,JJ,k) < &
                   -dy_N*CFL_dt - v(i,J,k)*G%mask2dCv(i,J)) &
                 dv_min_CFL(ii,JJ) = -(dy_N*CFL_dt + v(i,J,k)) / visc_rem(ii,JJ,k)
-            enddo
+            enddo ; enddo
           enddo
         endif
       else
         if (CS%aggress_adjust) then
-          do concurrent (JJ=1:JJe, ii=1:iie) DO_LOCALITY(local(k,i,J,dy_S,dy_N))
+          do concurrent (JJ=1:JJe) DO_LOCALITY(local(k))
             do k=1,nz
+              do concurrent (ii=1:iie) DO_LOCALITY(local(i,J,dy_S,dy_N))
               i = isb + ii - 1
               J = JsbB + JJ - 1
 
@@ -2186,11 +2203,12 @@ subroutine meridional_mass_flux(v, h_in, h_S, h_N, vh, dt, G, GV, US, CS, OBC, p
                           ((dy_S*I_dt - v(i,J,k)) + MIN(0.0,v(i,J-1,k))) )
               dv_min_CFL(ii,JJ) = max(dv_min_CFL(ii,JJ), 0.499 * &
                           ((-dy_N*I_dt - v(i,J,k)) + MAX(0.0,v(i,J+1,k))) )
-            enddo
+            enddo ; enddo
           enddo
         else
-          do concurrent (JJ=1:JJe, ii=1:iie) DO_LOCALITY(local(k,i,J,dy_S,dy_N))
+          do concurrent (JJ=1:JJe) DO_LOCALITY(local(k))
             do k=1,nz
+              do concurrent (ii=1:iie) DO_LOCALITY(local(i,J,dy_S,dy_N))
               i = isb + ii - 1
               J = JsbB + JJ - 1
 
@@ -2200,7 +2218,7 @@ subroutine meridional_mass_flux(v, h_in, h_S, h_N, vh, dt, G, GV, US, CS, OBC, p
               else ; dy_S = G%dyT(i,j) ; dy_N = G%dyT(i,j+1) ; endif
               dv_max_CFL(ii,JJ) = min(dv_max_CFL(ii,JJ), dy_S*CFL_dt - v(i,J,k))
               dv_min_CFL(ii,JJ) = max(dv_min_CFL(ii,JJ), -(dy_N*CFL_dt + v(i,J,k)))
-            enddo
+            enddo ; enddo
           enddo
         endif
       endif
