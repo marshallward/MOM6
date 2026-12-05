@@ -3,6 +3,7 @@
 ! SPDX-License-Identifier: Apache-2.0
 
 #include "do_concurrent_compat.h"
+#include "MOM_vert_friction_compat.h"
 
 !> Implements vertical viscosity (vertvisc)
 module MOM_vert_friction
@@ -1143,9 +1144,6 @@ subroutine vertvisc_solve_u(u, surface_stress, visc, ADp, dt, Idt, accel_underfl
                   + dt * CS%a_u(I,j,K) * ADp%du_dt_str(I,j,k-1)) * b1(II,jj)
           endif
         enddo
-        !### Force FMA evaluation of b1 by blocking lookahead with an impossible branch.
-        ! TODO: Before finalization, restore this workaround for Intel CPU FMA builds only.
-        ! if (dt < 0) exit
       enddo
 
       if (have_str) then
@@ -1274,10 +1272,6 @@ subroutine vertvisc_solve_v(v, surface_stress, visc, ADp, dt, Idt, accel_underfl
                   + dt * CS%a_v(i,J,K) * ADp%dv_dt_str(i,J,k-1)) * b1(ii,JJ)
           endif
         enddo
-
-        !### Force FMA evaluation of b1 by blocking lookahead with an impossible branch.
-        ! TODO: Before finalization, restore this workaround for Intel CPU FMA builds only.
-        ! if (dt < 0) exit
       enddo
       if (have_str) then
         do concurrent (ii=1:iie, do_ij(ii,JJ)) DO_LOCALITY(local(i,J))
@@ -1657,11 +1651,9 @@ subroutine vertvisc_remnant_u(visc_rem_u, visc, dt, G, GV, CS, nIIB, njj)
           d1(II,jj) = b_denom_1 * b1(II,jj)
           visc_rem_u(I,j,k) = (CS%h_u(I,j,k) + dt * CS%a_u(I,j,K) * visc_rem_u(I,j,k-1)) * b1(II,jj)
         enddo
-        !### Force FMA evaluation of b1 by blocking lookahead with an impossible branch.
-        ! TODO: Before finalization, restore this workaround for Intel CPU FMA builds only.
-        ! if (dt < 0) exit
       enddo
       do k=nz-1,1,-1
+        !LEGACY_IFORT(dir$ novector)
         do concurrent (II=1:IIe, do_ij(II,jj)) DO_LOCALITY(local(I,j))
           I = IsbB + II - 1
           j = jsb + jj - 1
@@ -1748,11 +1740,9 @@ subroutine vertvisc_remnant_v(visc_rem_v, visc, dt, G, GV, CS, nii, nJJB)
           d1(ii,JJ) = b_denom_1 * b1(ii,JJ)
           visc_rem_v(i,J,k) = (CS%h_v(i,J,k) + dt * CS%a_v(i,J,K) * visc_rem_v(i,J,k-1)) * b1(ii,JJ)
         enddo
-        !### Force FMA evaluation of b1 by blocking lookahead with an impossible branch.
-        ! TODO: Before finalization, restore this workaround for Intel CPU FMA builds only.
-        ! if (dt < 0) exit
       enddo
       do k=nz-1,1,-1
+        !LEGACY_IFORT(dir$ novector)
         do concurrent (ii=1:iie, do_ij(ii,JJ)) DO_LOCALITY(local(i,J))
           i = isb + ii - 1
           J = JsbB + JJ - 1
