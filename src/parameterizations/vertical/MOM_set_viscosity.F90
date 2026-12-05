@@ -49,6 +49,13 @@ public remap_vertvisc_aux_vars
 ! their mks counterparts with notation like "a velocity [Z T-1 ~> m s-1]".  If the units
 ! vary with the Boussinesq approximation, the Boussinesq variant is given first.
 
+integer, parameter :: default_bbl_niblock = 0 !< Default BBL i block size; zero uses the full width [nondim].
+#ifdef __NVCOMPILER_OPENMP_GPU
+integer, parameter :: default_bbl_njblock = 0 !< Default BBL j block size on GPUs [nondim].
+#else
+integer, parameter :: default_bbl_njblock = 1 !< Default BBL j block size on CPUs [nondim].
+#endif
+
 !> Control structure for MOM_set_visc
 type, public :: set_visc_CS ; private
   logical :: initialized = .false. !< True if this control structure has been initialized.
@@ -148,6 +155,8 @@ type, public :: set_visc_CS ; private
   integer :: id_Ray_u = -1, id_Ray_v = -1
   integer :: id_nkml_visc_u = -1, id_nkml_visc_v = -1
   !>@}
+  integer :: bbl_niblock = default_bbl_niblock !< The BBL i block size; zero uses the full width [nondim].
+  integer :: bbl_njblock = default_bbl_njblock !< The BBL j block size; zero uses the full height [nondim].
 end type set_visc_CS
 
 contains
@@ -173,7 +182,9 @@ subroutine set_viscous_BBL(u, v, h, tv, visc, G, GV, US, CS, pbv)
   type(porous_barrier_type),intent(in)    :: pbv  !< porous barrier fractional cell metrics
 
   ! Local variables
-  real, dimension(SZIB_(G),SZJB_(G)) :: &
+  ! Block work arrays retain global index bounds, but only store the current
+  ! velocity-point block.  This keeps the vertical stride and working set small.
+  real, allocatable, dimension(:,:) :: &
     ustar, &    !   The bottom friction velocity [H T-1 ~> m s-1 or kg m-2 s-1].
     T_EOS, &    !   The temperature used to calculate the partial derivatives
                 ! of density with T and S [C ~> degC].
@@ -202,7 +213,7 @@ subroutine set_viscous_BBL(u, v, h, tv, visc, G, GV, US, CS, pbv)
     D_v, &      ! Bottom depth linearly interpolated to v points [Z ~> m].
     mask_v      ! A mask that disables any contributions from v points that
                 ! are land or past open boundary conditions [nondim], 0 or 1.
-  real, dimension(SZIB_(G),SZJB_(G),SZK_(GV)) :: &
+  real, allocatable, dimension(:,:,:) :: &
     h_at_vel, & ! Layer thickness at a velocity point, using an upwind-biased
                 ! second order accurate estimate based on the previous velocity
                 ! direction [H ~> m or kg m-2].
@@ -253,7 +264,7 @@ subroutine set_viscous_BBL(u, v, h, tv, visc, G, GV, US, CS, pbv)
   real :: BBL_thick_max    ! A huge upper bound on the boundary layer thickness [Z ~> m].
   real :: kv_bbl           ! The bottom boundary layer viscosity [H Z T-1 ~> m2 s-1 or Pa s]
   real :: C2f              ! C2f = 2*f at velocity points [T-1 ~> s-1].
-  real :: u2_bg(SZIB_(G),SZJB_(G))  ! The square of an assumed background velocity, for calculating the mean
+  real, allocatable :: u2_bg(:,:) ! The square of an assumed background velocity, for calculating the mean
                            ! magnitude near the bottom for use in the quadratic bottom drag [L2 T-2 ~> m2 s-2].
   real :: hwtot            ! Sum of the thicknesses used to calculate
                            ! the near-bottom velocity magnitude [H ~> m or kg m-2].
@@ -329,15 +340,21 @@ subroutine set_viscous_BBL(u, v, h, tv, visc, G, GV, US, CS, pbv)
   real :: tideampfac2_x_0p5 ! tideampfac2 multiplied by the c-grid averaging factor of 0.5
   real, parameter :: C1_3 = 1.0/3.0, C1_6 = 1.0/6.0, C1_12 = 1.0/12.0 ! Rational constants [nondim]
   real :: tmp              ! A temporary variable, sometimes in [Z ~> m]
-  logical :: use_BBL_EOS, do_i(SZIB_(G),SZJB_(G))
+  logical :: use_BBL_EOS
+  logical, allocatable :: do_i(:,:) ! Selects wet velocity points within the current block [nondim].
   integer, dimension(2,2) :: EOSdom ! The computational domain for the equation of state
   integer :: i, j, k, is, ie, js, je, Isq, Ieq, Jsq, Jeq, nz, m, n, K2, nkmb, nkml, jstart
   integer :: is_OBC, ie_OBC, js_OBC, je_OBC
+  integer :: nIIB, nJJB ! The i- and j-direction block sizes [nondim].
+  integer :: isb, jsb, jeb, istart, iend ! Block starts, j end, and full velocity-point i bounds [nondim].
   type(ocean_OBC_type), pointer :: OBC => NULL()
 
   is = G%isc ; ie = G%iec ; js = G%jsc ; je = G%jec ; nz = GV%ke
   Isq = G%isc-1 ; Ieq = G%IecB ; Jsq = G%jsc-1 ; Jeq = G%JecB
   nkmb = GV%nk_rho_varies ; nkml = GV%nkml
+  nIIB = CS%bbl_niblock ; nJJB = CS%bbl_njblock
+  if (nIIB == 0) nIIB = Ieq-Isq+1
+  if (nJJB == 0) nJJB = Jeq-Jsq+1
   h_neglect = GV%H_subroundoff
   dz_neglect = GV%dZ_subroundoff
 
@@ -401,9 +418,7 @@ subroutine set_viscous_BBL(u, v, h, tv, visc, G, GV, US, CS, pbv)
   !$omp target enter data map(to: CS%tideamp) if (allocated(CS%tideamp))
   !$omp target enter data map(to: CS%cdrag_u) if (allocated(CS%cdrag_u))
   !$omp target enter data map(to: CS%cdrag_v) if (allocated(CS%cdrag_v))
-  !$omp target enter data map(alloc: Rml, p_ref, ustar, &
-  !$omp   umag_avg, u2_bg, mask_u, mask_v, h_bbl_drag, dz_bbl_drag, do_i, dR_dS, dR_dT, D_u, D_v, &
-  !$omp   press, S_EOS, T_EOS, Rml_vel)
+  !$omp target enter data map(alloc: Rml, p_ref, mask_u, mask_v, D_u, D_v)
 
   if ((nkml>0) .and. .not.use_BBL_EOS) then
     EOSdom(1,1) = Isq - (G%isd-1) ;  EOSdom(1,2) = G%iec+1 - (G%isd-1)
@@ -495,12 +510,6 @@ subroutine set_viscous_BBL(u, v, h, tv, visc, G, GV, US, CS, pbv)
     !$omp target update to(mask_u, mask_v, D_u, D_v)
   endif
 
-  if (.not.use_BBL_EOS) then
-    do concurrent (k=1:nz, j=G%jsdB:G%Jedb, i=G%isdB:G%iedB)
-      Rml_vel(i,j,k) = 0.0
-    enddo
-  endif
-
   ! Resetting Ray_[uv] is required by body force drag.
   if (allocated(visc%Ray_u)) then
     do concurrent (k=1:nz, j=G%jsd:G%jed, i=G%isdB:G%iedB)
@@ -513,9 +522,6 @@ subroutine set_viscous_BBL(u, v, h, tv, visc, G, GV, US, CS, pbv)
     enddo
   endif
 
-  !$omp target enter data map(alloc: S_vel, T_vel, SpV_vel, h_vel, h_at_vel, dz_vel, &
-  !$omp   dz_at_vel)
-
   do m=1,2
     if (m==1) then
       ! m=1 refers to u-points
@@ -527,7 +533,33 @@ subroutine set_viscous_BBL(u, v, h, tv, visc, G, GV, US, CS, pbv)
       jstart = Jsq
     endif
 
-    do concurrent (j=jstart:Jeq)
+    istart = is ; iend = ie
+    do jsb=jstart,Jeq,nJJB ; do isb=istart,iend,nIIB
+    is = isb ; ie = min(iend, isb+nIIB-1) ; jeb = min(Jeq, jsb+nJJB-1)
+
+    ! Allocate only the current block, including partial blocks at the domain
+    ! edges.  No temporary halo is needed: interpolation reads global inputs.
+    allocate(ustar(is:ie,jsb:jeb), T_EOS(is:ie,jsb:jeb), S_EOS(is:ie,jsb:jeb), &
+             dR_dT(is:ie,jsb:jeb), dR_dS(is:ie,jsb:jeb), press(is:ie,jsb:jeb), &
+             umag_avg(is:ie,jsb:jeb), h_bbl_drag(is:ie,jsb:jeb), &
+             dz_bbl_drag(is:ie,jsb:jeb), u2_bg(is:ie,jsb:jeb), do_i(is:ie,jsb:jeb))
+
+    allocate(h_at_vel(is:ie,jsb:jeb,nz), h_vel(is:ie,jsb:jeb,nz), &
+             dz_at_vel(is:ie,jsb:jeb,nz), dz_vel(is:ie,jsb:jeb,nz), &
+             T_vel(is:ie,jsb:jeb,nz), S_vel(is:ie,jsb:jeb,nz), &
+             SpV_vel(is:ie,jsb:jeb,nz), Rml_vel(is:ie,jsb:jeb,nz))
+
+    !$omp target enter data map(alloc: ustar, T_EOS, S_EOS, dR_dT, dR_dS, press, &
+    !$omp   umag_avg, h_bbl_drag, dz_bbl_drag, u2_bg, do_i, h_at_vel, h_vel, &
+    !$omp   dz_at_vel, dz_vel, T_vel, S_vel, SpV_vel, Rml_vel)
+
+    if (.not.use_BBL_EOS) then
+      do concurrent (k=1:nz, j=jsb:jeb, i=is:ie)
+        Rml_vel(i,j,k) = 0.0
+      enddo
+    endif
+
+    do concurrent (j=jsb:jeb)
       if (m==1) then
         do concurrent (i=is:ie)
           do_i(i,j) = (G%mask2dCu(I,j) > 0.0)
@@ -810,14 +842,15 @@ subroutine set_viscous_BBL(u, v, h, tv, visc, G, GV, US, CS, pbv)
     enddo ! end of j loop
 
     if (use_BBL_EOS) then
-      EOSdom(1,1) = is-G%IsdB+1 ; EOSdom(1,2) = ie-G%IsdB+1
-      EOSdom(2,1) = jstart-G%JsdB+1 ; EOSdom(2,2) = Jeq-G%JsdB+1
-      !$omp target update from(T_EOS(is:ie,jstart:Jeq), S_EOS(is:ie,jstart:Jeq), press(is:ie,jstart:Jeq))
-      do j=jstart,Jeq
+      ! EOS array arguments are one-based, independent of the block's global bounds.
+      EOSdom(1,1) = 1 ; EOSdom(1,2) = ie-is+1
+      EOSdom(2,1) = 1 ; EOSdom(2,2) = jeb-jsb+1
+      !$omp target update from(T_EOS, S_EOS, press)
+      do j=jsb,jeb
         call calculate_density_derivs(T_EOS(:,j), S_EOS(:,j), press(:,j), dR_dT(:,j), dR_dS(:,j), &
                                       tv%eqn_of_state, EOSdom(1,:))
       enddo
-      !$omp target update to(dR_dT(is:ie,jstart:Jeq), dR_dS(is:ie,jstart:Jeq))
+      !$omp target update to(dR_dT, dR_dS)
     endif
 
     ! Find a BBL thickness given by equation 2.20 of Killworth and Edwards, 1999:
@@ -837,7 +870,7 @@ subroutine set_viscous_BBL(u, v, h, tv, visc, G, GV, US, CS, pbv)
     !$omp   Cell_width, gam, Rayleigh, v_at_u, u_at_v, kv_bbl, h_sum, &
     !$omp   I_hwtot, h_bbl_fr, root, cdrag &
     !$omp ) firstprivate(cdrag_L_to_H, cdrag_RL_to_H)
-    do j=jstart,jeq ; do i=is,ie ; if (do_i(i,j)) then
+    do j=jsb,jeb ; do i=is,ie ; if (do_i(i,j)) then
       ! The 400.0 in this expression is the square of a Ci introduced in KW99, eq. 2.22.
       ustarsq = Rho0x400_G * ustar(i,j)**2 ! Note not in units of u*^2 but [H R ~> kg m-2 or kg2 m-5]
       htot = 0.0
@@ -1220,12 +1253,16 @@ subroutine set_viscous_BBL(u, v, h, tv, visc, G, GV, US, CS, pbv)
         if (allocated(visc%Kv_bbl_v)) visc%Kv_bbl_v(i,J) = kv_bbl
       endif
     endif ; enddo ; enddo ! end of i & j loops
+    !$omp target exit data map(release: ustar, T_EOS, S_EOS, dR_dT, dR_dS, press, &
+    !$omp   umag_avg, h_bbl_drag, dz_bbl_drag, u2_bg, do_i, h_at_vel, h_vel, &
+    !$omp   dz_at_vel, dz_vel, T_vel, S_vel, SpV_vel, Rml_vel)
+    deallocate(ustar, T_EOS, S_EOS, dR_dT, dR_dS, press, umag_avg, h_bbl_drag, dz_bbl_drag, u2_bg, do_i, &
+               h_at_vel, h_vel, dz_at_vel, dz_vel, T_vel, S_vel, SpV_vel, Rml_vel)
+    enddo ; enddo ! i- and j-block loops
   enddo ! end of m loop
 
   !$omp target exit data map(release: tv%SpV_avg) if (allocated(tv%SpV_avg))
-  !$omp target exit data map(release: dz, tv, tv%T, tv%S, S_vel, T_vel, SpV_vel, h_vel, h_at_vel, &
-  !$omp   dz_vel, dz_at_vel, Rml, Rml_vel, p_ref, ustar, umag_avg, u2_bg, mask_u, mask_v, &
-  !$omp   h_bbl_drag, dz_bbl_drag, do_i, dR_dS, dR_dT, D_u, D_v, press, S_EOS, T_EOS, tv%p_surf)
+  !$omp target exit data map(release: dz, tv, tv%T, tv%S, Rml, p_ref, mask_u, mask_v, D_u, D_v, tv%p_surf)
 
 ! Offer diagnostics for averaging
   !$omp target update from(visc%bbl_thick_u) if (CS%id_bbl_thick_u > 0)
@@ -3514,6 +3551,15 @@ subroutine set_visc_init(Time, G, GV, US, param_file, diag, visc, CS, restart_CS
     CS%id_nkml_visc_v = register_diag_field('ocean_model', 'nkml_visc_v', &
        diag%axesCv1, Time, 'Number of layers in viscous mixed layer at v points', 'nondim')
   endif
+
+  call get_param(param_file, mdl, "VISCOUS_BBL_NIBLOCK", CS%bbl_niblock, &
+                 "The i-direction block size used in the viscous bottom boundary layer solver. "//&
+                 "If 0, the full computational domain width is used.", default=default_bbl_niblock)
+  call get_param(param_file, mdl, "VISCOUS_BBL_NJBLOCK", CS%bbl_njblock, &
+                 "The j-direction block size used in the viscous bottom boundary layer solver. "//&
+                 "If 0, the full computational domain height is used.", default=default_bbl_njblock)
+  if ((CS%bbl_niblock < 0) .or. (CS%bbl_njblock < 0)) call MOM_error(FATAL, &
+      "MOM_set_viscosity.F90: set_visc_init: VISCOUS_BBL_NIBLOCK and VISCOUS_BBL_NJBLOCK must be nonnegative.")
 
   call register_restart_field_as_obsolete('Kd_turb','Kd_shear', restart_CS)
   call register_restart_field_as_obsolete('Kv_turb','Kv_shear', restart_CS)
