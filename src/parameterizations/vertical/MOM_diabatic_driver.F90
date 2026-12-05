@@ -350,8 +350,7 @@ subroutine diabatic(u, v, h, tv, BLD, fluxes, visc, ADp, CDp, dt, Time_end, &
   if (CS%id_T_predia > 0) call post_data(CS%id_T_predia, tv%T, CS%diag)
   if (CS%id_S_predia > 0) call post_data(CS%id_S_predia, tv%S, CS%diag)
   if (CS%id_e_predia > 0) then
-    !$omp target data map(to: h) map(alloc: eta)
-    !$omp target update to(h)
+    !$omp target data map(always, to: h) map(alloc: eta)
     call find_eta(h, tv, G, GV, US, eta, dZref=G%Z_ref)
     !$omp target update from(eta)
     !$omp end target data
