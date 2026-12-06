@@ -5,6 +5,8 @@
 !> Solve the layer continuity equation using the PPM method for layer fluxes.
 module MOM_continuity_PPM
 
+#include "do_concurrent_compat.h"
+
 use MOM_cpu_clock, only : cpu_clock_id, cpu_clock_begin, cpu_clock_end, CLOCK_ROUTINE
 use MOM_diag_mediator, only : time_type, diag_ctrl
 use MOM_error_handler, only : MOM_error, FATAL, WARNING, is_root_pe
@@ -441,16 +443,20 @@ subroutine continuity_zonal_convergence(h, uh, dt, G, GV, LB, hin, hmin)
 
   ish = LB%ish ; ieh = LB%ieh ; jsh = LB%jsh ; jeh = LB%jeh ; nz = GV%ke
 
+  !$omp target data map(to: G, G%IareaT, uh) map(tofrom: h)
   if (present(hin)) then
-    do k=1,nz ; do j=jsh,jeh ; do i=ish,ieh
+    !$omp target data map(to: hin)
+    do concurrent (k=1:nz, j=jsh:jeh, i=ish:ieh)
       h(i,j,k) = max( hin(i,j,k) - dt * G%IareaT(i,j) * (uh(I,j,k) - uh(I-1,j,k)), h_min )
-    enddo ; enddo ; enddo
+    enddo
+    !$omp end target data
   else
-    do k=1,nz ; do j=jsh,jeh ; do i=ish,ieh
+    do concurrent (k=1:nz, j=jsh:jeh, i=ish:ieh)
       h(i,j,k) = max( h(i,j,k) - dt * G%IareaT(i,j) * (uh(I,j,k) - uh(I-1,j,k)), h_min )
-    enddo ; enddo ; enddo
+    enddo
   endif
 
+  !$omp end target data
   call cpu_clock_end(id_clock_update)
 
 end subroutine continuity_zonal_convergence
@@ -479,16 +485,20 @@ subroutine continuity_merdional_convergence(h, vh, dt, G, GV, LB, hin, hmin)
 
   h_min = 0.0 ; if (present(hmin)) h_min = hmin
 
+  !$omp target data map(to: G, G%IareaT, vh) map(tofrom: h)
   if (present(hin)) then
-    do k=1,nz ; do j=jsh,jeh ; do i=ish,ieh
+    !$omp target data map(to: hin)
+    do concurrent (k=1:nz, j=jsh:jeh, i=ish:ieh)
       h(i,j,k) = max( hin(i,j,k) - dt * G%IareaT(i,j) * (vh(i,J,k) - vh(i,J-1,k)), h_min )
-    enddo ; enddo ; enddo
+    enddo
+    !$omp end target data
   else
-    do k=1,nz ; do j=jsh,jeh ; do i=ish,ieh
+    do concurrent (k=1:nz, j=jsh:jeh, i=ish:ieh)
       h(i,j,k) = max( h(i,j,k) - dt * G%IareaT(i,j) * (vh(i,J,k) - vh(i,J-1,k)), h_min )
-    enddo ; enddo ; enddo
+    enddo
   endif
 
+  !$omp end target data
   call cpu_clock_end(id_clock_update)
 
 end subroutine continuity_merdional_convergence
@@ -525,15 +535,17 @@ subroutine zonal_edge_thickness(h_in, h_W, h_E, G, GV, US, CS, OBC, LB_in)
   nkblock = CS%nkblock
   if (nkblock == 0) nkblock = nz
 
+  !$omp target data map(to: h_in, G, G%mask2dT) map(from: h_W, h_E)
   if (CS%upwind_1st) then
-    do k=1,nz ; do j=jsh,jeh ; do i=ish-1,ieh+1
+    do concurrent (k=1:nz, j=jsh:jeh, i=ish-1:ieh+1)
       h_W(i,j,k) = h_in(i,j,k) ; h_E(i,j,k) = h_in(i,j,k)
-    enddo ; enddo ; enddo
+    enddo
   else
     call PPM_reconstruction_x(h_in, h_W, h_E, G, GV, LB, nkblock, &
         2.0*GV%Angstrom_H, CS%monotonic, CS%simple_2nd, OBC)
   endif
 
+  !$omp end target data
   call cpu_clock_end(id_clock_reconstruct)
 
 end subroutine zonal_edge_thickness
@@ -570,15 +582,17 @@ subroutine meridional_edge_thickness(h_in, h_S, h_N, G, GV, US, CS, OBC, LB_in)
   nkblock = CS%nkblock
   if (nkblock == 0) nkblock = nz
 
+  !$omp target data map(to: h_in, G, G%mask2dT) map(from: h_S, h_N)
   if (CS%upwind_1st) then
-    do k=1,nz ; do j=jsh-1,jeh+1 ; do i=ish,ieh
+    do concurrent (k=1:nz, j=jsh-1:jeh+1, i=ish:ieh)
       h_S(i,j,k) = h_in(i,j,k) ; h_N(i,j,k) = h_in(i,j,k)
-    enddo ; enddo ; enddo
+    enddo
   else
     call PPM_reconstruction_y(h_in, h_S, h_N, G, GV, LB, nkblock, &
         2.0*GV%Angstrom_H, CS%monotonic, CS%simple_2nd, OBC)
   endif
 
+  !$omp end target data
   call cpu_clock_end(id_clock_reconstruct)
 
 end subroutine meridional_edge_thickness
@@ -2850,6 +2864,7 @@ subroutine PPM_reconstruction_x(h_in, h_W, h_E, G, GV, LB, nkk, h_min, monotonic
     slp ! The slopes per grid point in a k block [H ~> m or kg m-2]
   real, parameter :: oneSixth = 1./6.  ! [nondim]
   real :: h_ip1, h_im1 ! Neighboring thicknesses or sensibly extrapolated values [H ~> m or kg m-2]
+  integer :: js_obc, je_obc
   real :: dMx, dMn     ! The difference between the local thickness and the maximum (dMx) or
                        ! minimum (dMn) of the surrounding values [H ~> m or kg m-2]
   character(len=256) :: mesg
@@ -2882,21 +2897,22 @@ subroutine PPM_reconstruction_x(h_in, h_W, h_E, G, GV, LB, nkk, h_min, monotonic
     call MOM_error(FATAL,mesg)
   endif
 
+  !$omp target enter data map(alloc: slp)
   do ksb=1,nz,nkk
     keb = min(ksb + nkk - 1, nz)
     kke = keb - ksb + 1
 
     if (simple_2nd) then
-      do kk=1,kke ; do j=jsl,jel ; do i=isl,iel
+      do concurrent (kk=1:kke, j=jsl:jel, i=isl:iel) DO_LOCALITY(local(k,h_im1,h_ip1))
         k = ksb + kk - 1
 
         h_im1 = G%mask2dT(i-1,j) * h_in(i-1,j,k) + (1.0-G%mask2dT(i-1,j)) * h_in(i,j,k)
         h_ip1 = G%mask2dT(i+1,j) * h_in(i+1,j,k) + (1.0-G%mask2dT(i+1,j)) * h_in(i,j,k)
         h_W(i,j,k) = 0.5*( h_im1 + h_in(i,j,k) )
         h_E(i,j,k) = 0.5*( h_ip1 + h_in(i,j,k) )
-      enddo ; enddo ; enddo
+      enddo
     else
-      do kk=1,kke ; do j=jsl,jel ; do i=isl-1,iel+1
+      do concurrent (kk=1:kke, j=jsl:jel, i=isl-1:iel+1) DO_LOCALITY(local(k,dMx,dMn))
         k = ksb + kk - 1
 
         if ((G%mask2dT(i-1,j) * G%mask2dT(i,j) * G%mask2dT(i+1,j)) == 0.0) then
@@ -2910,7 +2926,7 @@ subroutine PPM_reconstruction_x(h_in, h_W, h_E, G, GV, LB, nkk, h_min, monotonic
           slp(i,j,kk) = sign(1.,slp(i,j,kk)) * min(abs(slp(i,j,kk)), 2. * min(dMx, dMn))
                   ! * (G%mask2dT(i-1,j) * G%mask2dT(i,j) * G%mask2dT(i+1,j))
         endif
-      enddo ; enddo ; enddo
+      enddo
 
       if (local_open_BC) then
         do n=1, OBC%number_of_segments
@@ -2918,15 +2934,16 @@ subroutine PPM_reconstruction_x(h_in, h_W, h_E, G, GV, LB, nkk, h_min, monotonic
           if (.not. segment%on_pe) cycle
           if (segment%is_E_or_W) then
             I=segment%HI%IsdB
-            do kk=1,kke ; do j=segment%HI%jsd,segment%HI%jed
+            js_obc = segment%HI%jsd ; je_obc = segment%HI%jed
+            do concurrent (kk=1:kke, j=js_obc:je_obc)
               slp(i+1,j,kk) = 0.0
               slp(i,j,kk) = 0.0
-            enddo ; enddo
+            enddo
           endif
         enddo
       endif
 
-      do kk=1,kke ; do j=jsl,jel ; do i=isl,iel
+      do concurrent (kk=1:kke, j=jsl:jel, i=isl:iel) DO_LOCALITY(local(k,h_im1,h_ip1))
         k = ksb + kk - 1
 
         ! Neighboring values should take into account any boundaries.  The 3
@@ -2940,7 +2957,7 @@ subroutine PPM_reconstruction_x(h_in, h_W, h_E, G, GV, LB, nkk, h_min, monotonic
                      oneSixth*( slp(i-1,j,kk) - slp(i,j,kk) )
         h_E(i,j,k) = 0.5*( h_ip1 + h_in(i,j,k) ) + &
                      oneSixth*( slp(i,j,kk) - slp(i+1,j,kk) )
-      enddo ; enddo ; enddo
+      enddo
     endif
 
     if (local_open_BC) then
@@ -2949,7 +2966,9 @@ subroutine PPM_reconstruction_x(h_in, h_W, h_E, G, GV, LB, nkk, h_min, monotonic
         if (.not. segment%on_pe) cycle
         if (segment%direction == OBC_DIRECTION_E) then
           I=segment%HI%IsdB
+          js_obc = segment%HI%jsd ; je_obc = segment%HI%jed
           if (associated(segment%h_Reg)) then
+            !$omp target update from(h_W(:,:,ksb:keb), h_E(:,:,ksb:keb))
             do kk=1,kke ; do j=segment%HI%jsd,segment%HI%jed
               k = ksb + kk - 1
 
@@ -2958,19 +2977,22 @@ subroutine PPM_reconstruction_x(h_in, h_W, h_E, G, GV, LB, nkk, h_min, monotonic
               h_W(i,j,k) = segment%h_Reg%h_res(i,j,k)
               h_E(i,j,k) = segment%h_Reg%h_res(i,j,k)
             enddo ; enddo
+            !$omp target update to(h_W(:,:,ksb:keb), h_E(:,:,ksb:keb))
           else
-            do kk=1,kke ; do j=segment%HI%jsd,segment%HI%jed
+            do concurrent (kk=1:kke, j=js_obc:je_obc) DO_LOCALITY(local(k))
               k = ksb + kk - 1
 
               h_W(i+1,j,k) = h_in(i,j,k)
               h_E(i+1,j,k) = h_in(i,j,k)
               h_W(i,j,k) = h_in(i,j,k)
               h_E(i,j,k) = h_in(i,j,k)
-            enddo ; enddo
+            enddo
           endif
         elseif (segment%direction == OBC_DIRECTION_W) then
           I=segment%HI%IsdB
+          js_obc = segment%HI%jsd ; je_obc = segment%HI%jed
           if (associated(segment%h_Reg)) then
+            !$omp target update from(h_W(:,:,ksb:keb), h_E(:,:,ksb:keb))
             do kk=1,kke ; do j=segment%HI%jsd,segment%HI%jed
               k = ksb + kk - 1
 
@@ -2979,15 +3001,16 @@ subroutine PPM_reconstruction_x(h_in, h_W, h_E, G, GV, LB, nkk, h_min, monotonic
               h_W(i+1,j,k) = segment%h_Reg%h_res(i,j,k)
               h_E(i+1,j,k) = segment%h_Reg%h_res(i,j,k)
             enddo ; enddo
+            !$omp target update to(h_W(:,:,ksb:keb), h_E(:,:,ksb:keb))
           else
-            do kk=1,kke ; do j=segment%HI%jsd,segment%HI%jed
+            do concurrent (kk=1:kke, j=js_obc:je_obc) DO_LOCALITY(local(k))
               k = ksb + kk - 1
 
               h_W(i,j,k) = h_in(i+1,j,k)
               h_E(i,j,k) = h_in(i+1,j,k)
               h_W(i+1,j,k) = h_in(i+1,j,k)
               h_E(i+1,j,k) = h_in(i+1,j,k)
-            enddo ; enddo
+            enddo
           endif
         endif
       enddo
@@ -2999,6 +3022,7 @@ subroutine PPM_reconstruction_x(h_in, h_W, h_E, G, GV, LB, nkk, h_min, monotonic
       call PPM_limit_pos(h_in, h_W, h_E, h_min, G, GV, isl, iel, jsl, jel, ksb, keb)
     endif
   enddo
+  !$omp target exit data map(release: slp)
 end subroutine PPM_reconstruction_x
 
 !> Calculates left/right edge values for PPM reconstruction.
@@ -3028,6 +3052,7 @@ subroutine PPM_reconstruction_y(h_in, h_S, h_N, G, GV, LB, nkk, h_min, monotonic
     slp ! The slopes per grid point in a k block [H ~> m or kg m-2]
   real, parameter :: oneSixth = 1./6.      ! [nondim]
   real :: h_jp1, h_jm1 ! Neighboring thicknesses or sensibly extrapolated values [H ~> m or kg m-2]
+  integer :: is_obc, ie_obc
   real :: dMx, dMn     ! The difference between the local thickness and the maximum (dMx) or
                        ! minimum (dMn) of the surrounding values [H ~> m or kg m-2]
   character(len=256) :: mesg
@@ -3060,21 +3085,22 @@ subroutine PPM_reconstruction_y(h_in, h_S, h_N, G, GV, LB, nkk, h_min, monotonic
     call MOM_error(FATAL,mesg)
   endif
 
+  !$omp target enter data map(alloc: slp)
   do ksb=1,nz,nkk
     keb = min(ksb + nkk - 1, nz)
     kke = keb - ksb + 1
 
     if (simple_2nd) then
-      do kk=1,kke ; do j=jsl,jel ; do i=isl,iel
+      do concurrent (kk=1:kke, j=jsl:jel, i=isl:iel) DO_LOCALITY(local(k,h_jm1,h_jp1))
         k = ksb + kk - 1
 
         h_jm1 = G%mask2dT(i,j-1) * h_in(i,j-1,k) + (1.0-G%mask2dT(i,j-1)) * h_in(i,j,k)
         h_jp1 = G%mask2dT(i,j+1) * h_in(i,j+1,k) + (1.0-G%mask2dT(i,j+1)) * h_in(i,j,k)
         h_S(i,j,k) = 0.5*( h_jm1 + h_in(i,j,k) )
         h_N(i,j,k) = 0.5*( h_jp1 + h_in(i,j,k) )
-      enddo ; enddo ; enddo
+      enddo
     else
-      do kk=1,kke ; do j=jsl-1,jel+1 ; do i=isl,iel
+      do concurrent (kk=1:kke, j=jsl-1:jel+1, i=isl:iel) DO_LOCALITY(local(k,dMx,dMn))
         k = ksb + kk - 1
 
         if ((G%mask2dT(i,j-1) * G%mask2dT(i,j) * G%mask2dT(i,j+1)) == 0.0) then
@@ -3088,7 +3114,7 @@ subroutine PPM_reconstruction_y(h_in, h_S, h_N, G, GV, LB, nkk, h_min, monotonic
           slp(i,j,kk) = sign(1.,slp(i,j,kk)) * min(abs(slp(i,j,kk)), 2. * min(dMx, dMn))
                   ! * (G%mask2dT(i,j-1) * G%mask2dT(i,j) * G%mask2dT(i,j+1))
         endif
-      enddo ; enddo ; enddo
+      enddo
 
       if (local_open_BC) then
         do n=1, OBC%number_of_segments
@@ -3096,15 +3122,16 @@ subroutine PPM_reconstruction_y(h_in, h_S, h_N, G, GV, LB, nkk, h_min, monotonic
           if (.not. segment%on_pe) cycle
           if (segment%is_N_or_S) then
             J=segment%HI%JsdB
-            do kk=1,kke ; do i=segment%HI%isd,segment%HI%ied
+            is_obc = segment%HI%isd ; ie_obc = segment%HI%ied
+            do concurrent (kk=1:kke, i=is_obc:ie_obc)
               slp(i,j+1,kk) = 0.0
               slp(i,j,kk) = 0.0
-            enddo ; enddo
+            enddo
           endif
         enddo
       endif
 
-      do kk=1,kke ; do j=jsl,jel ; do i=isl,iel
+      do concurrent (kk=1:kke, j=jsl:jel, i=isl:iel) DO_LOCALITY(local(k,h_jm1,h_jp1))
         k = ksb + kk - 1
 
         ! Neighboring values should take into account any boundaries.  The 3
@@ -3116,7 +3143,7 @@ subroutine PPM_reconstruction_y(h_in, h_S, h_N, G, GV, LB, nkk, h_min, monotonic
                      oneSixth*( slp(i,j-1,kk) - slp(i,j,kk) )
         h_N(i,j,k) = 0.5*( h_jp1 + h_in(i,j,k) ) + &
                      oneSixth*( slp(i,j,kk) - slp(i,j+1,kk) )
-      enddo ; enddo ; enddo
+      enddo
     endif
 
     if (local_open_BC) then
@@ -3125,7 +3152,9 @@ subroutine PPM_reconstruction_y(h_in, h_S, h_N, G, GV, LB, nkk, h_min, monotonic
         if (.not. segment%on_pe) cycle
         if (segment%direction == OBC_DIRECTION_N) then
           J=segment%HI%JsdB
+          is_obc = segment%HI%isd ; ie_obc = segment%HI%ied
           if (associated(segment%h_Reg)) then
+            !$omp target update from(h_S(:,:,ksb:keb), h_N(:,:,ksb:keb))
             do kk=1,kke ; do i=segment%HI%isd,segment%HI%ied
               k = ksb + kk - 1
 
@@ -3134,19 +3163,22 @@ subroutine PPM_reconstruction_y(h_in, h_S, h_N, G, GV, LB, nkk, h_min, monotonic
               h_S(i,j,k) = segment%h_Reg%h_res(i,j,k)
               h_N(i,j,k) = segment%h_Reg%h_res(i,j,k)
             enddo ; enddo
+            !$omp target update to(h_S(:,:,ksb:keb), h_N(:,:,ksb:keb))
           else
-            do kk=1,kke ; do i=segment%HI%isd,segment%HI%ied
+            do concurrent (kk=1:kke, i=is_obc:ie_obc) DO_LOCALITY(local(k))
               k = ksb + kk - 1
 
               h_S(i,j+1,k) = h_in(i,j,k)
               h_N(i,j+1,k) = h_in(i,j,k)
               h_S(i,j,k) = h_in(i,j,k)
               h_N(i,j,k) = h_in(i,j,k)
-            enddo ; enddo
+            enddo
           endif
         elseif (segment%direction == OBC_DIRECTION_S) then
           J=segment%HI%JsdB
+          is_obc = segment%HI%isd ; ie_obc = segment%HI%ied
           if (associated(segment%h_Reg)) then
+            !$omp target update from(h_S(:,:,ksb:keb), h_N(:,:,ksb:keb))
             do kk=1,kke ; do i=segment%HI%isd,segment%HI%ied
               k = ksb + kk - 1
 
@@ -3155,15 +3187,16 @@ subroutine PPM_reconstruction_y(h_in, h_S, h_N, G, GV, LB, nkk, h_min, monotonic
               h_S(i,j+1,k) = segment%h_Reg%h_res(i,j,k)
               h_N(i,j+1,k) = segment%h_Reg%h_res(i,j,k)
             enddo ; enddo
+            !$omp target update to(h_S(:,:,ksb:keb), h_N(:,:,ksb:keb))
           else
-            do kk=1,kke ; do i=segment%HI%isd,segment%HI%ied
+            do concurrent (kk=1:kke, i=is_obc:ie_obc) DO_LOCALITY(local(k))
               k = ksb + kk - 1
 
               h_S(i,j,k) = h_in(i,j+1,k)
               h_N(i,j,k) = h_in(i,j+1,k)
               h_S(i,j+1,k) = h_in(i,j+1,k)
               h_N(i,j+1,k) = h_in(i,j+1,k)
-            enddo ; enddo
+            enddo
           endif
         endif
       enddo
@@ -3175,6 +3208,7 @@ subroutine PPM_reconstruction_y(h_in, h_S, h_N, G, GV, LB, nkk, h_min, monotonic
       call PPM_limit_pos(h_in, h_S, h_N, h_min, G, GV, isl, iel, jsl, jel, ksb, keb)
     endif
   enddo
+  !$omp target exit data map(release: slp)
 end subroutine PPM_reconstruction_y
 
 !> This subroutine limits the left/right edge values of the PPM reconstruction
@@ -3201,10 +3235,10 @@ subroutine PPM_limit_pos(h_in, h_L, h_R, h_min, G, GV, iis, iie, jis, jie, ks, k
 
   real    :: curv  ! The grid-normalized curvature of the three thicknesses  [H ~> m or kg m-2]
   real    :: dh    ! The difference between the edge thicknesses             [H ~> m or kg m-2]
-  real    :: scale ! A scaling factor to reduce the curvature of the fit               [nondim]
+  real    :: curv_scale ! A scaling factor to reduce the curvature of the fit          [nondim]
   integer :: i, j, k
 
-  do k=ks,ke ; do j=jis,jie ; do i=iis,iie
+  do concurrent (k=ks:ke, j=jis:jie, i=iis:iie) DO_LOCALITY(local(curv,dh,curv_scale))
     ! This limiter prevents undershooting minima within the domain with
     ! values less than h_min.
     curv = 3.0*((h_L(i,j,k) + h_R(i,j,k)) - 2.0*h_in(i,j,k))
@@ -3216,13 +3250,13 @@ subroutine PPM_limit_pos(h_in, h_L, h_R, h_min, G, GV, iis, iie, jis, jie, ks, k
         elseif (12.0*curv*(h_in(i,j,k) - h_min) < (curv**2 + 3.0*dh**2)) then
           ! The minimum value is h_in - (curv^2 + 3*dh^2)/(12*curv), and must
           ! be limited in this case.  0 < scale < 1.
-          scale = 12.0*curv*(h_in(i,j,k) - h_min) / (curv**2 + 3.0*dh**2)
-          h_L(i,j,k) = h_in(i,j,k) + scale*(h_L(i,j,k) - h_in(i,j,k))
-          h_R(i,j,k) = h_in(i,j,k) + scale*(h_R(i,j,k) - h_in(i,j,k))
+          curv_scale = 12.0*curv*(h_in(i,j,k) - h_min) / (curv**2 + 3.0*dh**2)
+          h_L(i,j,k) = h_in(i,j,k) + curv_scale*(h_L(i,j,k) - h_in(i,j,k))
+          h_R(i,j,k) = h_in(i,j,k) + curv_scale*(h_R(i,j,k) - h_in(i,j,k))
         endif
       endif
     endif
-  enddo ; enddo ; enddo
+  enddo
 end subroutine PPM_limit_pos
 
 !> This subroutine limits the left/right edge values of the PPM reconstruction
@@ -3250,7 +3284,7 @@ subroutine PPM_limit_CW84(h_in, h_L, h_R, G, GV, iis, iie, jis, jie, ks, ke)
   real    :: FunFac   ! A curious product of the thickness slope and curvature [H2 ~> m2 or kg2 m-4]
   integer :: i, j, k
 
-  do k=ks,ke ; do j=jis,jie ; do i=iis,iie
+  do concurrent (k=ks:ke, j=jis:jie, i=iis:iie) DO_LOCALITY(local(h_i,RLdiff,RLdiff2,RLmean,FunFac))
     ! This limiter monotonizes the parabola following
     ! Colella and Woodward, 1984, Eq. 1.10
     h_i = h_in(i,j,k)
@@ -3264,7 +3298,7 @@ subroutine PPM_limit_CW84(h_in, h_L, h_R, G, GV, iis, iie, jis, jie, ks, ke)
       if ( FunFac >  RLdiff2 ) h_L(i,j,k) = 3. * h_i - 2. * h_R(i,j,k)
       if ( FunFac < -RLdiff2 ) h_R(i,j,k) = 3. * h_i - 2. * h_L(i,j,k)
     endif
-  enddo ; enddo ; enddo
+  enddo
 end subroutine PPM_limit_CW84
 
 !> Return the maximum ratio of a/b or maxrat.
