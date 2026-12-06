@@ -1,0 +1,73 @@
+! Double-gyre machinery prototype, derived from MOM6-examples.
+! See README.rst for provenance and the retained legacy settings.
+
+! Closed basin: 44 by 40 cells, 30--50 degrees north.
+REENTRANT_X = False
+NIGLOBAL = 44
+NJGLOBAL = 40
+GRID_CONFIG = "spherical"
+SOUTHLAT = 30.0
+LENLAT = 20.0
+LENLON = 22.0
+TOPO_CONFIG = "spoon"
+MINIMUM_DEPTH = 1.0
+MAXIMUM_DEPTH = 2000.0
+INPUTDIR = "INPUT"
+
+! Two adiabatic layers, without temperature or salinity.
+ENABLE_THERMODYNAMICS = False
+ADIABATIC = True
+NK = 2
+COORD_CONFIG = "gprime"
+GFS = 0.98
+GINT = 0.0098
+
+! Steady, analytically generated double-gyre wind.
+VARIABLE_WINDS = False
+VARIABLE_BUOYFORCE = False
+WIND_CONFIG = "2gyre"
+
+! Time steps in seconds; run duration in days.
+DT = 1200.0
+DT_THERM = 2400.0
+DT_FORCING = 2400.0
+DAYMAX = 10.0
+DTBT_RESET_PERIOD = -1.0
+DTBT = -0.9
+RESTART_CONTROL = 3
+RESTINT = 110.0
+
+! Numerical and friction settings retained from the upstream example.
+LINEAR_DRAG = True
+HBBL = 10.0
+DRAG_BG_VEL = 0.1
+BBL_THICK_MIN = 0.1
+KV = 1.0E-04
+VISC_REM_BUG = True
+ETA_TOLERANCE = 1.0E-12
+BOUND_CORIOLIS = True
+LAPLACIAN = True
+KH = 1.0E+04
+KH_VEL_SCALE = 0.003
+SMAGORINSKY_KH = True
+SMAG_LAP_CONST = 0.15
+BIHARMONIC = False
+DIRECT_STRESS = True
+HARMONIC_VISC = True
+HMIX_FIXED = 20.0
+KV_ML_INVZ2 = 0.01
+MAXVEL = 6.0
+INTEGRAL_BT_CONTINUITY = False
+BOUND_BT_CORRECTION = True
+ADJUST_BT_CONT = False
+BT_PROJECT_VELOCITY = True
+BT_NONLIN_STRESS = False
+LINEARIZED_BT_CORIOLIS = True
+BEBT = 0.2
+
+! Retain upstream summary-output settings for the initial reproduction.
+DATE_STAMPED_STDOUT = False
+READ_DEPTH_LIST = True
+DEPTH_LIST_MIN_INC = 1.0E-06
+REQUIRE_DEPTH_LIST_CHECKSUMS = False
+UPDATE_DEPTH_LIST_CHECKSUMS = True

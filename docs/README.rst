@@ -46,6 +46,11 @@ Authoring
   chapters in ``src/**/*.rst``. Images live in ``docs/images``; bibliography
   entries live in ``ocean.bib``, ``references.bib``, and ``zotero.bib``.
 * Edit ``api-home.rst`` for the landing page and ``api_theme`` for presentation.
+* Edit ``quick-start.rst`` for the runnable double-gyre introduction.
+  Its downloadable configuration and plotting files live in
+  ``downloads/double_gyre`` and are copied into the published site.
+  The reference figure is ``images/double-gyre-surface.png``; regenerate it
+  with the supplied plotting script after rerunning the experiment.
 * Use explicit targets, ``:ref:``, ``:cite:``, and standard reST mathematics.
   Literal blocks preserve ASCII diagrams and their spacing.
 

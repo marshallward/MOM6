@@ -1,0 +1,7 @@
+"Double gyre: initial adjustment"
+1 1 1 0 0 0
+"ocean", 1, "days", 1, "days", "Time"
+"ocean_model", "e", "e", "ocean", "all", .false., "none", 2
+"ocean_model", "h", "h", "ocean", "all", .false., "none", 2
+"ocean_model", "u", "u", "ocean", "all", .false., "none", 2
+"ocean_model", "v", "v", "ocean", "all", .false., "none", 2

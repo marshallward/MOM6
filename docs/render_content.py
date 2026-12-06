@@ -38,6 +38,8 @@ MATHJAX_URL = 'https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-svg-full.js'
 
 
 GUIDE_PAGES = {
+    'quick-start': 'Quick start: run a double gyre',
+    'research': 'Research using MOM6',
     'about': 'About this documentation',
     'equations': 'Equations',
     'discrete_space': 'Spatial Discretization',

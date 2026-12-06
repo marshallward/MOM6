@@ -5,10 +5,20 @@ MOM6 documentation
 This documentation connects the model's scientific description and user
 guides with a browsable reference to its Fortran implementation.
 
+Run your first ocean
+--------------------
+
+Build MOM6, run a small wind-driven basin, and plot the ocean's response.
+Our double-gyre example uses two layers and analytically generated inputs:
+there are no input datasets to download.
+
+**Start with the** `double-gyre quick start <quick-start.html>`_.
+
 Start here
 ----------
 
 * `About the documentation <about.html>`_
+* `Research using MOM6 <research.html>`_: selected publications and applications.
 * `Working with MOM6 <working_with_MOM6.html>`_
 * `Organization of the code <code_organization.html>`_: source directories,
   drivers, and build-time configuration.

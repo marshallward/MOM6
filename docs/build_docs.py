@@ -99,6 +99,7 @@ def generate_reference(source, rst_dir, reports, *, graph_depth=1):
         (rst_dir / (name + '.rst')).write_text(text, encoding='utf-8')
 
     shutil.copytree(Path(__file__).parent / 'images', rst_dir / 'images')
+    shutil.copytree(Path(__file__).parent / 'downloads', rst_dir / 'downloads')
 
     return result.summary
 

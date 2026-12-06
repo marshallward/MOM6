@@ -133,6 +133,8 @@ class Outline(HTMLParser):
 def render_site(rst_dir, html_dir, warning_stream):
     """Render standard reST with local theme assets; source documents are untouched."""
     html_dir.mkdir(parents=True, exist_ok=True)
+    if (rst_dir / 'downloads').is_dir():
+        shutil.copytree(rst_dir / 'downloads', html_dir / 'downloads', dirs_exist_ok=True)
     assets = html_dir / 'assets'
     assets.mkdir(exist_ok=True)
     for name in ('api.css', 'api.js'):
