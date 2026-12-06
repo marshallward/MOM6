@@ -1672,7 +1672,7 @@ subroutine zonal_flux_adjust(u, h_in, h_W, h_E, uhbt, uh_tot_0, duhdu_tot_0, &
             if (present(uh_3d)) uh_3d(II,jj,k) = uh
 
             uh_err(II,jj) = uh_err(II,jj) + uh
-            duhdu_tot(II,jj) = duhdu_tot(II,jj) + duhdu
+            duhdu_tot(II,jj) = duhdu_tot(II,jj) + (duhdu + 0.)
           enddo
         enddo
       enddo
@@ -2842,7 +2842,7 @@ subroutine meridional_flux_adjust(v, h_in, h_S, h_N, vhbt, vh_tot_0, dvhdv_tot_0
                 vol_CFL, por_face_areaV(i,J,k), h_marg_min)
             if (present(vh_3d)) vh_3d(ii,JJ,k) = vh
             vh_err(ii,JJ) = vh_err(ii,JJ) + vh
-            dvhdv_tot(ii,JJ) = dvhdv_tot(ii,JJ) + dvhdv
+            dvhdv_tot(ii,JJ) = dvhdv_tot(ii,JJ) + (dvhdv + 0.)
           enddo
         enddo
       enddo
