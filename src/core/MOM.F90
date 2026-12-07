@@ -659,7 +659,6 @@ subroutine step_MOM(forces_in, fluxes_in, sfc_state, Time_start, time_int_in, CS
   cycle_time = time_interval ; if (present(cycle_length)) cycle_time = cycle_length
   therm_reset = cycle_start ; if (present(reset_therm)) therm_reset = reset_therm
 
-  !$omp target enter data map(to: CS%u, CS%v, CS%h, CS%uh, CS%vh) if (CS%do_dynamics)
   call cpu_clock_begin(id_clock_ocean)
   call cpu_clock_begin(id_clock_other)
 
@@ -1275,7 +1274,6 @@ subroutine step_MOM(forces_in, fluxes_in, sfc_state, Time_start, time_int_in, CS
   endif
 
   if (showCallTree) call callTree_leave("step_MOM()")
-  !$omp target exit data map(from: CS%u, CS%v, CS%h, CS%uh, CS%vh) if (CS%do_dynamics)
   call cpu_clock_end(id_clock_ocean)
 
 end subroutine step_MOM
@@ -4163,6 +4161,12 @@ subroutine initialize_MOM(Time, Time_init, param_file, dirs, CS, &
   ! Initial conditions/restart loading and all host initialization are complete.
   ! All dynamics schemes retain authoritative device state until MOM_end.
   ! Unported host consumers publish their inputs and upload any state they change.
+  !$omp target enter data map(alloc: CS%u, CS%v, CS%h) &
+  !$omp if (CS%do_dynamics)
+  !$omp target update to(CS%u, CS%v, CS%h) if (CS%do_dynamics)
+
+  !$omp target enter data map(alloc: CS%uh, CS%vh) if (CS%do_dynamics)
+  !$omp target update to(CS%uh, CS%vh) if (CS%do_dynamics)
 
   call callTree_leave("initialize_MOM()")
   call cpu_clock_end(id_clock_init) ; call cpu_clock_end(id_clock_ocean)
@@ -5080,7 +5084,11 @@ subroutine MOM_end(CS)
     DEALLOC_(CS%T) ; CS%tv%T => NULL() ; DEALLOC_(CS%S) ; CS%tv%S => NULL()
   endif
 
+  !$omp target exit data map(release: CS%u, CS%v, CS%h) &
+  !$omp if (CS%do_dynamics)
   DEALLOC_(CS%u) ; DEALLOC_(CS%v) ; DEALLOC_(CS%h)
+  !$omp target exit data map(release: CS%uh, CS%vh) &
+  !$omp if (CS%do_dynamics)
   DEALLOC_(CS%uh) ; DEALLOC_(CS%vh)
 
   if (associated(CS%update_OBC_CSp)) call OBC_register_end(CS%update_OBC_CSp)
