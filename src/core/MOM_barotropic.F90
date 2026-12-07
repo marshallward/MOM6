@@ -3754,6 +3754,8 @@ subroutine set_dtbt(G, GV, US, CS, pbce, gtot_est, BT_cont, eta, SSH_add, Time)
   use_BT_cont = .false.
   if (present(BT_cont)) use_BT_cont = (associated(BT_cont))
 
+  !$omp target data map(to: G, G%IareaT, G%IdxCu, G%IdyCv, G%Coriolis2Bu, CS, gtot_est) &
+  !$omp   map(alloc: Datu, Datv, gtot_E, gtot_W, gtot_N, gtot_S, Idt_max2_field)
   if (use_BT_cont) then
     call BT_cont_to_face_areas(BT_cont, Datu, Datv, G, US, MS, halo=0)
   elseif (CS%Nonlinear_continuity .and. present(eta)) then
@@ -3769,8 +3771,6 @@ subroutine set_dtbt(G, GV, US, CS, pbce, gtot_est, BT_cont, eta, SSH_add, Time)
   else
     dgeo_de = 1.0 + max(0.0, CS%G_extra - det_de)
   endif
-  !$omp target data map(to: Datu, Datv, G, G%IareaT, G%IdxCu, G%IdyCv, G%Coriolis2Bu, CS, gtot_est) &
-  !$omp   map(alloc: gtot_E, gtot_W, gtot_N, gtot_S, Idt_max2_field)
   if (present(pbce)) then
     !$omp target data map(to: pbce, CS%frhatu, CS%frhatv)
     do concurrent (j=js:je) DO_LOCALITY(local(k))
@@ -5384,14 +5384,23 @@ subroutine BT_cont_to_face_areas(BT_cont, Datu, Datv, G, US, MS, halo)
   is = G%isc ; ie = G%iec ; js = G%jsc ; je = G%jec
   hs = 1 ; if (present(halo)) hs = max(halo,0)
 
-  do j=js-hs,je+hs ; do I=is-1-hs,ie+hs
+  !$omp target data map(to: BT_cont, BT_cont%FA_u_EE, BT_cont%FA_u_E0, &
+  !$omp     BT_cont%FA_u_W0, BT_cont%FA_u_WW, &
+  !$omp     BT_cont%FA_v_NN, BT_cont%FA_v_N0, &
+  !$omp     BT_cont%FA_v_S0, BT_cont%FA_v_SS) &
+  !$omp   map(tofrom: Datu, Datv)
+
+  do concurrent (j=js-hs:je+hs, I=is-1-hs:ie+hs)
     Datu(I,j) = max(BT_cont%FA_u_EE(I,j), BT_cont%FA_u_E0(I,j), &
                     BT_cont%FA_u_W0(I,j), BT_cont%FA_u_WW(I,j))
-  enddo ; enddo
-  do J=js-1-hs,je+hs ; do i=is-hs,ie+hs
+  enddo
+
+  do concurrent (J=js-1-hs:je+hs, i=is-hs:ie+hs)
     Datv(i,J) = max(BT_cont%FA_v_NN(i,J), BT_cont%FA_v_N0(i,J), &
                     BT_cont%FA_v_S0(i,J), BT_cont%FA_v_SS(i,J))
-  enddo ; enddo
+  enddo
+
+  !$omp end target data
 
 end subroutine BT_cont_to_face_areas
 
@@ -5429,76 +5438,75 @@ subroutine find_face_areas(Datu, Datv, G, GV, US, CS, MS, halo, eta, add_max)
   is = G%isc ; ie = G%iec ; js = G%jsc ; je = G%jec
   hs = max(halo,0)
 
-  !$OMP parallel default(shared) private(H1,H2,Z_to_H)
+  !$omp target data map(to: G, G%meanSL, G%bathyT, GV, &
+  !$omp     CS, CS%bathyT, CS%dy_Cu, CS%dx_Cv, eta) &
+  !$omp   map(tofrom: Datu, Datv)
+
   if (present(eta)) then
     ! The use of harmonic mean thicknesses ensure positive definiteness.
     if (GV%Boussinesq) then
-      !$OMP do
-      do j=js-hs,je+hs ; do I=is-1-hs,ie+hs
+      do concurrent (j=js-hs:je+hs, I=is-1-hs:ie+hs) DO_LOCALITY(local(H1,H2))
         H1 = CS%bathyT(i,j)*GV%Z_to_H + eta(i,j) ; H2 = CS%bathyT(i+1,j)*GV%Z_to_H + eta(i+1,j)
         Datu(I,j) = 0.0 ; if ((H1 > 0.0) .and. (H2 > 0.0)) &
         Datu(I,j) = CS%dy_Cu(I,j) * (2.0 * H1 * H2) / (H1 + H2)
         ! Datu(I,j) = CS%dy_Cu(I,j) * 0.5 * (H1 + H2)
-      enddo ; enddo
-      !$OMP do
-      do J=js-1-hs,je+hs ; do i=is-hs,ie+hs
+      enddo
+
+      do concurrent (J=js-1-hs:je+hs, i=is-hs:ie+hs) DO_LOCALITY(local(H1,H2))
         H1 = CS%bathyT(i,j)*GV%Z_to_H + eta(i,j) ; H2 = CS%bathyT(i,j+1)*GV%Z_to_H + eta(i,j+1)
         Datv(i,J) = 0.0 ; if ((H1 > 0.0) .and. (H2 > 0.0)) &
         Datv(i,J) = CS%dx_Cv(i,J) * (2.0 * H1 * H2) / (H1 + H2)
         ! Datv(i,J) = CS%dy_v(i,J) * 0.5 * (H1 + H2)
-      enddo ; enddo
+      enddo
     else
-      !$OMP do
-      do j=js-hs,je+hs ; do I=is-1-hs,ie+hs
+      do concurrent (j=js-hs:je+hs, I=is-1-hs:ie+hs)
         Datu(I,j) = 0.0 ; if ((eta(i,j) > 0.0) .and. (eta(i+1,j) > 0.0)) &
         Datu(I,j) = CS%dy_Cu(I,j) * (2.0 * eta(i,j) * eta(i+1,j)) / &
                                   (eta(i,j) + eta(i+1,j))
         ! Datu(I,j) = CS%dy_Cu(I,j) * 0.5 * (eta(i,j) + eta(i+1,j))
-      enddo ; enddo
-      !$OMP do
-      do J=js-1-hs,je+hs ; do i=is-hs,ie+hs
+      enddo
+
+      do concurrent (J=js-1-hs:je+hs, i=is-hs:ie+hs)
         Datv(i,J) = 0.0 ; if ((eta(i,j) > 0.0) .and. (eta(i,j+1) > 0.0)) &
         Datv(i,J) = CS%dx_Cv(i,J) * (2.0 * eta(i,j) * eta(i,j+1)) / &
                                   (eta(i,j) + eta(i,j+1))
         ! Datv(i,J) = CS%dy_v(i,J) * 0.5 * (eta(i,j) + eta(i,j+1))
-      enddo ; enddo
+      enddo
     endif
   elseif (present(add_max)) then
     Z_to_H = GV%Z_to_H ; if (.not.GV%Boussinesq) Z_to_H = GV%RZ_to_H * CS%Rho_BT_lin
 
-    !$OMP do
-    do j=js-hs,je+hs ; do I=is-1-hs,ie+hs
+    do concurrent (j=js-hs:je+hs, I=is-1-hs:ie+hs) DO_LOCALITY(local(H1,H2))
       H1 = max((G%meanSL(i+1,j) + add_max) + G%bathyT(i+1,j), 0.0)
       H2 = max((G%meanSL(i,j) + add_max) + G%bathyT(i,j), 0.0)
       Datu(I,j) = CS%dy_Cu(I,j) * Z_to_H * max(H1, H2)
-    enddo ; enddo
-    !$OMP do
-    do J=js-1-hs,je+hs ; do i=is-hs,ie+hs
+    enddo
+
+    do concurrent (J=js-1-hs:je+hs, i=is-hs:ie+hs) DO_LOCALITY(local(H1,H2))
       H1 = max((G%meanSL(i,j+1) + add_max) + G%bathyT(i,j+1), 0.0)
       H2 = max((G%meanSL(i,j) + add_max) + G%bathyT(i,j), 0.0)
       Datv(i,J) = CS%dx_Cv(i,J) * Z_to_H * max(H1, H2)
-    enddo ; enddo
+    enddo
   else
     Z_to_H = GV%Z_to_H ; if (.not.GV%Boussinesq) Z_to_H = GV%RZ_to_H * CS%Rho_BT_lin
 
-    !$OMP do
-    do j=js-hs,je+hs ; do I=is-1-hs,ie+hs
+    do concurrent (j=js-hs:je+hs, I=is-1-hs:ie+hs) DO_LOCALITY(local(H1,H2))
       H1 = max(G%meanSL(i,j) + G%bathyT(i,j), 0.0) * Z_to_H
       H2 = max(G%meanSL(i+1,j) + G%bathyT(i+1,j), 0.0) * Z_to_H
       Datu(I,j) = 0.0
       if ((H1 > 0.0) .and. (H2 > 0.0)) &
         Datu(I,j) = CS%dy_Cu(I,j) * (2.0 * H1 * H2) / (H1 + H2)
-    enddo ; enddo
-    !$OMP do
-    do J=js-1-hs,je+hs ; do i=is-hs,ie+hs
+    enddo
+
+    do concurrent (J=js-1-hs:je+hs, i=is-hs:ie+hs) DO_LOCALITY(local(H1,H2))
       H1 = max(G%meanSL(i,j) + G%bathyT(i,j), 0.0) * Z_to_H
       H2 = max(G%meanSL(i,j+1) + G%bathyT(i,j+1), 0.0) * Z_to_H
       Datv(i,J) = 0.0
       if ((H1 > 0.0) .and. (H2 > 0.0)) &
         Datv(i,J) = CS%dx_Cv(i,J) * (2.0 * H1 * H2) / (H1 + H2)
-    enddo ; enddo
+    enddo
   endif
-  !$OMP end parallel
+  !$omp end target data
 
 end subroutine find_face_areas
 
