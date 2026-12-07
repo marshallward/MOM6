@@ -349,7 +349,6 @@ subroutine set_viscous_BBL(u, v, h, tv, visc, G, GV, US, CS, pbv)
 
   if (.not.CS%bottomdraglaw) return
 
-  ! Borrow resident inputs, or supply them for host-current callers.
   !$omp target data map(to: u, v, h)
 
   if (CS%debug) then
@@ -2229,8 +2228,6 @@ subroutine set_viscous_ML(u, v, h, tv, forces, visc, dt, G, GV, US, CS)
   if (.not.(CS%dynamic_viscous_ML .or. associated(forces%frac_shelf_u) .or. &
             associated(forces%frac_shelf_v)) ) return
 
-  ! The calculations below remain on the host, while the caller may retain
-  ! device-authoritative dynamics state between timesteps.
   !$omp target update from(u, v, h)
 
   Rho0x400_G = 400.0*(GV%H_to_RZ / GV%g_Earth_Z_T2)
@@ -2253,14 +2250,12 @@ subroutine set_viscous_ML(u, v, h, tv, forces, visc, dt, G, GV, US, CS)
 
   ! Extract the friction velocity from the forcing type.
   !$omp target data map(to: forces) map(alloc: tv, U_star_2d)
-  ! find_ustar reads no thermo scalars; preserve any borrowed child attachments.
 
   ! Match find_ustar's input selection; its ustar branch does not read SpV_avg.
   !$omp target enter data map(to: forces%ustar) &
   !$omp if (associated(forces%ustar) .and. (GV%Boussinesq .or. .not.associated(forces%tau_mag)))
   !$omp target enter data map(to: forces%tau_mag) &
   !$omp if (associated(forces%tau_mag) .and. (.not.associated(forces%ustar) .or. .not.GV%Boussinesq))
-  ! Retain the child mapping, but upload it only on the tau_mag branch.
   !$omp target enter data map(alloc: tv%SpV_avg) if (allocated(tv%SpV_avg))
   !$omp target update to(tv%SpV_avg) if (allocated(tv%SpV_avg) .and. &
   !$omp   .not.(associated(forces%ustar) .and. (GV%Boussinesq .or. .not.associated(forces%tau_mag))))
@@ -2895,7 +2890,6 @@ subroutine set_viscous_ML(u, v, h, tv, forces, visc, dt, G, GV, US, CS)
 
   enddo ! J-loop at v-points
 
-  ! Keep the host ML/shelf producers coherent with their device consumers.
   !$omp target update to(visc%nkml_visc_u) if (allocated(visc%nkml_visc_u))
   !$omp target update to(visc%nkml_visc_v) if (allocated(visc%nkml_visc_v))
   !$omp target update to(visc%tbl_thick_shelf_u) if (allocated(visc%tbl_thick_shelf_u))

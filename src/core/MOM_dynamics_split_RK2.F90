@@ -692,7 +692,6 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
 ! u_accel_bt = layer accelerations due to barotropic solver
   if (associated(CS%BT_cont) .or. CS%BT_use_layer_fluxes) then
     call cpu_clock_begin(id_clock_continuity)
-    ! Internal products remain resident through the predictor barotropic consumer.
     !$omp target enter data map(alloc: uh_in, vh_in)
     call continuity(u_inst, v_inst, h, hp, uh_in, vh_in, dt, G, GV, US, CS%continuity_CSp, CS%OBC, pbv, &
                     visc_rem_u=CS%visc_rem_u, visc_rem_v=CS%visc_rem_v, BT_cont=CS%BT_cont)
@@ -898,7 +897,6 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
     do concurrent (k=1:nz, j=js-1:je+1, i=is-1:ie+1)
       hp(i,j,k) = (1.0-begw)*h(i,j,k) + begw*hp(i,j,k)
     enddo
-    ! Pressure-force alternatives and providers may still consume host thickness.
     !$omp target update from(hp)
 
     ! PFu = d/dx M(hp,T,S)
@@ -1139,7 +1137,6 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
   call continuity(u_inst, v_inst, h, h, uh, vh, dt, G, GV, US, CS%continuity_CSp, CS%OBC, pbv, &
                   uhbt=CS%uhbt, vhbt=CS%vhbt, visc_rem_u=CS%visc_rem_u, visc_rem_v=CS%visc_rem_v, &
                   u_cor=u_av, v_cor=v_av)
-  ! OBC and debugging are the remaining host consumers of instantaneous velocities here.
   !$omp target update from(u_inst, v_inst) if (associated(CS%OBC) .or. CS%debug)
   call cpu_clock_end(id_clock_continuity)
   !$omp target update from(h) if (.not. group_pass_offload_supported)
@@ -1499,7 +1496,6 @@ subroutine remap_dyn_split_RK2_aux_vars(G, GV, CS, h_old_u, h_old_v, h_new_u, h_
   !$omp target update from(CS%diffu, CS%diffv)
   call ALE_remap_velocities(ALE_CSp, G, GV, h_old_u, h_old_v, h_new_u, h_new_v, CS%diffu, CS%diffv)
   call pass_vector(CS%diffu, CS%diffv, G%Domain, complete=.true.)
-  ! Host remapping and its completed halo passes produce next-step RHS inputs.
   !$omp target update to(CS%diffu, CS%diffv)
   !$omp target update to(CS%u_av, CS%v_av, CS%CAu_pred, CS%CAv_pred) if (CS%store_CAu)
 
@@ -1802,7 +1798,6 @@ subroutine initialize_dyn_split_RK2(u, v, h, tv, uh, vh, eta, Time, G, GV, US, p
   call barotropic_init(u, v, h, Time, G, GV, US, param_file, diag, &
                        CS%barotropic_CSp, restart_CS, calc_dtbt, CS%BT_cont, &
                        CS%OBC, CS%SAL_CSp, HA_CSp)
-  ! Preserve the initial host fits, then keep continuity's updates resident between steps.
   if (associated(CS%BT_cont)) then
     !$omp target enter data map(to: CS%BT_cont)
     !$omp target enter data map(to: CS%BT_cont%FA_u_W0, CS%BT_cont%FA_u_WW, &
@@ -1857,7 +1852,6 @@ subroutine initialize_dyn_split_RK2(u, v, h, tv, uh, vh, eta, Time, G, GV, US, p
       endif
       call pass_vector(CS%u_av, CS%v_av, G%Domain, halo=cor_stencil, clock=id_clock_pass_init, complete=.false.)
       call pass_vector(uh, vh, G%Domain, halo=cor_stencil, clock=id_clock_pass_init, complete=.true.)
-      ! The initialization average (or legacy restart read) is host-produced.
       !$omp target update to(CS%u_av, CS%v_av, CS%h_av)
       call CorAdCalc(CS%u_av, CS%v_av, CS%h_av, uh, vh, CS%CAu_pred, CS%CAv_pred, CS%OBC, CS%ADp, &
                      G, GV, US, CS%CoriolisAdv, pbv) !, Waves=Waves)
@@ -1905,7 +1899,6 @@ subroutine initialize_dyn_split_RK2(u, v, h, tv, uh, vh, eta, Time, G, GV, US, p
     call create_group_pass(pass_av_h_uvh, uh, vh, G%Domain, halo=2)
   endif
   call do_group_pass(pass_av_h_uvh, G%Domain)
-  ! Preserve the completed host halos in the retained state used by the first step.
   !$omp target update to(CS%u_av, CS%v_av, CS%h_av, CS%eta)
   !$omp target update to(CS%CAu_pred, CS%CAv_pred) if (CS%CAu_pred_stored)
   call cpu_clock_end(id_clock_pass_init)
@@ -2110,10 +2103,7 @@ subroutine initialize_dyn_split_RK2(u, v, h, tv, uh, vh, eta, Time, G, GV, US, p
   id_clock_btstep     = cpu_clock_id('(Ocean barotropic mode stepping)', grain=CLOCK_MODULE)
   id_clock_btforce    = cpu_clock_id('(Ocean barotropic forcing calc)',  grain=CLOCK_MODULE)
 
-  ! Restart registration precedes restart reads; refresh the owner mappings
-  ! with the restored bottom stresses before the first timestep.
   !$omp target update to(CS%taux_bot, CS%tauy_bot)
-  ! Initial device producers also supply host restart/auxiliary-state consumers.
   !$omp target update from(CS%CAu_pred, CS%CAv_pred, CS%diffu, CS%diffv)
   !$omp target enter data map(to: CS%AD_pred)
 end subroutine initialize_dyn_split_RK2

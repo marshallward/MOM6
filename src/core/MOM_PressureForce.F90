@@ -67,7 +67,6 @@ subroutine PressureForce(h, tv, PFu, PFv, G, GV, US, CS, ALE_CSp, ADp, p_atm, pb
     if (GV%Boussinesq) then
       ! Copy output arrays in because only the computational domain is overwritten.
       !$omp target data map(to: h)
-      ! Publish only when the wrapper owns the last output mapping reference.
       !$omp target enter data map(to: PFu, PFv)
       !$omp target enter data map(to: p_atm) if (associated(p_atm))
       if (present(eta)) then
@@ -88,13 +87,11 @@ subroutine PressureForce(h, tv, PFu, PFv, G, GV, US, CS, ALE_CSp, ADp, p_atm, pb
       endif
       !$omp end target data
     else
-      ! The non-Boussinesq implementation consumes host thickness.
       !$omp target update from(h)
       call PressureForce_FV_nonBouss(h, tv, PFu, PFv, G, GV, US, CS%PressureForce_FV, &
                                       ALE_CSp, ADp, p_atm, pbce, eta)
     endif
   else
-    ! Both Montgomery implementations consume host thickness.
     !$omp target update from(h)
     if (GV%Boussinesq) then
       call PressureForce_Mont_Bouss(h, tv, PFu, PFv, G, GV, US, CS%PressureForce_Mont, &
@@ -106,7 +103,6 @@ subroutine PressureForce(h, tv, PFu, PFv, G, GV, US, CS, ALE_CSp, ADp, p_atm, pb
   endif
 
   if (.not.(CS%Analytic_FV_PGF .and. GV%Boussinesq)) then
-    ! Legacy host producers must refresh retained caller-owned output mappings.
     !$omp target update to(PFu, PFv)
     if (present(pbce)) then
       !$omp target update to(pbce)

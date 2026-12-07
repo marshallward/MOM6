@@ -184,7 +184,6 @@ subroutine continuity_PPM(u, v, hin, h, uh, vh, dt, G, GV, US, CS, OBC, pbv, uhb
     njj = CS%njblock
     if (CS%njblock == 0) njj = LB%jeh - LB%jsh + 1
 
-    ! Keep reconstructed edges resident through their mass-flux consumer.
     !$omp target data map(alloc: h_W, h_E)
     call zonal_edge_thickness(hin, h_W, h_E, G, GV, US, CS, OBC, LB)
     call zonal_mass_flux(u, hin, h_W, h_E, uh, dt, G, GV, US, CS, OBC, pbv%por_face_areaU, &
@@ -217,7 +216,6 @@ subroutine continuity_PPM(u, v, hin, h, uh, vh, dt, G, GV, US, CS, OBC, pbv, uhb
     nJJB = CS%njblock
     if (CS%njblock == 0) nJJB = LB%jeh - LB%jsh + 2
 
-    ! Keep reconstructed edges resident through their mass-flux consumer.
     !$omp target data map(alloc: h_S, h_N)
     call meridional_edge_thickness(hin, h_S, h_N, G, GV, US, CS, OBC, LB)
     call meridional_mass_flux(v, hin, h_S, h_N, vh, dt, G, GV, US, CS, OBC, pbv%por_face_areaV, &
@@ -277,7 +275,6 @@ subroutine continuity_3d_fluxes(u, v, h, uh, vh, dt, G, GV, US, CS, OBC, pbv)
   integer :: njj, nJJB
     ! j block size for center and face aligned blocks
 
-  ! The caller owns h, uh and vh mappings and publishes the public flux outputs.
   !$omp target data map(alloc: h_W, h_E)
   call zonal_edge_thickness(h, h_W, h_E, G, GV, US, CS, OBC)
 
@@ -335,7 +332,6 @@ subroutine continuity_2d_fluxes(u, v, h, uhbt, vhbt, dt, G, GV, US, CS, OBC, pbv
   real :: h_S(SZI_(G),SZJ_(G),SZK_(GV)) ! South edge thicknesses in the meridional PPM reconstruction [H ~> m or kg m-2]
   real :: h_N(SZI_(G),SZJ_(G),SZK_(GV)) ! North edge thicknesses in the meridional PPM reconstruction [H ~> m or kg m-2]
 
-  ! The caller owns h, uhbt and vhbt mappings and publishes the public flux outputs.
   !$omp target data map(alloc: h_W, h_E)
   call zonal_edge_thickness(h, h_W, h_E, G, GV, US, CS, OBC)
   call zonal_BT_mass_flux(u, h, h_W, h_E, uhbt, dt, G, GV, US, CS, OBC, pbv%por_face_areaU)
@@ -412,7 +408,6 @@ subroutine continuity_adjust_vel(u, v, h, dt, G, GV, US, CS, OBC, pbv, uhbt, vhb
 
   ! It might not be necessary to separate the input velocity array from the adjusted velocities,
   ! but it seems safer to do so, even if it might be less efficient.
-  ! Public arrays are caller-mapped; velocity snapshots and layer transports are private scratch.
   !$omp target data map(alloc: u_in, v_in, uh, vh)
   do concurrent (k=1:GV%ke, j=G%jsd:G%jed, I=G%IsdB:G%IedB)
     u_in(I,j,k) = u(I,j,k)
@@ -716,7 +711,6 @@ subroutine zonal_mass_flux(u, h_in, h_W, h_E, uh, dt, G, GV, US, CS, OBC, por_fa
     local_open_BC = OBC%open_u_BCs_exist_globally
   endif ; endif
 
-  ! Inputs may be device-only (including velocity snapshots); host OBC recalculation borrows them.
   !$omp target update from(u, h_in, h_W, h_E) if (local_open_BC .or. local_specified_BC)
 
   if (present(du_cor)) then
@@ -1154,7 +1148,6 @@ subroutine zonal_BT_mass_flux(u, h_in, h_W, h_E, uhbt, dt, G, GV, US, CS, OBC, p
           vol_CFL, por_face_areaU(I,j,k), h_marg_min)
     enddo
   else
-    ! Host OBC/provider interfaces remain explicit; only the completed layer transports are uploaded.
     !$omp target update from(h_W, h_E)
     do j=jsh,jeh
       ! Determining whether there are any OBC points outside of the k-loop should be more efficient.
@@ -2016,7 +2009,6 @@ subroutine meridional_mass_flux(v, h_in, h_S, h_N, vh, dt, G, GV, US, CS, OBC, p
     local_open_BC = OBC%open_v_BCs_exist_globally
   endif ; endif
 
-  ! Inputs may be device-only (including velocity snapshots); host OBC recalculation borrows them.
   !$omp target update from(v, h_in, h_S, h_N) if (local_open_BC .or. local_specified_BC)
 
   if (present(dv_cor)) then
@@ -2451,7 +2443,6 @@ subroutine meridional_BT_mass_flux(v, h_in, h_S, h_N, vhbt, dt, G, GV, US, CS, O
           vol_CFL, por_face_areaV(i,J,k), h_marg_min)
     enddo
   else
-  ! Host OBC/provider interfaces remain explicit; only the completed layer transports are uploaded.
   !$omp target update from(h_S, h_N)
     do J=jsh-1,jeh
       ! Determining whether there are any OBC points outside of the k-loop should be more efficient.

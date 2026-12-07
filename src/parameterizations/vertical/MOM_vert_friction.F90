@@ -679,8 +679,6 @@ subroutine vertvisc(u, v, h, forces, visc, dt, OBC, ADp, CDp, G, GV, US, CS, &
   host_bottom_stress = .true.
   if (present(return_bottom_stress)) host_bottom_stress = return_bottom_stress
 
-  ! Callers own state residency; step_MOM owns mechanical forcing and surface stresses.
-  ! The wave module owns and refreshes Stokes profiles shared with Coriolis.
   !   Update the zonal velocity component using a modification of a standard
   ! tridiagonal solver.
 
@@ -959,7 +957,6 @@ subroutine vertvisc(u, v, h, forces, visc, dt, OBC, ADp, CDp, G, GV, US, CS, &
     !$omp target exit data map(release: KE_u, KE_v, KE_term)
   endif
 
-  ! Acceleration reports and diagnostic posting consume host tendencies.
   !$omp target update from(ADp%du_dt_visc) if (associated(ADp%du_dt_visc))
   !$omp target update from(ADp%dv_dt_visc) if (associated(ADp%dv_dt_visc))
   !$omp target update from(ADp%du_dt_visc_gl90) if (associated(ADp%du_dt_visc_gl90))
@@ -1840,11 +1837,8 @@ subroutine vertvisc_coef(u, v, h, dz, forces, visc, tv, dt, G, GV, US, CS, OBC, 
 
   !$omp target enter data map(alloc: Ustar_2d)
   call find_ustar(forces, tv, Ustar_2d, G, GV, US, halo=1)
-  ! Shear fields still have host producers in diabatic mixing, ALE and halo passes.
-  ! Their storage is persistent; refresh values without creating a new mapping.
   !$omp target update to(visc%Kv_shear) if (associated(visc%Kv_shear))
   !$omp target update to(visc%Kv_shear_Bu) if (associated(visc%Kv_shear_Bu))
-  ! VarMix owns its control mapping and publishes GL90 structure at its producer.
   if (associated(OBC)) then
     !$omp target enter data map(to: OBC)
     !$omp target enter data map(to: OBC%segnum_u, OBC%segnum_v)
@@ -1883,7 +1877,6 @@ subroutine vertvisc_coef(u, v, h, dz, forces, visc, tv, dt, G, GV, US, CS, OBC, 
   !$omp target exit data map(release: forces%frac_shelf_u) if (associated(forces%frac_shelf_u))
   !$omp target exit data map(release: Ustar_2d)
 
-  ! Host debug/diagnostic consumers need only the requested coefficients.
   !$omp target update from(CS%h_u) if (CS%debug .or. (CS%id_h_u > 0))
   !$omp target update from(CS%h_v) if (CS%debug .or. (CS%id_h_v > 0))
   !$omp target update from(CS%a_u) if (CS%debug .or. (CS%id_au_vv > 0))

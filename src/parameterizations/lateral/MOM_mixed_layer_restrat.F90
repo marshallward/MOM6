@@ -314,7 +314,6 @@ subroutine mixedlayer_restrat_OM4(h, uhtr, vhtr, tv, forces, dt, h_MLD, VarMix, 
 
   ! Extract the friction velocity from the forcing type.
   !$omp target data map(to: forces) map(alloc: tv, U_star_2d)
-  ! find_ustar reads no thermo scalars; preserve any borrowed child attachments.
 
   ! Stage only the input selected by find_ustar.
   !$omp target enter data map(to: forces%ustar) &
@@ -914,7 +913,6 @@ subroutine mixedlayer_restrat_Bodner(CS, G, GV, US, h, uhtr, vhtr, tv, forces, d
 
   ! Extract the friction velocity from the forcing type.
   !$omp target data map(to: forces) map(alloc: tv, U_star_2d)
-  ! find_ustar reads no thermo scalars; preserve any borrowed child attachments.
 
   ! Stage only the input selected by find_ustar.
   !$omp target enter data map(to: forces%ustar) &
@@ -1401,8 +1399,6 @@ subroutine mixedlayer_restrat_BML(h, uhtr, vhtr, tv, forces, dt, G, GV, US, CS)
 
   ! Extract the friction velocity from the forcing type.
   !$omp target data map(to: forces) map(alloc: tv, U_star_2d)
-  ! find_ustar reads no thermo scalars; preserve any borrowed child attachments.
-  ! Stage only the input selected by find_ustar.
   !$omp target enter data map(to: forces%ustar) &
   !$omp if (associated(forces%ustar) .and. (GV%Boussinesq .or. .not.associated(forces%tau_mag)))
   !$omp target enter data map(to: forces%tau_mag) &

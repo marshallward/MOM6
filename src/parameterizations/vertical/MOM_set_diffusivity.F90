@@ -472,7 +472,6 @@ subroutine set_diffusivity(u, v, h, u_h, v_h, tv, fluxes, optics, visc, dt, Kd_i
   ! be an appropriate place to add a depth-dependent parameterization or another explicit
   ! parameterization of Kd.
 
-  ! Host BBL mixing consumes device-produced Rayleigh drag.
   !$omp target update from(visc%Ray_u, visc%Ray_v) &
   !$omp if (CS%bottomdraglaw .and. ((CS%BBL_effic > 0.0) .or. CS%debug) .and. &
   !$omp     allocated(visc%Ray_u) .and. allocated(visc%Ray_v))
@@ -2023,7 +2022,6 @@ subroutine set_BBL_TKE(u, v, h, tv, fluxes, visc, G, GV, US, CS, OBC)
     return
   endif
 
-  ! Host TKE preparation reads the resident BBL drag coefficients.
   !$omp target update from(visc%Kv_bbl_u, visc%bbl_thick_u) if (allocated(visc%Kv_bbl_u))
   !$omp target update from(visc%Kv_bbl_v, visc%bbl_thick_v) if (allocated(visc%Kv_bbl_v))
 
