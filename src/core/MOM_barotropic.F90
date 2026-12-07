@@ -2526,6 +2526,8 @@ subroutine btstep_timeloop(eta, ubt, vbt, uhbt0, Datu, BTCL_u, vhbt0, Datv, BTCL
   logical :: do_hifreq_output  ! If true, output occurs every barotropic step.
   logical :: do_ave   ! If true, diagnostics are enabled on this step.
   logical :: evolving_face_areas
+  logical :: eta_is_submerged
+  logical :: submerged(SZIW_(CS),SZJW_(CS))
   logical :: v_first  ! If true, update the v-velocity first with the present loop iteration
   logical :: integral_BT_cont ! If true, update the barotropic continuity equation directly
                       ! from the initial condition using the time-integrated barotropic velocity.
@@ -2895,8 +2897,13 @@ subroutine btstep_timeloop(eta, ubt, vbt, uhbt0, Datu, BTCL_u, vhbt0, Datv, BTCL
           eta_cor_multiplier = nstep
         endif
       endif
-      !$OMP do
-      do j=jsv,jev ; do i=isv,iev
+      !$omp target data map(to: G, G%bathyT, G%mask2dT, GV, CS, CS%IareaT_OBCmask, &
+      !$omp     eta_IC, eta_src, uhbt_int, vhbt_int, wt_eta) &
+      !$omp   map(tofrom: eta, eta_wtd) &
+      !$omp   map(alloc: submerged)
+      eta_is_submerged = .false.
+      do concurrent (j=jsv:jev, i=isv:iev) &
+          DO_LOCALITY(local(eta_acc) reduce(.or.: eta_is_submerged))
         eta(i,j) = (eta_IC(i,j) + eta_cor_multiplier*eta_src(i,j)) + CS%IareaT_OBCmask(i,j) * &
                    ((uhbt_int(I-1,j) - uhbt_int(I,j)) + (vhbt_int(i,J-1) - vhbt_int(i,J)))
         ! eta_acc contains the magnitude of the largest term in the above expression which
@@ -2908,20 +2915,33 @@ subroutine btstep_timeloop(eta, ubt, vbt, uhbt0, Datu, BTCL_u, vhbt0, Datv, BTCL
              -G%mask2dT(i,j) * eta_acc * epsilon(eta_acc) * 2. ) &
           eta(i,j) = max( eta(i,j), -GV%Z_to_H*G%bathyT(i,j) )
         eta_wtd(i,j) = eta_wtd(i,j) + eta(i,j) * wt_eta(n)
-        if ((eta(i,j) < -GV%Z_to_H*G%bathyT(i,j)) .and. (G%mask2dT(i,j) > 0.0)) then
-          write(mesg,'(ES24.16," vs. ",ES24.16, " at ", ES12.4, ES12.4, i7, i7)') GV%H_to_m*eta(i,j), &
-               -US%Z_to_m*G%bathyT(i,j), G%geoLonT(i,j), G%geoLatT(i,j), i + G%HI%idg_offset, j + G%HI%jdg_offset
-          if (CS%bt_limit_integral_transport) &
-            call MOM_error(FATAL, "btstep: eta has dropped below bathyT: "//trim(mesg))
-        endif
-      enddo ; enddo
+        submerged(i,j) = (eta(i,j) < -GV%Z_to_H*G%bathyT(i,j)) &
+            .and. (G%mask2dT(i,j) > 0.0)
+        eta_is_submerged = eta_is_submerged .or. submerged(i,j)
+      enddo
+      if (eta_is_submerged) then
+        !$omp target update from(eta, submerged)
+        do j=jsv,jev ; do i=isv,iev
+          if (submerged(i,j)) then
+            write(mesg,'(ES24.16," vs. ",ES24.16, " at ", ES12.4, ES12.4, i7, i7)') &
+                GV%H_to_m*eta(i,j), -US%Z_to_m*G%bathyT(i,j), G%geoLonT(i,j), &
+                G%geoLatT(i,j), i + G%HI%idg_offset, j + G%HI%jdg_offset
+            if (CS%bt_limit_integral_transport) &
+              call MOM_error(FATAL, "btstep: eta has dropped below bathyT: " &
+                  // trim(mesg))
+          endif
+        enddo ; enddo
+      endif
+      !$omp end target data
     else
-      !$OMP do
-      do j=jsv,jev ; do i=isv,iev
+      !$omp target data map(to: CS, CS%IareaT_OBCmask, eta_src, uhbt, vhbt, wt_eta) &
+      !$omp   map(tofrom: eta, eta_wtd)
+      do concurrent (j=jsv:jev, i=isv:iev)
         eta(i,j) = (eta(i,j) + eta_src(i,j)) + (dtbt * CS%IareaT_OBCmask(i,j)) * &
                    ((uhbt(I-1,j) - uhbt(I,j)) + (vhbt(i,J-1) - vhbt(i,J)))
         eta_wtd(i,j) = eta_wtd(i,j) + eta(i,j) * wt_eta(n)
-      enddo ; enddo
+      enddo
+      !$omp end target data
     endif
 
     if (CS%debug_bt) then
