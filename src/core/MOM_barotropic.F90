@@ -3232,47 +3232,49 @@ subroutine btloop_eta_predictor(n, dtbt, ubt, vbt, eta, ubt_int, vbt_int, uhbt, 
 
   integer :: i, j
 
-  !$OMP parallel default(shared)
+  !$omp target data map(to: ubt, vbt, eta_src, uhbt0, vhbt0, CS, CS%IareaT_OBCmask) map(tofrom: eta_pred)
   if (integral_BT_cont) then
-    !$OMP do
-    do j=jsv-1,jev+1 ; do I=isv-2,iev+1
+    !$omp target data map(to: ubt_int, vbt_int, BTCL_u, BTCL_v, eta_IC) map(tofrom: uhbt_int, vhbt_int)
+    do concurrent (j=jsv-1:jev+1, I=isv-2:iev+1)
       uhbt_int(I,j) = find_uhbt(ubt_int(I,j) + dtbt*ubt(I,j), BTCL_u(I,j)) + n*dtbt*uhbt0(I,j)
-    enddo ; enddo
-    !$OMP end do nowait
-    !$OMP do
-    do J=jsv-2,jev+1 ; do i=isv-1,iev+1
+    enddo
+
+    do concurrent (J=jsv-2:jev+1, i=isv-1:iev+1)
       vhbt_int(i,J) = find_vhbt(vbt_int(i,J) + dtbt*vbt(i,J), BTCL_v(i,J)) + n*dtbt*vhbt0(i,J)
-    enddo ; enddo
-    !$OMP do
-    do j=jsv-1,jev+1 ; do i=isv-1,iev+1
+    enddo
+
+    do concurrent (j=jsv-1:jev+1, i=isv-1:iev+1)
       eta_pred(i,j) = (eta_IC(i,j) + n*eta_src(i,j)) + CS%IareaT_OBCmask(i,j) * &
                  ((uhbt_int(I-1,j) - uhbt_int(I,j)) + (vhbt_int(i,J-1) - vhbt_int(i,J)))
-    enddo ; enddo
+    enddo
+    !$omp end target data
   elseif (use_BT_cont) then
-    !$OMP do
-    do j=jsv-1,jev+1 ; do I=isv-2,iev+1
+    !$omp target data map(to: BTCL_u, BTCL_v, eta) map(tofrom: uhbt, vhbt)
+    do concurrent (j=jsv-1:jev+1, I=isv-2:iev+1)
       uhbt(I,j) = find_uhbt(ubt(I,j), BTCL_u(I,j)) + uhbt0(I,j)
-    enddo ; enddo
-    !$OMP do
-    do J=jsv-2,jev+1 ; do i=isv-1,iev+1
+    enddo
+
+    do concurrent (J=jsv-2:jev+1, i=isv-1:iev+1)
       vhbt(i,J) = find_vhbt(vbt(i,J), BTCL_v(i,J)) + vhbt0(i,J)
-    enddo ; enddo
-    !$OMP do
-    do j=jsv-1,jev+1 ; do i=isv-1,iev+1
+    enddo
+
+    do concurrent (j=jsv-1:jev+1, i=isv-1:iev+1)
       eta_pred(i,j) = (eta(i,j) + eta_src(i,j)) + (dtbt * CS%IareaT_OBCmask(i,j)) * &
                  ((uhbt(I-1,j) - uhbt(I,j)) + (vhbt(i,J-1) - vhbt(i,J)))
-    enddo ; enddo
+    enddo
+    !$omp end target data
   else
-    !$OMP do
-    do j=jsv-1,jev+1 ; do i=isv-1,iev+1
+    !$omp target data map(to: eta, Datu, Datv)
+    do concurrent (j=jsv-1:jev+1, i=isv-1:iev+1)
       eta_pred(i,j) = (eta(i,j) + eta_src(i,j)) + (dtbt * CS%IareaT_OBCmask(i,j)) * &
           (((Datu(I-1,j)*ubt(I-1,j) + uhbt0(I-1,j)) - &
             (Datu(I,j)*ubt(I,j) + uhbt0(I,j))) + &
            ((Datv(i,J-1)*vbt(i,J-1) + vhbt0(i,J-1)) - &
             (Datv(i,J)*vbt(i,J) + vhbt0(i,J))))
-    enddo ; enddo
+    enddo
+    !$omp end target data
   endif
-  !$OMP end parallel
+  !$omp end target data
 
 end subroutine btloop_eta_predictor
 
@@ -4928,7 +4930,7 @@ end subroutine btcalc
 !> The function find_uhbt determines the zonal transport for a given velocity, or with
 !! INTEGRAL_BT_CONT=True it determines the time-integrated zonal transport for a given
 !! time-integrated velocity.
-function find_uhbt(u, BTC) result(uhbt)
+pure function find_uhbt(u, BTC) result(uhbt)
   real, intent(in) :: u    !< The local zonal velocity [L T-1 ~> m s-1] or time integrated velocity [L ~> m]
   type(local_BT_cont_u_type), intent(in) :: BTC !< A structure containing various fields that
                            !! allow the barotropic transports to be calculated consistently
@@ -5062,7 +5064,7 @@ end function uhbt_to_ubt
 !> The function find_vhbt determines the meridional transport for a given velocity, or with
 !! INTEGRAL_BT_CONT=True it determines the time-integrated meridional transport for a given
 !! time-integrated velocity.
-function find_vhbt(v, BTC) result(vhbt)
+pure function find_vhbt(v, BTC) result(vhbt)
   real, intent(in) :: v    !< The local meridional velocity [L T-1 ~> m s-1] or time integrated velocity [L ~> m]
   type(local_BT_cont_v_type), intent(in) :: BTC !< A structure containing various fields that
                            !! allow the barotropic transports to be calculated consistently
