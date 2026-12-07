@@ -1696,15 +1696,14 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
     ! Keep the fractional power on the host: CPU and GPU pow implementations
     ! do not give bitwise-identical results. Revisit when reproducible pow is available.
     !$omp target update from(av_rem_u, av_rem_v)
+    bt_rem_u(:,:) = 0.0 ; bt_rem_v(:,:) = 0.0
     !$OMP parallel do default(shared)
     do j=js,je ; do I=is-1,ie
-      bt_rem_u(I,j) = 0.0
       if (G%mask2dCu(I,j) * av_rem_u(I,j) > 0.0) &
         bt_rem_u(I,j) = G%mask2dCu(I,j) * (av_rem_u(I,j)**Instep)
     enddo ; enddo
     !$OMP parallel do default(shared)
     do J=js-1,je ; do i=is,ie
-      bt_rem_v(i,J) = 0.0
       if (G%mask2dCv(i,J) * av_rem_v(i,J) > 0.0) &
         bt_rem_v(i,J) = G%mask2dCv(i,J) * (av_rem_v(i,J)**Instep)
     enddo ; enddo
