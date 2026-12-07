@@ -925,7 +925,6 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
       DCor_v(i,J) = CS%D_v_Cor(i,J)
     enddo
   else
-    ! Nonlinear PV is constructed on the host from the resident input surface height.
     !$omp target update from(eta_in)
     q(:,:) = 0.0 ; DCor_u(:,:) = 0.0 ; DCor_v(:,:) = 0.0
     if (GV%Boussinesq) then
@@ -1043,8 +1042,6 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
   endif
 
   ! Zero out various wide-halo arrays.
-  ! Initialize halos on the device as well; host consumers publish their inputs below.
-  ! Datu and Datv are initialized with their face-area calculation.
   do concurrent (j=CS%jsdw:CS%jedw, I=CS%isdw-1:CS%iedw)
     Cor_ref_u(I,j) = 0.0
     BT_force_u(I,j) = 0.0
@@ -1120,7 +1117,6 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
       eta_IC(i,j) = eta_in(i,j)
     enddo
   endif
-  ! Remaining host providers and diagnostics read eta.
   !$omp target update from(eta) if (apply_OBCs .or. CS%debug .or. CS%id_eta_st > 0 .or. (.not.use_BT_cont .and. &
   !$omp   CS%Nonlinear_continuity))
 
@@ -1231,9 +1227,7 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
     enddo
   enddo
 
-  ! Only debug checksums still read host weights.
   !$omp target update from(wt_u, wt_v) if (CS%debug)
-  ! Only the local host OBC adjustments need an early reduced-gravity publication.
   !$omp target update from(gtot_E, gtot_W, gtot_N, gtot_S) if (CS%BT_OBC%u_OBCs_on_PE .or. CS%BT_OBC%v_OBCs_on_PE)
 
   if (CS%BT_OBC%u_OBCs_on_PE) then
@@ -1270,7 +1264,6 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
     call complete_group_pass(CS%pass_q_DCor, CS%BT_Domain, clock=id_clock_pass_pre)
     if (id_clock_calc_pre > 0) call cpu_clock_begin(id_clock_calc_pre)
   endif
-  ! Nonlinear PV construction and its completed halo pass remain host-side.
   !$omp target update to(q, DCor_u, DCor_v) if (.not.CS%linearized_BT_PV)
 
   ! Calculate the open areas at the velocity points.
@@ -1302,11 +1295,9 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
   ! Set up fields related to the open boundary conditions.  These calls include halo updates that
   ! must occur on all PEs when there are open boundary conditions anywhere.
   if (apply_OBCs) then
-    ! The OBC setup still inverts these fits on the host.
     if (use_BT_cont) then
       !$omp target update from(BTCL_u, BTCL_v)
     endif
-    ! Supply the host OBC consumer before its setup calls.
     !$omp target update from(Datu, Datv) if (.not.use_BT_cont)
     if (nonblock_setup .and. apply_OBC_flather .and. .not.GV%Boussinesq) &
       call complete_group_pass(CS%pass_SpV_avg, CS%BT_domain)
@@ -1319,7 +1310,6 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
   ! Determine the difference between the sum of the layer fluxes and the
   ! barotropic fluxes found from the same input velocities.
   if (add_uh0) then
-    ! Borrow resident producer mappings, or upload inputs for legacy host callers.
     !$omp target enter data map(to: uh0, vh0, u_uh0, v_vh0)
     if (CS%visc_rem_u_uh0) then
       do concurrent (j=js:je) DO_LOCALITY(local(k))
@@ -1422,13 +1412,11 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
         vhbt0(i,J) = 0.0
       endif ; enddo ; enddo
     endif
-    ! The device source bounds must see the host OBC reference-flux corrections.
     !$omp target update to(uhbt0, vhbt0) if (CS%BT_OBC%u_OBCs_on_PE .or. CS%BT_OBC%v_OBCs_on_PE)
   endif
 
 ! Calculate the initial barotropic velocities from the layer's velocities.
   call btstep_ubt_from_layer(U_in, V_in, wt_u, wt_v, ubt, vbt, G, GV, CS)
-  ! These remaining host consumers need the initial barotropic velocities.
   !$omp target update from(ubt, vbt) if (apply_OBCs .or. CS%use_filter .or. CS%debug .or. (CS%id_ubtdt > 0) .or. &
   !$omp   (CS%id_vbtdt > 0) .or. (CS%id_ubt_st > 0) .or. (CS%id_vbt_st > 0))
 
@@ -1453,7 +1441,6 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
 ! between the accelerations due to the average of the layer equations and the
 ! barotropic calculation.
 
-  ! Surface stresses are resident for the enclosing step_MOM forcing interval.
   do concurrent (j=js:je, I=is-1:ie) DO_LOCALITY(local(Htot_avg)) ; if (G%OBCmaskCu(I,j) > 0.0) then
     if (CS%nonlin_stress) then
       if (GV%Boussinesq) then
@@ -1516,7 +1503,6 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
     enddo
     !$omp target exit data map(release: taux_bot, tauy_bot)
   endif
-  ! The inverse depths otherwise have only device consumers after initialization.
   !$omp target update from(CS%IDatu, CS%IDatv) if (CS%nonlin_stress .and. CS%debug)
 
   ! bc_accel_u & bc_accel_v are only available on the potentially
@@ -1843,7 +1829,6 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
     H_min_dyn = CS%Dmin_dyn_psurf
     if (ice_is_rigid .and. use_BT_cont) then
       !$omp target enter data map(alloc: Datu, Datv)
-      ! Continuity still produces these face-area fits on the host.
       !$omp target data map(to: BT_cont)
       !$omp target data map(to: BT_cont%FA_u_EE, BT_cont%FA_u_E0, BT_cont%FA_u_W0, BT_cont%FA_u_WW, &
       !$omp BT_cont%FA_v_NN, BT_cont%FA_v_N0, BT_cont%FA_v_S0, BT_cont%FA_v_SS)
@@ -1929,7 +1914,6 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
     if (id_clock_calc_pre > 0) call cpu_clock_begin(id_clock_calc_pre)
   endif
 
-  ! Host fallback exchanges publish their completed halos before device consumers.
   !$omp target update to(BT_force_u, BT_force_v, Cor_ref_u, Cor_ref_v) if (.not.device_force_ref)
   !$omp target update to(uhbt0, vhbt0) if (.not.device_force_ref .and. add_uh0)
   !$omp target update to(Datu, Datv) if (.not.use_BT_cont .and. .not.device_Dat)
@@ -2451,7 +2435,6 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
     if (CS%id_etaPF_anom > 0) call post_data(CS%id_etaPF_anom, e_anom(isd:ied,jsd:jed), CS%diag)
 
     if (use_BT_cont) then
-      ! Fit fields stay resident except when these host diagnostics actually consume them.
       need_BT_cont_u_diags = (CS%id_BTC_FA_u_EE > 0) .or. (CS%id_BTC_FA_u_E0 > 0) .or. &
           (CS%id_BTC_FA_u_W0 > 0) .or. (CS%id_BTC_FA_u_WW > 0) .or. &
           (CS%id_BTC_uBT_EE > 0) .or. (CS%id_BTC_uBT_WW > 0) .or. &
@@ -2568,7 +2551,6 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
     enddo ; enddo ; enddo
   endif
   if (associated(ADp%visc_rem_u)) then
-    ! Device halo exchange leaves host remnants stale; publish for this host diagnostic.
     !$omp target update from(visc_rem_u)
     do k=1,nz ; do j=js,je ; do I=is-1,ie
       ADp%visc_rem_u(I,j,k) = visc_rem_u(I,j,k)
@@ -2599,7 +2581,6 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
   !$omp target exit data map(release: eta_sum, eta_wtd, ubt_wtd, vbt_wtd, &
   !$omp PFu_avg, PFv_avg, Coru_avg, Corv_avg, LDu_avg, LDv_avg, e_anom)
   !$omp target exit data map(from: eta_out)
-  ! Publish only for callers without an enclosing output mapping.
   !$omp target exit data map(from: uhbtav, vhbtav, accel_layer_u, accel_layer_v)
   !$omp target exit data map(from: etaav) if (find_etaav)
   !$omp target exit data map(release: q, DCor_u, DCor_v, f_4_u, f_4_v)
@@ -4138,7 +4119,6 @@ subroutine set_dtbt(G, GV, US, CS, pbce, gtot_est, BT_cont, eta, SSH_add, Time)
 
   !$omp target enter data map(alloc: Datu, Datv)
   if (use_BT_cont) then
-    ! Continuity still produces these face-area fits on the host.
     !$omp target data map(to: BT_cont)
     !$omp target data map(to: BT_cont%FA_u_EE, BT_cont%FA_u_E0, BT_cont%FA_u_W0, BT_cont%FA_u_WW, &
     !$omp BT_cont%FA_v_NN, BT_cont%FA_v_N0, BT_cont%FA_v_S0, BT_cont%FA_v_SS)
@@ -4146,7 +4126,6 @@ subroutine set_dtbt(G, GV, US, CS, pbce, gtot_est, BT_cont, eta, SSH_add, Time)
     !$omp end target data
     !$omp end target data
   elseif (CS%Nonlinear_continuity .and. present(eta)) then
-    ! set_dtbt receives this free surface from the host dynamics.
     !$omp target data map(to: eta)
     call find_face_areas(Datu, Datv, G, GV, US, CS, MS, 0, eta=eta)
     !$omp end target data
@@ -6741,7 +6720,6 @@ subroutine barotropic_init(u, v, h, Time, G, GV, US, param_file, diag, CS, &
   endif
 
   ! CS%dtbt calculated here by set_dtbt is only used when dtbt is not reset during the run, i.e. DTBT_RESET_PERIOD<0.
-  ! No component mappings have been attached yet; publish the controls used by set_dtbt.
   !$omp target update to(CS)
   !$omp target data map(to: CS%dy_Cu, CS%dx_Cv)
   call set_dtbt(G, GV, US, CS, gtot_est=gtot_estimate, SSH_add=SSH_extra, Time=Time)
@@ -6921,17 +6899,14 @@ subroutine barotropic_init(u, v, h, Time, G, GV, US, param_file, diag, CS, &
   if (CS%id_frhatu1 > 0) allocate(CS%frhatu1(IsdB:IedB,jsd:jed,nz), source=0.)
   if (CS%id_frhatv1 > 0) allocate(CS%frhatv1(isd:ied,JsdB:JedB,nz), source=0.)
 
-  ! Refresh the initialized container before attaching its resident components.
   !$omp target update to(CS)
   !$omp target enter data map(to: CS%bathyT, CS%dy_Cu, CS%dx_Cv)
-  ! Establish the layer-fraction owner mappings before the first device btcalc.
   !$omp target enter data map(to: CS%frhatu, CS%frhatv)
   if (.NOT.query_initialized(CS%ubtav,"ubtav",restart_CS) .or. &
       .NOT.query_initialized(CS%vbtav,"vbtav",restart_CS)) then
     !$omp target data map(to: h)
     call btcalc(h, G, GV, CS, may_use_default=.true.)
     !$omp end target data
-    ! Initial averaged velocities are still constructed on the host.
     !$omp target update from(CS%frhatu, CS%frhatv)
     CS%ubtav(:,:) = 0.0 ; CS%vbtav(:,:) = 0.0
     do k=1,nz ; do j=js,je ; do I=is-1,ie
@@ -6974,7 +6949,6 @@ subroutine barotropic_init(u, v, h, Time, G, GV, US, param_file, diag, CS, &
   !$omp target data map(alloc: Datu, Datv)
   call find_face_areas(Datu, Datv, G, GV, US, CS, MS, 1)
   if ((CS%bound_BT_corr) .and. .not.(use_BT_Cont_type .and. CS%BT_cont_bounds)) then
-    ! Initial correction bounds are still constructed on the host.
     !$omp target update from(Datu, Datv)
     ! This is not used in most test cases.  Were it ever to become more widely used, consider
     ! replacing maxvel with min(G%dxT(i,j),G%dyT(i,j)) * (CS%maxCFL_BT_cont*Idt) .

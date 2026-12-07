@@ -257,8 +257,6 @@ subroutine find_eta_2d(h, tv, G, GV, US, eta, eta_bt, halo_size, dZref)
 
   dZ_ref = 0.0 ; if (present(dZref)) dZ_ref = dZref
 
-  ! The caller maps eta and explicitly downloads it for any host consumers.
-  ! Existing input mappings retain device authority; host-only callers stage h here.
   if (GV%Boussinesq) then
     if (present(eta_bt)) then
       !$omp target data map(to: eta_bt)

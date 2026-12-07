@@ -1736,7 +1736,6 @@ subroutine step_MOM_tracer_dyn(CS, G, GV, US, h, Time_local)
   else
     x_first = (MODULO(G%first_direction,2) == 0)
   endif
-  ! Tracer advection and diffusion still execute on the host.
   !$omp target update from(h, CS%uhtr, CS%vhtr) if (CS%do_dynamics .and. CS%tracer_Reg%ntr > 0)
   if (CS%debug) call MOM_tracer_chksum("Pre-advect ", CS%tracer_Reg, G)
   call advect_tracer(h, CS%uhtr, CS%vhtr, CS%OBC, CS%t_dyn_rel_adv, G, GV, US, &
@@ -1883,7 +1882,6 @@ subroutine step_MOM_thermo(CS, G, GV, US, u, v, h, tv, fluxes, dtdia, &
 
   call enable_averages(dtdia, Time_end_thermo, CS%diag)
 
-  ! Unported column physics consumes host state; GPU BBL does not.
   !$omp target update from(u, v, h) if (.not.CS%adiabatic .and. CS%do_dynamics)
   !$omp target update from(h) &
   !$omp if (CS%adiabatic .and. ((CS%tracer_Reg%ntr > 0) .or. allocated(tv%SpV_avg) .or. &
@@ -2063,7 +2061,6 @@ subroutine ALE_regridding_and_remapping(CS, G, GV, US, u, v, h, tv, dtdia, Time_
   call enable_averages(dtdia, Time_end_thermo, CS%diag)
 
   call cpu_clock_begin(id_clock_pass)
-  ! ALE is host-owned until its regridding and remapping are ported.
   !$omp target update from(u, v, h) if (CS%adiabatic .and. CS%do_dynamics)
   if (associated(tv%T)) &
     call create_group_pass(pass_T_S_h, tv%T, G%Domain, To_All+Omit_Corners, halo=1)
@@ -2239,7 +2236,6 @@ subroutine post_diabatic_halo_updates(CS, G, GV, US, u, v, h, tv)
     call create_group_pass(pass_uv_h_device, h, G%Domain, halo=dynamics_stencil)
     device_halos = group_pass_uses_device(pass_uv_h_device)
     if (device_halos) call do_group_pass(pass_uv_h_device, G%Domain, clock=id_clock_pass)
-    ! A backend without device halo support must exchange current host values.
     !$omp target update from(u, v, h) if (.not.device_halos)
   endif
 
@@ -2262,7 +2258,6 @@ subroutine post_diabatic_halo_updates(CS, G, GV, US, u, v, h, tv)
     !$omp target update from(h) if (device_halos)
     call calc_derived_thermo(tv, h, G, GV, US, halo=dynamics_stencil, debug=CS%debug)
   endif
-  ! Publish all host thermodynamic/remap changes, including the completed halos.
   !$omp target update to(u, v, h) if (.not.device_halos .and. CS%do_dynamics)
   if (showCallTree) call callTree_leave("post_diabatic_halo_updates, MOM.F90")
 end subroutine post_diabatic_halo_updates
@@ -3241,8 +3236,6 @@ subroutine initialize_MOM(Time, Time_init, param_file, dirs, CS, &
 
   call tracer_registry_init(param_file, CS%tracer_Reg)
 
-  ! The caller owns the parent mapping. Initialize it before mapping any children;
-  ! later scalar changes are published explicitly without overwriting child descriptors.
   !$omp target update to(CS)
 
   ! Allocate and initialize space for the primary time-varying MOM variables.
@@ -4148,8 +4141,6 @@ subroutine initialize_MOM(Time, Time_init, param_file, dirs, CS, &
   ! initialize stochastic physics
   call stochastics_init(CS%dt_therm, CS%G, CS%GV, US, CS%stoch_CS, param_file, diag, Time)
 
-  ! All modules have now associated their diagnostic fields.  The borrowed
-  ! timestepper aliases refer to this separately allocated owner.
   !$omp target enter data map(to: CS%AD)
   !$omp target enter data map(to: CS%AD%du_dt_visc) if (associated(CS%AD%du_dt_visc))
   !$omp target enter data map(to: CS%AD%dv_dt_visc) if (associated(CS%AD%dv_dt_visc))
@@ -4158,9 +4149,6 @@ subroutine initialize_MOM(Time, Time_init, param_file, dirs, CS, &
   !$omp target enter data map(to: CS%AD%du_dt_str) if (associated(CS%AD%du_dt_str))
   !$omp target enter data map(to: CS%AD%dv_dt_str) if (associated(CS%AD%dv_dt_str))
 
-  ! Initial conditions/restart loading and all host initialization are complete.
-  ! All dynamics schemes retain authoritative device state until MOM_end.
-  ! Unported host consumers publish their inputs and upload any state they change.
   !$omp target enter data map(alloc: CS%u, CS%v, CS%h) &
   !$omp if (CS%do_dynamics)
   !$omp target update to(CS%u, CS%v, CS%h) if (CS%do_dynamics)
@@ -4385,7 +4373,6 @@ subroutine adjust_ssh_for_p_atm(tv, G, GV, US, ssh, p_atm, use_EOS)
     calc_rho = use_EOS .and. associated(tv%eqn_of_state)
     ! Correct the output sea surface height for the contribution from the ice pressure.
   if (calc_rho) then
-    ! TODO: Port EOS evaluation; these transfers fence the remaining host work.
     !$omp target update from(ssh, p_atm, tv%T, tv%S)
     EOSdom(:) = EOS_domain(G%HI)
     do j=js,je
@@ -4776,7 +4763,6 @@ subroutine extract_surface_state(CS, sfc_state_in)
     endif
   endif
 
-  ! Publish only written rectangles, retaining incoming values in untouched halos.
   !$omp target update from(sfc_state%u(is-1:ie,js:je), sfc_state%v(is:ie,js-1:je)) if (CS%do_dynamics)
   !$omp target exit data map(release: sfc_state%u, sfc_state%v) if (CS%do_dynamics)
   if (use_temperature) then
@@ -5021,8 +5007,6 @@ subroutine MOM_end(CS)
     deallocate(CS%diabatic_CSp)
   endif
 
-  ! Release persistent friction diagnostic mappings before diagnostics_end
-  ! deallocates their host storage.
   !$omp target exit data map(release: CS%AD%du_dt_visc) if (associated(CS%AD%du_dt_visc))
   !$omp target exit data map(release: CS%AD%dv_dt_visc) if (associated(CS%AD%dv_dt_visc))
   !$omp target exit data map(release: CS%AD%du_dt_visc_gl90) if (associated(CS%AD%du_dt_visc_gl90))

@@ -334,7 +334,6 @@ subroutine horizontal_viscosity(u, v, h, uh, vh, diffu, diffv, MEKE, VarMix, &
   if (nkk == 0) nkk = GV%ke
 
   !$omp target update from(u, v, h, uh, vh) if (hor_visc_uses_host_state(CS, STOCH))
-  ! Preserve output halos; a retaining caller owns any later host publication.
   !$omp target data map(to: u, v, h, uh, vh)
   !$omp target enter data map(to: diffu, diffv)
   call horizontal_viscosity_block(u, v, h, uh, vh, diffu, diffv, MEKE, VarMix, &
@@ -2206,7 +2205,6 @@ subroutine horizontal_viscosity_block(u, v, h, uh, vh, diffu, diffv, MEKE, VarMi
   !$omp target exit data map(delete: sh_xy_smooth, vort_xy_smooth) if (CS%use_Leithy)
   !$omp target exit data map(delete: m_leithy) if (CS%use_Leithy)
   !$omp target exit data map(delete: zc) if (CS%use_Leithy .and. CS%taper_leithy)
-  ! Retaining callers own publication; otherwise return the updated halos to the host.
   !$omp target exit data map(from: hu_cont, hv_cont) if (use_cont_huv)
 
   need_diffu_host = (CS%id_diffu > 0) .or. CS%use_ZB2020 &

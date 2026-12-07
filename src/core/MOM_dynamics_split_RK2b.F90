@@ -890,7 +890,6 @@ subroutine step_MOM_dyn_split_RK2b(u_av, v_av, h, tv, visc, Time_local, dt, forc
     do concurrent (k=1:nz, j=js-1:je+1, i=is-1:ie+1)
       hp(i,j,k) = (1.0-CS%begw)*h(i,j,k) + CS%begw*hp(i,j,k)
     enddo
-    ! Pressure-force alternatives and providers may still consume host thickness.
     !$omp target update from(hp)
 
     ! PFu = d/dx M(hp,T,S)
@@ -1144,10 +1143,8 @@ subroutine step_MOM_dyn_split_RK2b(u_av, v_av, h, tv, visc, Time_local, dt, forc
 
   !  Here various terms used in to update the momentum equations are
   !  offered for time averaging.
-  ! The common driver's RK2b path still consumes host auxiliary state.
   !$omp target update from(CS%PFu, CS%PFv, CS%CAu, CS%CAv, CS%CAu_pred, CS%CAv_pred, &
   !$omp CS%diffu, CS%diffv, CS%u_accel_bt, CS%v_accel_bt, CS%pbce)
-  ! Registered restart fields must also be current on the host.
   !$omp target update from(CS%eta, CS%du_av_inst, CS%dv_av_inst, CS%taux_bot, CS%tauy_bot)
   if (CS%id_PFu > 0) call post_data(CS%id_PFu, CS%PFu, CS%diag)
   if (CS%id_PFv > 0) call post_data(CS%id_PFv, CS%PFv, CS%diag)
@@ -1617,7 +1614,6 @@ subroutine initialize_dyn_split_RK2b(u, v, h, tv, uh, vh, eta, Time, G, GV, US, 
   call barotropic_init(u, v, h, Time, G, GV, US, param_file, diag, &
                        CS%barotropic_CSp, restart_CS, calc_dtbt, CS%BT_cont, &
                        CS%OBC, CS%SAL_CSp, HA_CSp)
-  ! Preserve the initial host fits, then retain continuity's device updates between steps.
   if (associated(CS%BT_cont)) then
     !$omp target enter data map(to: CS%BT_cont)
     !$omp target enter data map(to: CS%BT_cont%FA_u_W0, CS%BT_cont%FA_u_WW, &

@@ -568,9 +568,6 @@ subroutine write_energy(u, v, h, tv, day, n, G, GV, US, CS, tracer_CSp, dt_forci
   if (.not.CS%initialized) call MOM_error(FATAL, &
          "write_energy: Module must be initialized before it is used.")
 
-  ! Callers supply device-current u, v and h, with resident grid and vertical-grid data.
-  ! Scratch is owned by this report; model state and grid mappings are borrowed.
-  ! Temperature and salinity still come from host thermodynamics.
   !$omp target enter data map(alloc: tv)
   !$omp target data map(alloc: areaTm, tmp1, PE_pt, Salt_int, Temp_int, eta, Z_0APE)
   if (CS%use_temperature) then
