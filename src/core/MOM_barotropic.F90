@@ -3471,47 +3471,47 @@ subroutine btloop_update_v(dtbt, ubt, vbt, v_accel_bt, &
   ! Local variables
   logical :: use_bracket_bug
   integer :: i, j
+  real :: vel_underflow ! A velocity that is small enough to zero out [L T-1 ~> m s-1].
 
   use_bracket_bug = .false. ; if (present(Cor_bracket_bug)) use_bracket_bug = Cor_bracket_bug
+  vel_underflow = CS%vel_underflow
+
+  !$omp target data map(to: ubt, f_4_v, PFv, bt_rem_v, BT_force_v, Cor_ref_v) &
+  !$omp   map(tofrom: vbt, Cor_v, v_accel_bt)
 
   ! The bracket bug only applies if v is second, use ioff to check.
   if (use_bracket_bug) then
-   !$OMP do schedule(static)
-   do J=Js_v,Je_v ; do i=is_v,ie_v
+   do concurrent (J=Js_v:Je_v, i=is_v:ie_v)
      Cor_v(i,J) = -1.0*(((f_4_v(1,i,J) * ubt(I-1,j)) + (f_4_v(2,i,J) * ubt(I,j))) + &
              ((f_4_v(4,i,J) * ubt(I,j+1)) + (f_4_v(3,i,J) * ubt(I-1,j+1)))) - Cor_ref_v(i,J)
-   enddo ; enddo
-   !$OMP end do nowait
+   enddo
   else
-   !$OMP do schedule(static)
-   do J=Js_v,Je_v ; do i=is_v,ie_v
+   do concurrent (J=Js_v:Je_v, i=is_v:ie_v)
      Cor_v(i,J) = -1.0*(((f_4_v(1,i,J) * ubt(I-1,j)) + (f_4_v(4,i,J) * ubt(I,j+1))) + &
              ((f_4_v(2,i,J) * ubt(I,j)) + (f_4_v(3,i,J) * ubt(I-1,j+1)))) - Cor_ref_v(i,J)
-   enddo ; enddo
-   !$OMP end do nowait
+   enddo
   endif
 
-  !$OMP do schedule(static)
   ! This updates the v-velocity, except at OBC points.
-  do J=Js_v,Je_v ; do i=is_v,ie_v
+  do concurrent (J=Js_v:Je_v, i=is_v:ie_v)
     vbt(i,J) = bt_rem_v(i,J) * (vbt(i,J) + &
          dtbt * ((BT_force_v(i,J) + Cor_v(i,J)) + PFv(i,J)))
-    if (abs(vbt(i,J)) < CS%vel_underflow) vbt(i,J) = 0.0
-  enddo ; enddo
-  !$OMP end do nowait
+    if (abs(vbt(i,J)) < vel_underflow) vbt(i,J) = 0.0
+  enddo
 
   if (CS%linear_wave_drag) then
-    !$OMP do schedule(static)
-    do J=Js_v,Je_v ; do i=is_v,ie_v
+    !$omp target data map(to: Rayleigh_v)
+    do concurrent (J=Js_v:Je_v, i=is_v:ie_v)
       v_accel_bt(i,J) = v_accel_bt(i,J) + wt_accel_n * &
           ((Cor_v(i,J) + PFv(i,J)) - vbt(i,J)*Rayleigh_v(i,J))
-    enddo ; enddo
+    enddo
+    !$omp end target data
   else
-    !$OMP do schedule(static)
-    do J=Js_v,Je_v ; do i=is_v,ie_v
+    do concurrent (J=Js_v:Je_v, i=is_v:ie_v)
       v_accel_bt(i,J) = v_accel_bt(i,J) + wt_accel_n * (Cor_v(i,J) + PFv(i,J))
-    enddo ; enddo
+    enddo
   endif
+  !$omp end target data
 
 end subroutine btloop_update_v
 
@@ -3565,33 +3565,36 @@ subroutine btloop_update_u(dtbt, ubt, vbt, u_accel_bt, &
 
   ! Local variables
   integer :: i, j
+  real :: vel_underflow ! A velocity that is small enough to zero out [L T-1 ~> m s-1].
 
-  !$OMP do schedule(static)
-  do j=js_u,je_u ; do I=Is_u,Ie_u
+  vel_underflow = CS%vel_underflow
+
+  !$omp target data map(to: vbt, f_4_u, PFu, bt_rem_u, BT_force_u, Cor_ref_u) &
+  !$omp   map(tofrom: ubt, Cor_u, u_accel_bt)
+
+  do concurrent (j=js_u:je_u, I=Is_u:Ie_u)
     Cor_u(I,j) = (((f_4_u(4,I,j) * vbt(i+1,J)) + (f_4_u(1,I,j) * vbt(i,J-1))) + &
                   ((f_4_u(3,I,j) * vbt(i,J)) + (f_4_u(2,I,j) * vbt(i+1,J-1)))) - &
                  Cor_ref_u(I,j)
 
     ubt(I,j) = bt_rem_u(I,j) * (ubt(I,j) + &
          dtbt * ((BT_force_u(I,j) + Cor_u(I,j)) + PFu(I,j)))
-    if (abs(ubt(I,j)) < CS%vel_underflow) ubt(I,j) = 0.0
-  enddo ; enddo
-  !$OMP end do nowait
+    if (abs(ubt(I,j)) < vel_underflow) ubt(I,j) = 0.0
+  enddo
 
   if (CS%linear_wave_drag) then
-    !$OMP do schedule(static)
-    do j=js_u,je_u ; do I=Is_u,Ie_u
+    !$omp target data map(to: Rayleigh_u)
+    do concurrent (j=js_u:je_u, I=Is_u:Ie_u)
       u_accel_bt(I,j) = u_accel_bt(I,j) + wt_accel_n * &
           ((Cor_u(I,j) + PFu(I,j)) - ubt(I,j)*Rayleigh_u(I,j))
-    enddo ; enddo
-    !$OMP end do nowait
+    enddo
+    !$omp end target data
   else
-    !$OMP do schedule(static)
-    do j=js_u,je_u ; do I=Is_u,Ie_u
+    do concurrent (j=js_u:je_u, I=Is_u:Ie_u)
       u_accel_bt(I,j) = u_accel_bt(I,j) + wt_accel_n * (Cor_u(I,j) + PFu(I,j))
-    enddo ; enddo
-    !$OMP end do nowait
+    enddo
   endif
+  !$omp end target data
 
 end subroutine btloop_update_u
 
