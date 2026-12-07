@@ -3614,28 +3614,44 @@ subroutine btstep_ubt_from_layer(U_in, V_in, wt_u, wt_v, ubt, vbt,  G, GV, CS)
 
   ! Local variables
   integer :: i, j, k, is, ie, js, je, nz
+  real :: vel_underflow ! A velocity that is small enough to zero out [L T-1 ~> m s-1].
 
   is = G%isc ; ie = G%iec ; js = G%jsc ; je = G%jec ; nz = GV%ke
+  vel_underflow = CS%vel_underflow
 
-  ubt(:,:) = 0.0 ; vbt(:,:) = 0.0
+  !$omp target data map(to: U_in, V_in, wt_u, wt_v) map(from: ubt, vbt)
+  do concurrent (j=CS%jsdw:CS%jedw, i=CS%isdw-1:CS%iedw)
+    ubt(i,j) = 0.0
+  enddo
 
-  !$OMP parallel do default(shared)
-  do j=js,je ; do k=1,nz ; do I=is-1,ie
-    ubt(I,j) = ubt(I,j) + wt_u(I,j,k) * U_in(I,j,k)
-  enddo ; enddo ; enddo
-  !$OMP parallel do default(shared)
-  do J=js-1,je ; do k=1,nz ; do i=is,ie
-    vbt(i,J) = vbt(i,J) + wt_v(i,J,k) * V_in(i,J,k)
-  enddo ; enddo ;  enddo
+  do concurrent (j=CS%jsdw-1:CS%jedw, i=CS%isdw:CS%iedw)
+    vbt(i,j) = 0.0
+  enddo
 
-  !$OMP parallel do default(shared)
-  do j=js,je ; do I=is-1,ie
-    if (abs(ubt(I,j)) < CS%vel_underflow) ubt(I,j) = 0.0
-  enddo ; enddo
-  !$OMP parallel do default(shared)
-  do J=js-1,je ; do i=is,ie
-    if (abs(vbt(i,J)) < CS%vel_underflow) vbt(i,J) = 0.0
-  enddo ; enddo
+  do concurrent (j=js:je) DO_LOCALITY(local(k))
+    do k=1,nz
+      do concurrent (I=is-1:ie)
+        ubt(I,j) = ubt(I,j) + wt_u(I,j,k) * U_in(I,j,k)
+      enddo
+    enddo
+
+    do concurrent (I=is-1:ie, abs(ubt(I,j)) < vel_underflow)
+      ubt(I,j) = 0.0
+    enddo
+  enddo
+
+  do concurrent (J=js-1:je) DO_LOCALITY(local(k))
+    do k=1,nz
+      do concurrent (i=is:ie)
+        vbt(i,J) = vbt(i,J) + wt_v(i,J,k) * V_in(i,J,k)
+      enddo
+    enddo
+
+    do concurrent (i=is:ie, abs(vbt(i,J)) < vel_underflow)
+      vbt(i,J) = 0.0
+    enddo
+  enddo
+  !$omp end target data
 
 end subroutine btstep_ubt_from_layer
 
