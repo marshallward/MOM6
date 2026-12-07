@@ -3613,18 +3613,19 @@ subroutine btstep_ubt_from_layer(U_in, V_in, wt_u, wt_v, ubt, vbt,  G, GV, CS)
   real, intent(out) :: vbt(SZIW_(CS),SZJBW_(CS))  !< The meridional barotropic velocity [L T-1 ~> m s-1]
 
   ! Local variables
-  integer :: i, j, k, is, ie, js, je, nz
+  integer :: i, j, k, is, ie, js, je, nz, isdw, iedw, jsdw, jedw
   real :: vel_underflow ! A velocity that is small enough to zero out [L T-1 ~> m s-1].
 
   is = G%isc ; ie = G%iec ; js = G%jsc ; je = G%jec ; nz = GV%ke
+  isdw = CS%isdw ; iedw = CS%iedw ; jsdw = CS%jsdw ; jedw = CS%jedw
   vel_underflow = CS%vel_underflow
 
   !$omp target data map(to: U_in, V_in, wt_u, wt_v) map(from: ubt, vbt)
-  do concurrent (j=CS%jsdw:CS%jedw, i=CS%isdw-1:CS%iedw)
+  do concurrent (j=jsdw:jedw, i=isdw-1:iedw)
     ubt(i,j) = 0.0
   enddo
 
-  do concurrent (j=CS%jsdw-1:CS%jedw, i=CS%isdw:CS%iedw)
+  do concurrent (j=jsdw-1:jedw, i=isdw:iedw)
     vbt(i,j) = 0.0
   enddo
 
