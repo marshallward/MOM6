@@ -306,6 +306,7 @@ subroutine ocean_model_init(Ocean_sfc, OS, Time_init, Time_in, input_restart_fil
   ! that this defines to exist already.
   call coupler_bcs_init(OS%coupler_bcs_CSp)
 
+  !$omp target enter data map(alloc: OS%MOM_CSp)
   call initialize_MOM(OS%Time, Time_init, param_file, OS%dirs, OS%MOM_CSp, &
                       Time_in, offline_tracer_mode=OS%offline_tracer_mode, &
                       input_restart_file=input_restart_file, &
@@ -863,6 +864,7 @@ subroutine ocean_model_end(Ocean_sfc, Ocean_state, Time, write_restart)
   if (write_restart) call ocean_model_save_restart(Ocean_state, Time)
   call diag_mediator_end(Time, Ocean_state%diag, end_diag_manager=.true.)
   call MOM_end(Ocean_state%MOM_CSp)
+  !$omp target exit data map(release: Ocean_state%MOM_CSp)
   if (Ocean_state%use_ice_shelf) call ice_shelf_end(Ocean_state%Ice_shelf_CSp)
   call coupler_bcs_end(Ocean_state%coupler_bcs_CSp)
 end subroutine ocean_model_end
