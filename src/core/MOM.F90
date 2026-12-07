@@ -4112,13 +4112,12 @@ subroutine initialize_MOM(Time, Time_init, param_file, dirs, CS, &
   endif
 
   if (.not.query_initialized(CS%ave_ssh_ibc, "ave_ssh", restart_CSp)) then
-    !$omp target data map(alloc: CS%ave_ssh_ibc)
+    !$omp target data map(tofrom: CS%ave_ssh_ibc)
     if (CS%split) then
       call find_eta(CS%h, CS%tv, G, GV, US, CS%ave_ssh_ibc, eta, dZref=G%Z_ref)
     else
       call find_eta(CS%h, CS%tv, G, GV, US, CS%ave_ssh_ibc, dZref=G%Z_ref)
     endif
-    !$omp target update from(CS%ave_ssh_ibc)
     !$omp end target data
     call set_initialized(CS%ave_ssh_ibc, "ave_ssh", restart_CSp)
   endif
