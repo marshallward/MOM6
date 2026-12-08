@@ -427,17 +427,15 @@ subroutine step_MOM_dyn_split_RK2b(u_av, v_av, h, tv, visc, Time_local, dt, forc
     hp(i,j,k) = h(i,j,k)
   enddo
 
-  !$omp target teams distribute parallel do collapse(3) map(alloc: u_inst)
-  do k=1,nz ; do j=G%jsd,G%jed ; do I=G%IsdB,G%IedB
+  do concurrent (k=1:nz, j=G%jsd:G%jed, I=G%IsdB:G%IedB)
     up(I,j,k) = 0.0
     u_inst(I,j,k) = 0.0
-  enddo ; enddo ; enddo
+  enddo
 
-  !$omp target teams distribute parallel do collapse(3) map(alloc: v_inst)
-  do k=1,nz ; do J=G%JsdB,G%JedB ; do i=G%isd,G%ied
+  do concurrent (k=1:nz, J=G%JsdB:G%JedB, i=G%isd:G%ied)
     vp(i,J,k) = 0.0
     v_inst(i,J,k) = 0.0
-  enddo ; enddo ; enddo
+  enddo
 
   ! Update CFL truncation value as function of time
   call updateCFLtruncationValue(Time_local, CS%vertvisc_CSp, US)
@@ -697,14 +695,12 @@ subroutine step_MOM_dyn_split_RK2b(u_av, v_av, h, tv, visc, Time_local, dt, forc
 
   ! Reconstruct u_inst and v_inst from u_av and v_av.
   call cpu_clock_begin(id_clock_mom_update)
-  !$omp target teams distribute parallel do collapse(3) map(alloc: u_inst)
-  do k=1,nz ; do j=js,je ; do I=Isq,Ieq
+  do concurrent (k=1:nz, j=js:je, I=Isq:Ieq)
     u_inst(I,j,k) = u_av(I,j,k) - CS%du_av_inst(I,j) * CS%visc_rem_u(I,j,k)
-  enddo ; enddo ; enddo
-  !$omp target teams distribute parallel do collapse(3) map(alloc: v_inst)
-  do k=1,nz ; do J=Jsq,Jeq ; do i=is,ie
+  enddo
+  do concurrent (k=1:nz, J=Jsq:Jeq, i=is:ie)
     v_inst(i,J,k) = v_av(i,J,k) - CS%dv_av_inst(i,j) * CS%visc_rem_v(i,J,k)
-  enddo ; enddo ; enddo
+  enddo
   call cpu_clock_end(id_clock_mom_update)
   !$omp target update from(u_inst, v_inst)
   call do_group_pass(CS%pass_uv_inst, G%Domain, clock=id_clock_pass)
@@ -751,16 +747,14 @@ subroutine step_MOM_dyn_split_RK2b(u_av, v_av, h, tv, visc, Time_local, dt, forc
   call cpu_clock_begin(id_clock_mom_update)
 
 ! up = u + dt_pred*( u_bc_accel + u_accel_bt )
-  !$omp target teams distribute parallel do collapse(3) map(alloc: v_inst)
-  do k=1,nz ; do J=Jsq,Jeq ; do i=is,ie
-      vp(i,J,k) = G%mask2dCv(i,J) * (v_inst(i,J,k) + dt_pred * &
-                      (v_bc_accel(i,J,k) + CS%v_accel_bt(i,J,k)))
-  enddo ; enddo ; enddo
-  !$omp target teams distribute parallel do collapse(3) map(alloc: u_inst)
-  do k=1,nz ; do j=js,je ; do I=Isq,Ieq
-      up(I,j,k) = G%mask2dCu(I,j) * (u_inst(I,j,k) + dt_pred * &
-                      (u_bc_accel(I,j,k) + CS%u_accel_bt(I,j,k)))
-  enddo ; enddo ; enddo
+  do concurrent (k=1:nz, J=Jsq:Jeq, i=is:ie)
+    vp(i,J,k) = G%mask2dCv(i,J) * (v_inst(i,J,k) + dt_pred * &
+                    (v_bc_accel(i,J,k) + CS%v_accel_bt(i,J,k)))
+  enddo
+  do concurrent (k=1:nz, j=js:je, I=Isq:Ieq)
+    up(I,j,k) = G%mask2dCu(I,j) * (u_inst(I,j,k) + dt_pred * &
+                    (u_bc_accel(I,j,k) + CS%u_accel_bt(I,j,k)))
+  enddo
   call cpu_clock_end(id_clock_mom_update)
 
   if (CS%debug) then
@@ -1012,16 +1006,14 @@ subroutine step_MOM_dyn_split_RK2b(u_av, v_av, h, tv, visc, Time_local, dt, forc
 
   ! u = u + dt*( u_bc_accel + u_accel_bt )
   call cpu_clock_begin(id_clock_mom_update)
-  !$omp target teams distribute parallel do collapse(3) map(alloc: u_inst)
-  do k=1,nz ; do j=js,je ; do I=Isq,Ieq
-      u_inst(I,j,k) = G%mask2dCu(I,j) * (u_inst(I,j,k) + dt * &
-                      (u_bc_accel(I,j,k) + CS%u_accel_bt(I,j,k)))
-  enddo ; enddo ; enddo
-  !$omp target teams distribute parallel do collapse(3) map(alloc: v_inst)
-  do k=1,nz ; do J=Jsq,Jeq ; do i=is,ie
-      v_inst(i,J,k) = G%mask2dCv(i,J) * (v_inst(i,J,k) + dt * &
-                      (v_bc_accel(i,J,k) + CS%v_accel_bt(i,J,k)))
-  enddo ; enddo ; enddo
+  do concurrent (k=1:nz, j=js:je, I=Isq:Ieq)
+    u_inst(I,j,k) = G%mask2dCu(I,j) * (u_inst(I,j,k) + dt * &
+                    (u_bc_accel(I,j,k) + CS%u_accel_bt(I,j,k)))
+  enddo
+  do concurrent (k=1:nz, J=Jsq:Jeq, i=is:ie)
+    v_inst(i,J,k) = G%mask2dCv(i,J) * (v_inst(i,J,k) + dt * &
+                    (v_bc_accel(i,J,k) + CS%v_accel_bt(i,J,k)))
+  enddo
   call cpu_clock_end(id_clock_mom_update)
 
   if (CS%debug) then

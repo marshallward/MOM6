@@ -4481,20 +4481,33 @@ subroutine extract_surface_state(CS, sfc_state_in)
 
   if (CS%Hmix < 0.0) then  ! A bulk mixed layer is in use, so layer 1 has the properties
     if (use_temperature) then
-      !$omp target teams distribute parallel do collapse(2) if (CS%do_dynamics)
-      do j=js,je ; do i=is,ie
-      sfc_state%SST(i,j) = CS%tv%T(i,j,1)
-      sfc_state%SSS(i,j) = CS%tv%S(i,j,1)
+      if (CS%do_dynamics) then
+        do concurrent (j=js:je, i=is:ie)
+          sfc_state%SST(i,j) = CS%tv%T(i,j,1)
+          sfc_state%SSS(i,j) = CS%tv%S(i,j,1)
+        enddo
+      else
+        do j=js,je ; do i=is,ie
+          sfc_state%SST(i,j) = CS%tv%T(i,j,1)
+          sfc_state%SSS(i,j) = CS%tv%S(i,j,1)
+        enddo ; enddo
+      endif
+    endif
+    if (CS%do_dynamics) then
+      do concurrent (j=js:je, I=is-1:ie)
+        sfc_state%u(I,j) = CS%u(I,j,1)
+      enddo
+      do concurrent (J=js-1:je, i=is:ie)
+        sfc_state%v(i,J) = CS%v(i,J,1)
+      enddo
+    else
+      do j=js,je ; do I=is-1,ie
+        sfc_state%u(I,j) = CS%u(I,j,1)
+      enddo ; enddo
+      do J=js-1,je ; do i=is,ie
+        sfc_state%v(i,J) = CS%v(i,J,1)
       enddo ; enddo
     endif
-    !$omp target teams distribute parallel do collapse(2) if (CS%do_dynamics)
-    do j=js,je ; do I=is-1,ie
-      sfc_state%u(I,j) = CS%u(I,j,1)
-    enddo ; enddo
-    !$omp target teams distribute parallel do collapse(2) if (CS%do_dynamics)
-    do J=js-1,je ; do i=is,ie
-      sfc_state%v(i,J) = CS%v(i,J,1)
-    enddo ; enddo
 
   else  ! (CS%Hmix >= 0.0)
     H_rescale = 1.0
@@ -4622,14 +4635,21 @@ subroutine extract_surface_state(CS, sfc_state_in)
         enddo
       enddo ! end of j loop
     else ! Hmix_UV<=0.
-      !$omp target teams distribute parallel do collapse(2) if (CS%do_dynamics)
-      do j=js,je ; do I=is-1,ie
-        sfc_state%u(I,j) = CS%u(I,j,1)
-      enddo ; enddo
-      !$omp target teams distribute parallel do collapse(2) if (CS%do_dynamics)
-      do J=js-1,je ; do i=is,ie
-        sfc_state%v(i,J) = CS%v(i,J,1)
-      enddo ; enddo
+      if (CS%do_dynamics) then
+        do concurrent (j=js:je, I=is-1:ie)
+          sfc_state%u(I,j) = CS%u(I,j,1)
+        enddo
+        do concurrent (J=js-1:je, i=is:ie)
+          sfc_state%v(i,J) = CS%v(i,J,1)
+        enddo
+      else
+        do j=js,je ; do I=is-1,ie
+          sfc_state%u(I,j) = CS%u(I,j,1)
+        enddo ; enddo
+        do J=js-1,je ; do i=is,ie
+          sfc_state%v(i,J) = CS%v(i,J,1)
+        enddo ; enddo
+      endif
     endif
   endif  ! (CS%Hmix >= 0.0)
 
@@ -4695,11 +4715,17 @@ subroutine extract_surface_state(CS, sfc_state_in)
 
   if (allocated(sfc_state%ocean_mass) .and. allocated(sfc_state%ocean_heat) .and. &
       allocated(sfc_state%ocean_salt)) then
-    !$omp target teams distribute parallel do collapse(2) if (CS%do_dynamics)
-    do j=js,je ; do i=is,ie
-      sfc_state%ocean_mass(i,j) = 0.0
-      sfc_state%ocean_heat(i,j) = 0.0 ; sfc_state%ocean_salt(i,j) = 0.0
-    enddo ; enddo
+    if (CS%do_dynamics) then
+      do concurrent (j=js:je, i=is:ie)
+        sfc_state%ocean_mass(i,j) = 0.0
+        sfc_state%ocean_heat(i,j) = 0.0 ; sfc_state%ocean_salt(i,j) = 0.0
+      enddo
+    else
+      do j=js,je ; do i=is,ie
+        sfc_state%ocean_mass(i,j) = 0.0
+        sfc_state%ocean_heat(i,j) = 0.0 ; sfc_state%ocean_salt(i,j) = 0.0
+      enddo ; enddo
+    endif
     !$omp target teams distribute parallel do collapse(2) private(k,mass) if (CS%do_dynamics)
     do j=js,je ; do i=is,ie ; do k=1,nz
       mass = GV%H_to_RZ*h(i,j,k)
@@ -4709,16 +4735,26 @@ subroutine extract_surface_state(CS, sfc_state_in)
     enddo ; enddo ; enddo
   else
     if (allocated(sfc_state%ocean_mass)) then
-      !$omp target teams distribute parallel do collapse(2) if (CS%do_dynamics)
-      do j=js,je ; do i=is,ie ; sfc_state%ocean_mass(i,j) = 0.0 ; enddo ; enddo
+      if (CS%do_dynamics) then
+        do concurrent (j=js:je, i=is:ie)
+          sfc_state%ocean_mass(i,j) = 0.0
+        enddo
+      else
+        do j=js,je ; do i=is,ie ; sfc_state%ocean_mass(i,j) = 0.0 ; enddo ; enddo
+      endif
       !$omp target teams distribute parallel do collapse(2) private(k) if (CS%do_dynamics)
       do j=js,je ; do i=is,ie ; do k=1,nz
         sfc_state%ocean_mass(i,j) = sfc_state%ocean_mass(i,j) + GV%H_to_RZ*h(i,j,k)
       enddo ; enddo ; enddo
     endif
     if (allocated(sfc_state%ocean_heat)) then
-      !$omp target teams distribute parallel do collapse(2) if (CS%do_dynamics)
-      do j=js,je ; do i=is,ie ; sfc_state%ocean_heat(i,j) = 0.0 ; enddo ; enddo
+      if (CS%do_dynamics) then
+        do concurrent (j=js:je, i=is:ie)
+          sfc_state%ocean_heat(i,j) = 0.0
+        enddo
+      else
+        do j=js,je ; do i=is,ie ; sfc_state%ocean_heat(i,j) = 0.0 ; enddo ; enddo
+      endif
       !$omp target teams distribute parallel do collapse(2) private(k,mass) if (CS%do_dynamics)
       do j=js,je ; do i=is,ie ; do k=1,nz
         mass = GV%H_to_RZ*h(i,j,k)
@@ -4726,8 +4762,13 @@ subroutine extract_surface_state(CS, sfc_state_in)
       enddo ; enddo ; enddo
     endif
     if (allocated(sfc_state%ocean_salt)) then
-      !$omp target teams distribute parallel do collapse(2) if (CS%do_dynamics)
-      do j=js,je ; do i=is,ie ; sfc_state%ocean_salt(i,j) = 0.0 ; enddo ; enddo
+      if (CS%do_dynamics) then
+        do concurrent (j=js:je, i=is:ie)
+          sfc_state%ocean_salt(i,j) = 0.0
+        enddo
+      else
+        do j=js,je ; do i=is,ie ; sfc_state%ocean_salt(i,j) = 0.0 ; enddo ; enddo
+      endif
       !$omp target teams distribute parallel do collapse(2) private(k,mass) if (CS%do_dynamics)
       do j=js,je ; do i=is,ie ; do k=1,nz
         mass = GV%H_to_RZ*h(i,j,k)

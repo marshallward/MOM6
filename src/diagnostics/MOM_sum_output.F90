@@ -576,19 +576,16 @@ subroutine write_energy(u, v, h, tv, day, n, G, GV, US, CS, tracer_CSp, dt_forci
   !$omp target enter data map(alloc: tv%S, tv%T) if (CS%use_temperature)
   !$omp target update to(tv%S, tv%T) if (CS%use_temperature)
 
-  !$omp target teams distribute parallel do collapse(2)
-  do j=js,je ; do i=is,ie
+  do concurrent (j=js:je, i=is:ie)
     areaTm(i,j) = G%mask2dT(i,j)*G%areaT(i,j)
-  enddo ; enddo
+  enddo
 
-  !$omp target teams distribute parallel do collapse(3)
-  do k=1,size(tmp1,3) ; do j=1,size(tmp1,2) ; do i=1,size(tmp1,1)
+  do concurrent (k=1:size(tmp1,3), j=1:size(tmp1,2), i=1:size(tmp1,1))
     tmp1(i,j,k) = 0.0
-  enddo ; enddo ; enddo
-  !$omp target teams distribute parallel do collapse(3)
-  do k=1,nz ; do j=js,je ; do i=is,ie
+  enddo
+  do concurrent (k=1:nz, j=js:je, i=is:ie)
     tmp1(i,j,k) = h(i,j,k) * (GV%H_to_RZ*areaTm(i,j))
-  enddo ; enddo ; enddo
+  enddo
   mass_tot = reproducing_sum(tmp1, isr, ier, jsr, jer, sums=mass_lay, EFP_sum=mass_EFP, &
                             unscale=US%RZL2_to_kg, on_device=.true.)
 
@@ -597,10 +594,9 @@ subroutine write_energy(u, v, h, tv, day, n, G, GV, US, CS, tracer_CSp, dt_forci
   else
     if (CS%do_APE_calc) then
       call find_eta(h, tv, G, GV, US, eta, dZref=G%Z_ref)
-      !$omp target teams distribute parallel do collapse(3)
-      do k=1,nz ; do j=js,je ; do i=is,ie
+      do concurrent (k=1:nz, j=js:je, i=is:ie)
         tmp1(i,j,k) = (eta(i,j,K)-eta(i,j,K+1)) * areaTm(i,j)
-      enddo ; enddo ; enddo
+      enddo
       vol_tot = reproducing_sum(tmp1, isr, ier, jsr, jer, sums=vol_lay, &
                                unscale=US%Z_to_m*US%L_to_m**2, on_device=.true.)
     endif
@@ -734,10 +730,9 @@ subroutine write_energy(u, v, h, tv, day, n, G, GV, US, CS, tracer_CSp, dt_forci
     ! equation of state or with a bulk mixed layer this calculation is only approximate.
     ! With an ALE model this does not make sense and should be revisited.
     !$omp target update to(Z_0APE)
-    !$omp target teams distribute parallel do collapse(3)
-    do k=1,size(PE_pt,3) ; do j=1,size(PE_pt,2) ; do i=1,size(PE_pt,1)
+    do concurrent (k=1:size(PE_pt,3), j=1:size(PE_pt,2), i=1:size(PE_pt,1))
       PE_pt(i,j,k) = 0.0
-    enddo ; enddo ; enddo
+    enddo
     if (GV%Boussinesq) then
       !$omp target teams distribute parallel do collapse(2) private(hbelow, hint, hbot, k)
       do j=js,je ; do i=is,ie
@@ -785,24 +780,21 @@ subroutine write_energy(u, v, h, tv, day, n, G, GV, US, CS, tracer_CSp, dt_forci
   endif
 
   ! Calculate the Kinetic Energy integrated over each layer.
-  !$omp target teams distribute parallel do collapse(3)
-  do k=1,size(tmp1,3) ; do j=1,size(tmp1,2) ; do i=1,size(tmp1,1)
+  do concurrent (k=1:size(tmp1,3), j=1:size(tmp1,2), i=1:size(tmp1,1))
     tmp1(i,j,k) = 0.0
-  enddo ; enddo ; enddo
-  !$omp target teams distribute parallel do collapse(3)
-  do k=1,nz ; do j=js,je ; do i=is,ie
+  enddo
+  do concurrent (k=1:nz, j=js:je, i=is:ie)
     tmp1(i,j,k) = (0.25 * GV%H_to_RZ*(areaTm(i,j) * h(i,j,k))) * &
             (((u(I-1,j,k)**2) + (u(I,j,k)**2)) + ((v(i,J-1,k)**2) + (v(i,J,k)**2)))
-  enddo ; enddo ; enddo
+  enddo
 
   KE_tot = reproducing_sum(tmp1, isr, ier, jsr, jer, sums=KE, unscale=RZL4_T2_to_J, on_device=.true.)
 
   ! Use reproducing sums to do global integrals relate to the heat, salinity and water budgets.
   if (CS%use_temperature) then
-    !$omp target teams distribute parallel do collapse(2)
-    do j=1,size(Temp_int,2) ; do i=1,size(Temp_int,1)
+    do concurrent (j=1:size(Temp_int,2), i=1:size(Temp_int,1))
       Temp_int(i,j) = 0.0 ; Salt_int(i,j) = 0.0
-    enddo ; enddo
+    enddo
 #if defined(__INTEL_COMPILER) && !defined(__INTEL_LLVM_COMPILER)
     ! Preserve classic ifort's salt and heat budget rounding with FMA enabled.
     do k=1,nz ; do j=js,je ; do i=is,ie
