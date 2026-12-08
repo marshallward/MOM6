@@ -1,17 +1,12 @@
 #ifndef LEGACY_IFORT_COMPAT_H_
 #define LEGACY_IFORT_COMPAT_H_
 
-#if defined(__INTEL_COMPILER) && !defined(__INTEL_LLVM_COMPILER)
-#define IFORT_ONLY(statement) statement
-#else
-#define IFORT_ONLY(statement)
-#endif
-
-! Used after a leading ! to emit a directive only for legacy remnant rounding.
+! Enable legacy ifort remnant rounding workarounds via the build configuration.
+! Also used after a leading ! to emit compiler directives.
 #ifdef MOM6_LEGACY_REMNANT_ROUNDING
-#define LEGACY_IFORT(directive) IFORT_ONLY(directive)
+#define LEGACY_IFORT(statement) statement
 #else
-#define LEGACY_IFORT(directive)
+#define LEGACY_IFORT(statement)
 #endif
 
 #endif

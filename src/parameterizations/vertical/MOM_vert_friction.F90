@@ -1146,7 +1146,7 @@ subroutine vertvisc_solve_u(u, surface_stress, visc, ADp, dt, Idt, accel_underfl
                   + dt * CS%a_u(I,j,K) * ADp%du_dt_str(I,j,k-1)) * b1(II,jj)
           endif
         enddo
-        IFORT_ONLY(if (dt < 0) exit)
+        LEGACY_IFORT(if (dt < 0) exit)
       enddo
 
       if (have_str) then
@@ -1275,7 +1275,7 @@ subroutine vertvisc_solve_v(v, surface_stress, visc, ADp, dt, Idt, accel_underfl
                   + dt * CS%a_v(i,J,K) * ADp%dv_dt_str(i,J,k-1)) * b1(ii,JJ)
           endif
         enddo
-        IFORT_ONLY(if (dt < 0) exit)
+        LEGACY_IFORT(if (dt < 0) exit)
       enddo
       if (have_str) then
         do concurrent (ii=1:iie, do_ij(ii,JJ)) DO_LOCALITY(local(i,J))
