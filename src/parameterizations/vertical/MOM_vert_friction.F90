@@ -3,7 +3,6 @@
 ! SPDX-License-Identifier: Apache-2.0
 
 #include "do_concurrent_compat.h"
-#include "legacy_ifort_compat.h"
 
 !> Implements vertical viscosity (vertvisc)
 module MOM_vert_friction
@@ -1146,7 +1145,6 @@ subroutine vertvisc_solve_u(u, surface_stress, visc, ADp, dt, Idt, accel_underfl
                   + dt * CS%a_u(I,j,K) * ADp%du_dt_str(I,j,k-1)) * b1(II,jj)
           endif
         enddo
-        LEGACY_IFORT(if (dt < 0) exit)
       enddo
 
       if (have_str) then
@@ -1275,7 +1273,6 @@ subroutine vertvisc_solve_v(v, surface_stress, visc, ADp, dt, Idt, accel_underfl
                   + dt * CS%a_v(i,J,K) * ADp%dv_dt_str(i,J,k-1)) * b1(ii,JJ)
           endif
         enddo
-        LEGACY_IFORT(if (dt < 0) exit)
       enddo
       if (have_str) then
         do concurrent (ii=1:iie, do_ij(ii,JJ)) DO_LOCALITY(local(i,J))
@@ -1656,12 +1653,11 @@ subroutine vertvisc_remnant_u(visc_rem_u, visc, dt, G, GV, CS, nIIB, njj)
           visc_rem_u(I,j,k) = (CS%h_u(I,j,k) + dt * CS%a_u(I,j,K) * visc_rem_u(I,j,k-1)) * b1(II,jj)
         enddo
       enddo
-      do k=nz-1,1,-1
-        !LEGACY_IFORT(dir$ novector)
-        do concurrent (II=1:IIe, do_ij(II,jj)) DO_LOCALITY(local(I,j))
-          I = IsbB + II - 1
-          j = jsb + jj - 1
+      do concurrent (II=1:IIe, do_ij(II,jj)) DO_LOCALITY(local(I,j,k))
+        I = IsbB + II - 1
+        j = jsb + jj - 1
 
+        do k=nz-1,1,-1
           visc_rem_u(I,j,k) = visc_rem_u(I,j,k) + c1(II,jj,k+1) * visc_rem_u(I,j,k+1)
         enddo
       enddo
@@ -1745,12 +1741,11 @@ subroutine vertvisc_remnant_v(visc_rem_v, visc, dt, G, GV, CS, nii, nJJB)
           visc_rem_v(i,J,k) = (CS%h_v(i,J,k) + dt * CS%a_v(i,J,K) * visc_rem_v(i,J,k-1)) * b1(ii,JJ)
         enddo
       enddo
-      do k=nz-1,1,-1
-        !LEGACY_IFORT(dir$ novector)
-        do concurrent (ii=1:iie, do_ij(ii,JJ)) DO_LOCALITY(local(i,J))
-          i = isb + ii - 1
-          J = JsbB + JJ - 1
+      do concurrent (ii=1:iie, do_ij(ii,JJ)) DO_LOCALITY(local(i,J,k))
+        i = isb + ii - 1
+        J = JsbB + JJ - 1
 
+        do k=nz-1,1,-1
           visc_rem_v(i,J,k) = visc_rem_v(i,J,k) + c1(ii,JJ,k+1) * visc_rem_v(i,J,k+1)
         enddo
       enddo
