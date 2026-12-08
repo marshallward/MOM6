@@ -12,6 +12,7 @@ use iso_fortran_env, only : int32, int64
 implicit none ; private
 
 public :: invcosh, cuberoot, exp_repro, log_repro
+public :: sind_repro, cosd_repro, sincosd_repro
 public :: intrinsic_functions_unit_tests
 
 interface
@@ -36,6 +37,26 @@ interface
     real :: a
       !< log(x) [nondim]
   end function log_repro
+  !> Reproducible sine of an angle in degrees.
+  elemental module function sind_repro(x) result(a)
+    real, intent(in) :: x !< Angle [degrees]
+    real :: a !< Sine [nondim]
+  end function sind_repro
+
+  !> Reproducible cosine of an angle in degrees.
+  elemental module function cosd_repro(x) result(a)
+    real, intent(in) :: x !< Angle [degrees]
+    real :: a !< Cosine [nondim]
+  end function cosd_repro
+
+  !> Compute reproducible sine and cosine together, sharing degree reduction.
+  !! Requires IEEE round-to-nearest, preserved parentheses, no reassociation
+  !! or FMA contraction, and gradual underflow. Not guaranteed correctly rounded.
+  elemental module subroutine sincosd_repro(x, s, c)
+    real, intent(in) :: x !< Angle [degrees]
+    real, intent(out) :: s !< Sine [nondim]
+    real, intent(out) :: c !< Cosine [nondim]
+  end subroutine sincosd_repro
 end interface
 
 real, parameter :: real_mold = 0.
