@@ -2,6 +2,8 @@
 ! See the LICENSE file for licensing information.
 ! SPDX-License-Identifier: Apache-2.0
 
+#include "do_concurrent_compat.h"
+
 !> Reports integrated quantities for monitoring the model state
 module MOM_sum_output
 
@@ -734,8 +736,7 @@ subroutine write_energy(u, v, h, tv, day, n, G, GV, US, CS, tracer_CSp, dt_forci
       PE_pt(i,j,k) = 0.0
     enddo
     if (GV%Boussinesq) then
-      !$omp target teams distribute parallel do collapse(2) private(hbelow, hint, hbot, k)
-      do j=js,je ; do i=is,ie
+      do concurrent (j=js:je, i=is:ie) DO_LOCALITY(local(hbelow,hint,hbot,k))
         hbelow = 0.0
         do K=nz,1,-1
           hbelow = hbelow + h(i,j,k) * GV%H_to_Z
@@ -745,20 +746,18 @@ subroutine write_energy(u, v, h, tv, day, n, G, GV, US, CS, tracer_CSp, dt_forci
           PE_pt(i,j,K) = (0.5 * areaTm(i,j)) * (GV%Rho0*GV%g_prime(K)) * &
                   (hint * hint - hbot * hbot)
         enddo
-      enddo ; enddo
+      enddo
     elseif (GV%semi_Boussinesq) then
-      !$omp target teams distribute parallel do collapse(2) private(hint, hbot, k)
-      do j=js,je ; do i=is,ie
+      do concurrent (j=js:je, i=is:ie) DO_LOCALITY(local(hint,hbot,k))
         do K=nz,1,-1
           hint = Z_0APE(K) + eta(i,j,K)  ! eta and H_0 have opposite signs.
           hbot = max(Z_0APE(K) - (G%bathyT(i,j) + G%Z_ref), 0.0)
           PE_pt(i,j,K) = (0.5 * areaTm(i,j) * (GV%Rho0*GV%g_prime(K))) * &
                          (hint * hint - hbot * hbot)
         enddo
-      enddo ; enddo
+      enddo
     else
-      !$omp target teams distribute parallel do collapse(2) private(hint, hbot, k)
-      do j=js,je ; do i=is,ie
+      do concurrent (j=js:je, i=is:ie) DO_LOCALITY(local(hint,hbot,k))
         do K=nz,2,-1
           hint = Z_0APE(K) + eta(i,j,K)  ! eta and H_0 have opposite signs.
           hbot = max(Z_0APE(K) - (G%bathyT(i,j) + G%Z_ref), 0.0)
@@ -770,7 +769,7 @@ subroutine write_energy(u, v, h, tv, day, n, G, GV, US, CS, tracer_CSp, dt_forci
         hbot = max(Z_0APE(1) - (G%bathyT(i,j) + G%Z_ref), 0.0)
         PE_pt(i,j,1) = (0.5 * areaTm(i,j) * (GV%Rlay(1)*GV%g_prime(1))) * &
                        (hint * hint - hbot * hbot)
-      enddo ; enddo
+      enddo
     endif
 
     PE_tot = reproducing_sum(PE_pt, isr, ier, jsr, jer, sums=PE, unscale=RZL4_T2_to_J, on_device=.true.)
