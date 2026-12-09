@@ -2,6 +2,8 @@
 ! See the LICENSE file for licensing information.
 ! SPDX-License-Identifier: Apache-2.0
 
+#include "do_concurrent_compat.h"
+
 !> The central module of the MOM6 ocean model
 module MOM
 
@@ -4726,13 +4728,24 @@ subroutine extract_surface_state(CS, sfc_state_in)
         sfc_state%ocean_heat(i,j) = 0.0 ; sfc_state%ocean_salt(i,j) = 0.0
       enddo ; enddo
     endif
-    !$omp target teams distribute parallel do collapse(2) private(k,mass) if (CS%do_dynamics)
-    do j=js,je ; do i=is,ie ; do k=1,nz
-      mass = GV%H_to_RZ*h(i,j,k)
-      sfc_state%ocean_mass(i,j) = sfc_state%ocean_mass(i,j) + mass
-      sfc_state%ocean_heat(i,j) = sfc_state%ocean_heat(i,j) + mass * CS%tv%T(i,j,k)
-      sfc_state%ocean_salt(i,j) = sfc_state%ocean_salt(i,j) + mass * (1.0e-3*CS%tv%S(i,j,k))
-    enddo ; enddo ; enddo
+    if (CS%do_dynamics) then
+      ! Preserve the sequential vertical accumulation within each column.
+      do concurrent (j=js:je, i=is:ie) DO_LOCALITY(local(k,mass))
+        do k=1,nz
+          mass = GV%H_to_RZ*h(i,j,k)
+          sfc_state%ocean_mass(i,j) = sfc_state%ocean_mass(i,j) + mass
+          sfc_state%ocean_heat(i,j) = sfc_state%ocean_heat(i,j) + mass * CS%tv%T(i,j,k)
+          sfc_state%ocean_salt(i,j) = sfc_state%ocean_salt(i,j) + mass * (1.0e-3*CS%tv%S(i,j,k))
+        enddo
+      enddo
+    else
+      do j=js,je ; do i=is,ie ; do k=1,nz
+        mass = GV%H_to_RZ*h(i,j,k)
+        sfc_state%ocean_mass(i,j) = sfc_state%ocean_mass(i,j) + mass
+        sfc_state%ocean_heat(i,j) = sfc_state%ocean_heat(i,j) + mass * CS%tv%T(i,j,k)
+        sfc_state%ocean_salt(i,j) = sfc_state%ocean_salt(i,j) + mass * (1.0e-3*CS%tv%S(i,j,k))
+      enddo ; enddo ; enddo
+    endif
   else
     if (allocated(sfc_state%ocean_mass)) then
       if (CS%do_dynamics) then
@@ -4742,10 +4755,17 @@ subroutine extract_surface_state(CS, sfc_state_in)
       else
         do j=js,je ; do i=is,ie ; sfc_state%ocean_mass(i,j) = 0.0 ; enddo ; enddo
       endif
-      !$omp target teams distribute parallel do collapse(2) private(k) if (CS%do_dynamics)
-      do j=js,je ; do i=is,ie ; do k=1,nz
-        sfc_state%ocean_mass(i,j) = sfc_state%ocean_mass(i,j) + GV%H_to_RZ*h(i,j,k)
-      enddo ; enddo ; enddo
+      if (CS%do_dynamics) then
+        do concurrent (j=js:je, i=is:ie) DO_LOCALITY(local(k))
+          do k=1,nz
+            sfc_state%ocean_mass(i,j) = sfc_state%ocean_mass(i,j) + GV%H_to_RZ*h(i,j,k)
+          enddo
+        enddo
+      else
+        do j=js,je ; do i=is,ie ; do k=1,nz
+          sfc_state%ocean_mass(i,j) = sfc_state%ocean_mass(i,j) + GV%H_to_RZ*h(i,j,k)
+        enddo ; enddo ; enddo
+      endif
     endif
     if (allocated(sfc_state%ocean_heat)) then
       if (CS%do_dynamics) then
@@ -4755,11 +4775,19 @@ subroutine extract_surface_state(CS, sfc_state_in)
       else
         do j=js,je ; do i=is,ie ; sfc_state%ocean_heat(i,j) = 0.0 ; enddo ; enddo
       endif
-      !$omp target teams distribute parallel do collapse(2) private(k,mass) if (CS%do_dynamics)
-      do j=js,je ; do i=is,ie ; do k=1,nz
-        mass = GV%H_to_RZ*h(i,j,k)
-        sfc_state%ocean_heat(i,j) = sfc_state%ocean_heat(i,j) + mass * CS%tv%T(i,j,k)
-      enddo ; enddo ; enddo
+      if (CS%do_dynamics) then
+        do concurrent (j=js:je, i=is:ie) DO_LOCALITY(local(k,mass))
+          do k=1,nz
+            mass = GV%H_to_RZ*h(i,j,k)
+            sfc_state%ocean_heat(i,j) = sfc_state%ocean_heat(i,j) + mass * CS%tv%T(i,j,k)
+          enddo
+        enddo
+      else
+        do j=js,je ; do i=is,ie ; do k=1,nz
+          mass = GV%H_to_RZ*h(i,j,k)
+          sfc_state%ocean_heat(i,j) = sfc_state%ocean_heat(i,j) + mass * CS%tv%T(i,j,k)
+        enddo ; enddo ; enddo
+      endif
     endif
     if (allocated(sfc_state%ocean_salt)) then
       if (CS%do_dynamics) then
@@ -4769,11 +4797,19 @@ subroutine extract_surface_state(CS, sfc_state_in)
       else
         do j=js,je ; do i=is,ie ; sfc_state%ocean_salt(i,j) = 0.0 ; enddo ; enddo
       endif
-      !$omp target teams distribute parallel do collapse(2) private(k,mass) if (CS%do_dynamics)
-      do j=js,je ; do i=is,ie ; do k=1,nz
-        mass = GV%H_to_RZ*h(i,j,k)
-        sfc_state%ocean_salt(i,j) = sfc_state%ocean_salt(i,j) + mass * (1.0e-3*CS%tv%S(i,j,k))
-      enddo ; enddo ; enddo
+      if (CS%do_dynamics) then
+        do concurrent (j=js:je, i=is:ie) DO_LOCALITY(local(k,mass))
+          do k=1,nz
+            mass = GV%H_to_RZ*h(i,j,k)
+            sfc_state%ocean_salt(i,j) = sfc_state%ocean_salt(i,j) + mass * (1.0e-3*CS%tv%S(i,j,k))
+          enddo
+        enddo
+      else
+        do j=js,je ; do i=is,ie ; do k=1,nz
+          mass = GV%H_to_RZ*h(i,j,k)
+          sfc_state%ocean_salt(i,j) = sfc_state%ocean_salt(i,j) + mass * (1.0e-3*CS%tv%S(i,j,k))
+        enddo ; enddo ; enddo
+      endif
     endif
   endif
 
