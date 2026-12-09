@@ -14,6 +14,17 @@ runs:
       run: |
         echo "::group::Install linux packages"
         sudo apt-get update
+        if ! apt-cache show netcdf-bin >/dev/null 2>&1; then
+          . /etc/os-release
+          sudo tee /etc/apt/sources.list.d/mom6-ubuntu.sources >/dev/null <<EOF
+        Types: deb
+        URIs: https://archive.ubuntu.com/ubuntu
+        Suites: ${VERSION_CODENAME} ${VERSION_CODENAME}-updates ${VERSION_CODENAME}-backports ${VERSION_CODENAME}-security
+        Components: main universe
+        Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+        EOF
+          sudo apt-get update
+        fi
         sudo apt-get install netcdf-bin
         sudo apt-get install libnetcdf-dev
         sudo apt-get install libnetcdff-dev
