@@ -819,9 +819,7 @@ subroutine zonal_mass_flux(u, h_in, h_W, h_E, uh, dt, G, GV, US, CS, OBC, por_fa
 
       do concurrent (jj=1:jje) DO_LOCALITY(local(k))
         do k=1,nz
-          do concurrent (II=1:IIe) DO_LOCALITY(local(I,j))
-            I = IsbB + II - 1
-            j = jsb + jj - 1
+          do concurrent (II=1:IIe)
             duhdu_tot_0(II,jj) = duhdu_tot_0(II,jj) + duhdu(II,jj,k)
             uh_tot_0(II,jj) = uh_tot_0(II,jj) + uh_b(II,jj,k)
           enddo
@@ -1536,9 +1534,8 @@ subroutine zonal_flux_adjust(u, h_in, h_W, h_E, uhbt, uh_tot_0, duhdu_tot_0, &
 
   !$omp target data map(alloc: uh_err, uh_err_best, duhdu_tot, du_min, du_max, do_ij) &
   !$omp map(to: vol_CFL, h_marg_min, dt)
-  do concurrent (jj=1:jje, II=1:IIe) DO_LOCALITY(local(I,j))
-    I = IsbB + II - 1
-    j = jsb + jj - 1
+
+  do concurrent (jj=1:jje, II=1:IIe)
     du(II,jj) = 0.0 ; do_ij(II,jj) = do_ij_in(II,jj)
     du_max(II,jj) = du_max_CFL(II,jj) ; du_min(II,jj) = du_min_CFL(II,jj)
     uh_err(II,jj) = uh_tot_0(II,jj) - uhbt(II,jj) ; duhdu_tot(II,jj) = duhdu_tot_0(II,jj)
@@ -1594,9 +1591,7 @@ subroutine zonal_flux_adjust(u, h_in, h_W, h_E, uhbt, uh_tot_0, duhdu_tot_0, &
 
     if (.not.domore) exit
 
-    do concurrent (jj=1:jje, II=1:IIe) DO_LOCALITY(local(I,j))
-      I = IsbB + II - 1
-      j = jsb + jj - 1
+    do concurrent (jj=1:jje, II=1:IIe)
       uh_err(II,jj) = -uhbt(II,jj) ; duhdu_tot(II,jj) = 0.0
     enddo
 
@@ -1656,9 +1651,7 @@ subroutine zonal_flux_adjust(u, h_in, h_W, h_E, uhbt, uh_tot_0, duhdu_tot_0, &
       enddo
     endif
 
-    do concurrent (jj=1:jje, II=1:IIe) DO_LOCALITY(local(I,j))
-      I = IsbB + II - 1
-      j = jsb + jj - 1
+    do concurrent (jj=1:jje, II=1:IIe)
       uh_err_best(II,jj) = min(uh_err_best(II,jj), abs(uh_err(II,jj)))
     enddo
   enddo ! itt-loop
@@ -2117,9 +2110,7 @@ subroutine meridional_mass_flux(v, h_in, h_S, h_N, vh, dt, G, GV, US, CS, OBC, p
 
       do concurrent (JJ=1:JJe) DO_LOCALITY(local(k))
         do k=1,nz
-          do concurrent (ii=1:iie) DO_LOCALITY(local(i,J))
-            i = isb + ii - 1
-            J = JsbB + JJ - 1
+          do concurrent (ii=1:iie)
             dvhdv_tot_0(ii,JJ) = dvhdv_tot_0(ii,JJ) + dvhdv(ii,JJ,k)
             vh_tot_0(ii,JJ) = vh_tot_0(ii,JJ) + vh_b(ii,JJ,k)
           enddo
@@ -2697,9 +2688,7 @@ subroutine meridional_flux_adjust(v, h_in, h_S, h_N, vhbt, vh_tot_0, dvhdv_tot_0
 
   !$omp target data map(alloc: vh_err, vh_err_best, dvhdv_tot, dv_min, dv_max, do_ij) &
   !$omp map(to: vol_CFL, h_marg_min, dt)
-  do concurrent (JJ=1:JJe, ii=1:iie) DO_LOCALITY(local(i,J))
-    i = isb + ii - 1
-    J = JsbB + JJ - 1
+  do concurrent (JJ=1:JJe, ii=1:iie)
     dv(ii,JJ) = 0.0 ; do_ij(ii,JJ) = do_ij_in(ii,JJ)
     dv_max(ii,JJ) = dv_max_CFL(ii,JJ) ; dv_min(ii,JJ) = dv_min_CFL(ii,JJ)
     vh_err(ii,JJ) = vh_tot_0(ii,JJ) - vhbt(ii,JJ) ; dvhdv_tot(ii,JJ) = dvhdv_tot_0(ii,JJ)
@@ -2755,9 +2744,7 @@ subroutine meridional_flux_adjust(v, h_in, h_S, h_N, vhbt, vh_tot_0, dvhdv_tot_0
 
     if (.not.domore) exit
 
-    do concurrent (JJ=1:JJe, ii=1:iie) DO_LOCALITY(local(i,J))
-      i = isb + ii - 1
-      J = JsbB + JJ - 1
+    do concurrent (JJ=1:JJe, ii=1:iie)
       vh_err(ii,JJ) = -vhbt(ii,JJ) ; dvhdv_tot(ii,JJ) = 0.0
     enddo
     if (local_open_BC) then
@@ -2809,9 +2796,7 @@ subroutine meridional_flux_adjust(v, h_in, h_S, h_N, vhbt, vh_tot_0, dvhdv_tot_0
       enddo
     endif
 
-    do concurrent (JJ=1:JJe, ii=1:iie) DO_LOCALITY(local(i,J))
-      i = isb + ii - 1
-      J = JsbB + JJ - 1
+    do concurrent (JJ=1:JJe, ii=1:iie)
       vh_err_best(ii,JJ) = min(vh_err_best(ii,JJ), abs(vh_err(ii,JJ)))
     enddo
   enddo ! itt-loop
