@@ -825,9 +825,8 @@ subroutine write_energy(u, v, h, tv, day, n, G, GV, US, CS, tracer_CSp, dt_forci
 
   ! Calculate the maximum CFL numbers.
   max_CFL(1:2) = 0.0
-  !$omp target teams distribute parallel do collapse(3) &
-  !$omp private(CFL_Iarea, CFL_trans, CFL_lin) reduction(max: max_CFL)
-  do k=1,nz ; do j=js,je ; do I=Isq,Ieq
+  do concurrent (k=1:nz, j=js:je, I=Isq:Ieq) &
+      DO_LOCALITY(local(CFL_Iarea,CFL_trans,CFL_lin) reduce(max:max_CFL))
     CFL_Iarea = G%IareaT(i,j)
     if (u(I,j,k) < 0.0) &
       CFL_Iarea = G%IareaT(i+1,j)
@@ -836,10 +835,9 @@ subroutine write_energy(u, v, h, tv, day, n, G, GV, US, CS, tracer_CSp, dt_forci
     CFL_lin = abs(u(I,j,k) * dt_in_T) * G%IdxCu(I,j)
     max_CFL(1) = max(max_CFL(1), CFL_trans)
     max_CFL(2) = max(max_CFL(2), CFL_lin)
-  enddo ; enddo ; enddo
-  !$omp target teams distribute parallel do collapse(3) &
-  !$omp private(CFL_Iarea, CFL_trans, CFL_lin) reduction(max: max_CFL)
-  do k=1,nz ; do J=Jsq,Jeq ; do i=is,ie
+  enddo
+  do concurrent (k=1:nz, J=Jsq:Jeq, i=is:ie) &
+      DO_LOCALITY(local(CFL_Iarea,CFL_trans,CFL_lin) reduce(max:max_CFL))
     CFL_Iarea = G%IareaT(i,j)
     if (v(i,J,k) < 0.0) &
       CFL_Iarea = G%IareaT(i,j+1)
@@ -848,7 +846,7 @@ subroutine write_energy(u, v, h, tv, day, n, G, GV, US, CS, tracer_CSp, dt_forci
     CFL_lin = abs(v(i,J,k) * dt_in_T) * G%IdyCv(i,J)
     max_CFL(1) = max(max_CFL(1), CFL_trans)
     max_CFL(2) = max(max_CFL(2), CFL_lin)
-  enddo ; enddo ; enddo
+  enddo
 
   !$omp target exit data map(release: tv%S, tv%T) if (CS%use_temperature)
   !$omp end target data
