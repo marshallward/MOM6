@@ -992,8 +992,8 @@ subroutine create_var_group_pass_2d(group, array, MOM_dom, sideflag, position, &
                                                     !! halo by default.
   integer,      optional, intent(in)    :: clock    !< The handle for a cpu time clock that should be
                                                     !! started then stopped to time this routine.
-  logical,      optional, intent(in)    :: offload !< Request offloaded exchange; accepted but not
-                                                  !! offloaded in FMS1. Inherited when omitted.
+  logical,      optional, intent(in)    :: offload  !< Request offloaded exchange; accepted but not
+                                                    !! offloaded in FMS1. Inherited when omitted.
   ! Local variables
   integer :: dirflag
 
@@ -1003,6 +1003,7 @@ subroutine create_var_group_pass_2d(group, array, MOM_dom, sideflag, position, &
   if (present(sideflag)) then ; if (sideflag > 0) dirflag = sideflag ; endif
 
   call set_group_pass_offload(group, offload)
+
   if (mpp_group_update_initialized(group%group)) then
     call mpp_reset_group_update_field(group%group,array)
   elseif (present(halo) .and. MOM_dom%thin_halo_updates) then
@@ -1040,7 +1041,8 @@ subroutine create_var_group_pass_3d(group, array, MOM_dom, sideflag, position, h
                                                     !! halo by default.
   integer,      optional, intent(in)    :: clock    !< The handle for a cpu time clock that should be
                                                     !! started then stopped to time this routine.
-  logical,      optional, intent(in)    :: offload !< Request offloaded exchange; FMS1 remains host-only.
+  logical,      optional, intent(in)    :: offload  !< Request offloaded exchange; FMS1 remains host-only.
+
   ! Local variables
   integer :: dirflag
 
@@ -1050,6 +1052,7 @@ subroutine create_var_group_pass_3d(group, array, MOM_dom, sideflag, position, h
   if (present(sideflag)) then ; if (sideflag > 0) dirflag = sideflag ; endif
 
   call set_group_pass_offload(group, offload)
+
   if (mpp_group_update_initialized(group%group)) then
     call mpp_reset_group_update_field(group%group,array)
   elseif (present(halo) .and. MOM_dom%thin_halo_updates) then
@@ -1094,7 +1097,7 @@ subroutine create_vector_group_pass_2d(group, u_cmpt, v_cmpt, MOM_dom, direction
                                                     !! halo by default.
   integer,      optional, intent(in)    :: clock    !< The handle for a cpu time clock that should be
                                                     !! started then stopped to time this routine.
-  logical,      optional, intent(in)    :: offload !< Request offloaded exchange; FMS1 remains host-only.
+  logical,      optional, intent(in)    :: offload  !< Request offloaded exchange; FMS1 remains host-only.
   ! Local variables
   integer :: stagger_local
   integer :: dirflag
@@ -1108,6 +1111,7 @@ subroutine create_vector_group_pass_2d(group, u_cmpt, v_cmpt, MOM_dom, direction
   if (present(direction)) then ; if (direction > 0) dirflag = direction ; endif
 
   call set_group_pass_offload(group, offload)
+
   if (mpp_group_update_initialized(group%group)) then
     call mpp_reset_group_update_field(group%group,u_cmpt, v_cmpt)
   elseif (present(halo) .and. MOM_dom%thin_halo_updates) then
@@ -1152,7 +1156,7 @@ subroutine create_vector_group_pass_3d(group, u_cmpt, v_cmpt, MOM_dom, direction
                                                     !! halo by default.
   integer,      optional, intent(in)    :: clock    !< The handle for a cpu time clock that should be
                                                     !! started then stopped to time this routine.
-  logical,      optional, intent(in)    :: offload !< Request offloaded exchange; FMS1 remains host-only.
+  logical,      optional, intent(in)    :: offload  !< Request offloaded exchange; FMS1 remains host-only.
 
   ! Local variables
   integer :: stagger_local
@@ -1167,6 +1171,7 @@ subroutine create_vector_group_pass_3d(group, u_cmpt, v_cmpt, MOM_dom, direction
   if (present(direction)) then ; if (direction > 0) dirflag = direction ; endif
 
   call set_group_pass_offload(group, offload)
+
   if (mpp_group_update_initialized(group%group)) then
     call mpp_reset_group_update_field(group%group,u_cmpt, v_cmpt)
   elseif (present(halo) .and. MOM_dom%thin_halo_updates) then

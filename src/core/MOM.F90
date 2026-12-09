@@ -32,7 +32,8 @@ use MOM_domains,              only : sum_across_PEs, pass_var, pass_vector
 use MOM_domains,              only : clone_MOM_domain, deallocate_MOM_domain
 use MOM_domains,              only : To_North, To_East, To_South, To_West
 use MOM_domains,              only : To_All, Omit_corners, CGRID_NE, SCALAR_PAIR
-use MOM_domains,              only : create_group_pass, do_group_pass, group_pass_type, group_pass_offload_supported
+use MOM_domains,              only : create_group_pass, do_group_pass
+use MOM_domain,               only : group_pass_type, group_pass_offload_supported
 use MOM_domains,              only : start_group_pass, complete_group_pass, Omit_Corners
 use MOM_error_handler,        only : MOM_error, MOM_mesg, FATAL, WARNING, is_root_pe
 use MOM_error_handler,        only : MOM_set_verbosity, callTree_showQuery
@@ -933,8 +934,8 @@ subroutine step_MOM(forces_in, fluxes_in, sfc_state, Time_start, time_int_in, CS
 
     ! Update the vertically extensive diagnostic grids so that they are
     ! referenced to the beginning timestep
-    call diag_update_remap_grids(CS%diag, update_intensive = .false., update_extensive = .true., &
-        on_device=CS%do_dynamics)
+    call diag_update_remap_grids(CS%diag, update_intensive = .false., &
+        update_extensive = .true., on_device=CS%do_dynamics)
 
     !===========================================================================
     ! This is the first place where the diabatic processes and remapping could occur.
@@ -1766,8 +1767,7 @@ subroutine step_MOM_tracer_dyn(CS, G, GV, US, h, Time_local)
            CS%diag_pre_dyn, CS%diag, CS%t_dyn_rel_adv, CS%tracer_reg, on_device=CS%do_dynamics)
   ! Rebuild the remap grids now that we've posted the fields which rely on thicknesses
   ! from before the dynamics calls
-  call diag_update_remap_grids(CS%diag, &
-      on_device=CS%do_dynamics)
+  call diag_update_remap_grids(CS%diag, on_device=CS%do_dynamics)
 
   call disable_averaging(CS%diag)
   call cpu_clock_end(id_clock_diagnostics) ; call cpu_clock_end(id_clock_other)
@@ -1869,10 +1869,9 @@ subroutine step_MOM_thermo(CS, G, GV, US, u, v, h, tv, fluxes, dtdia, &
   call enable_averages(dtdia, Time_end_thermo, CS%diag)
 
   !$omp target update from(u, v, h) if (.not.CS%adiabatic .and. CS%do_dynamics)
-  !$omp target update from(h) &
-  !$omp if (CS%adiabatic .and. ((CS%tracer_Reg%ntr > 0) .or. allocated(tv%SpV_avg) .or. &
-  !$omp     associated(CS%odaCS) .or. CS%use_porbar) .and. &
-  !$omp     CS%do_dynamics)
+  !$omp target update from(h) if (CS%adiabatic .and. (CS%tracer_Reg%ntr > 0 &
+  !$omp     .or. allocated(tv%SpV_avg) .or. associated(CS%odaCS) &
+  !$omp     .or. CS%use_porbar) .and. CS%do_dynamics)
 
   if (associated(CS%odaCS)) then
     if (CS%debug) then
@@ -2199,9 +2198,9 @@ subroutine post_diabatic_halo_updates(CS, G, GV, US, u, v, h, tv)
   logical :: showCallTree
   type(group_pass_type) :: pass_uv_T_S_h
   type(group_pass_type) :: pass_uv_h_device
-    !< Exchange unchanged resident solution halos after adiabatic processing.
+    ! Exchange unchanged resident solution halos after adiabatic processing.
   logical :: resident_halos, device_halos
-    !< Adiabatic processing without ALE leaves the resident solution unchanged.
+    ! Adiabatic processing without ALE leaves the resident solution unchanged.
   integer :: dynamics_stencil  ! The computational stencil for the calculations
                                ! in the dynamic core.
 
@@ -2218,7 +2217,8 @@ subroutine post_diabatic_halo_updates(CS, G, GV, US, u, v, h, tv)
   resident_halos = CS%adiabatic .and. .not.CS%use_ALE_algorithm .and. CS%do_dynamics
   device_halos = resident_halos .and. group_pass_offload_supported
   if (device_halos) then
-    call create_group_pass(pass_uv_h_device, u, v, G%Domain, halo=dynamics_stencil, offload=device_halos)
+    call create_group_pass(pass_uv_h_device, u, v, G%Domain, &
+        halo=dynamics_stencil, offload=device_halos)
     call create_group_pass(pass_uv_h_device, h, G%Domain, halo=dynamics_stencil)
     call do_group_pass(pass_uv_h_device, G%Domain, clock=id_clock_pass)
   elseif (resident_halos) then
@@ -2582,9 +2582,9 @@ subroutine initialize_MOM(Time, Time_init, param_file, dirs, CS, &
   logical :: bound_salinity    ! If true, salt is added to keep salinity above
                                ! a minimum value, and the deficit is reported.
   integer :: default_answer_date  ! The default setting for the various ANSWER_DATE flags.
-  integer :: default_niblock   ! The default i-direction block size for the various _NIBLOCK parameters.
-  integer :: default_njblock   ! The default j-direction block size for the various _NJBLOCK parameters.
-  integer :: default_nkblock   ! The default k-direction block size for the various _NKBLOCK parameters.
+  integer :: default_niblock   ! Default i-loop block size (*_NIBLOCK) 
+  integer :: default_njblock   ! Default j-loop block size (*_NJBLOCK)
+  integer :: default_nkblock   ! Default k-loop block size (*_NKBLOCK)
   logical :: use_conT_absS     ! If true, the prognostics T & S are conservative temperature
                                ! and absolute salinity. Care should be taken to convert them
                                ! to potential temperature and practical salinity before
@@ -3000,17 +3000,16 @@ subroutine initialize_MOM(Time, Time_init, param_file, dirs, CS, &
   call get_param(param_file, "MOM", "DEFAULT_ANSWER_DATE", default_answer_date, &
                  "This sets the default value for the various _ANSWER_DATE parameters.", &
                  default=99991231)
+
   ! The block sizes are used as defaults by several modules, each of which reads them without logging.
   call get_param(param_file, "MOM", "DEFAULT_NIBLOCK", default_niblock, &
                  "The default for the i-direction loop block sizes set by the various "//&
                  "_NIBLOCK parameters, such as CONTINUITY_NIBLOCK.  A value of 0 uses the "//&
-                 "full computational i-domain extent.  This is a block size, unlike NIBLOCK, "//&
-                 "which is a number of OpenMP blocks.", default=0, layoutParam=.true.)
+                 "full computational i-domain extent.", default=0, layoutParam=.true.)
   call get_param(param_file, "MOM", "DEFAULT_NJBLOCK", default_njblock, &
                  "The default for the j-direction loop block sizes set by the various "//&
                  "_NJBLOCK parameters, such as CONTINUITY_NJBLOCK.  A value of 0 uses the "//&
-                 "full computational j-domain extent.  This is a block size, unlike NJBLOCK, "//&
-                 "which is a number of OpenMP blocks.", default=1, layoutParam=.true.)
+                 "full computational j-domain extent.", default=1, layoutParam=.true.)
   call get_param(param_file, "MOM", "DEFAULT_NKBLOCK", default_nkblock, &
                  "The default for the k-direction loop block sizes set by the various "//&
                  "_NKBLOCK parameters, such as CONTINUITY_NKBLOCK.  A value of 0 uses the "//&
@@ -3018,6 +3017,7 @@ subroutine initialize_MOM(Time, Time_init, param_file, dirs, CS, &
   if (default_niblock < 0) call MOM_error(FATAL, "initialize_MOM: DEFAULT_NIBLOCK must be nonnegative.")
   if (default_njblock < 0) call MOM_error(FATAL, "initialize_MOM: DEFAULT_NJBLOCK must be nonnegative.")
   if (default_nkblock < 0) call MOM_error(FATAL, "initialize_MOM: DEFAULT_NKBLOCK must be nonnegative.")
+
   call get_param(param_file, "MOM", "SURFACE_ANSWER_DATE", CS%answer_date, &
                "The vintage of the expressions for the surface properties.  Values below "//&
                "20190101 recover the answers from the end of 2018, while higher values "//&
@@ -3313,8 +3313,7 @@ subroutine initialize_MOM(Time, Time_init, param_file, dirs, CS, &
 
   ALLOC_(CS%uhtr(IsdB:IedB,jsd:jed,nz)) ; CS%uhtr(:,:,:) = 0.0
   ALLOC_(CS%vhtr(isd:ied,JsdB:JedB,nz)) ; CS%vhtr(:,:,:) = 0.0
-  !$omp target enter data map(to: CS%uhtr, CS%vhtr) &
-  !$omp if (CS%do_dynamics)
+  !$omp target enter data map(to: CS%uhtr, CS%vhtr) if (CS%do_dynamics)
   CS%t_dyn_rel_adv = 0.0 ; CS%t_dyn_rel_thermo = 0.0 ; CS%t_dyn_rel_diag = 0.0
   CS%n_dyn_steps_in_adv = 0
 
@@ -3344,12 +3343,13 @@ subroutine initialize_MOM(Time, Time_init, param_file, dirs, CS, &
   if (CS%interp_p_surf) allocate(CS%p_surf_prev(isd:ied,jsd:jed), source=0.0)
 
   ALLOC_(CS%ssh_rint(isd:ied,jsd:jed))
-  ALLOC_(CS%ave_ssh_ibc(isd:ied,jsd:jed)) ; CS%ave_ssh_ibc(:,:) = 0.0
-  ALLOC_(CS%eta_av_bc(isd:ied,jsd:jed)) ; CS%eta_av_bc(:,:) = 0.0 ! -G%Z_ref
   !$omp target enter data map(alloc: CS%ssh_rint)
   do concurrent (j=jsd:jed, i=isd:ied)
     CS%ssh_rint(i,j) = 0.0
   enddo
+
+  ALLOC_(CS%ave_ssh_ibc(isd:ied,jsd:jed)) ; CS%ave_ssh_ibc(:,:) = 0.0
+  ALLOC_(CS%eta_av_bc(isd:ied,jsd:jed)) ; CS%eta_av_bc(:,:) = 0.0 ! -G%Z_ref
   !$omp target enter data map(alloc: CS%eta_av_bc) if (CS%do_dynamics)
   !$omp target update to(CS%eta_av_bc) if (CS%do_dynamics)
   CS%time_in_cycle = 0.0 ; CS%time_in_thermo_cycle = 0.0
@@ -3911,13 +3911,13 @@ subroutine initialize_MOM(Time, Time_init, param_file, dirs, CS, &
   elseif (CS%use_RK2) then
     call initialize_dyn_unsplit_RK2(CS%u, CS%v, CS%h, CS%tv, Time, G, GV,  &
             US, param_file, diag, CS%dyn_unsplit_RK2_CSp,                  &
-            CS%AD, CS%CDp, MOM_internal_state, CS%OBC,                    &
+            CS%AD, CS%CDp, MOM_internal_state, CS%OBC,                     &
             CS%update_OBC_CSp, CS%ALE_CSp, CS%set_visc_CSp, CS%visc, dirs, &
             CS%ntrunc, cont_stencil=CS%cont_stencil, dyn_h_stencil=CS%dyn_h_stencil)
   else
     call initialize_dyn_unsplit(CS%u, CS%v, CS%h, CS%tv, Time, G, GV,      &
             US, param_file, diag, CS%dyn_unsplit_CSp,                      &
-            CS%AD, CS%CDp, MOM_internal_state, CS%OBC,                    &
+            CS%AD, CS%CDp, MOM_internal_state, CS%OBC,                     &
             CS%update_OBC_CSp, CS%ALE_CSp, CS%set_visc_CSp, CS%visc, dirs, &
             CS%ntrunc, cont_stencil=CS%cont_stencil, dyn_h_stencil=CS%dyn_h_stencil)
   endif
@@ -4145,8 +4145,7 @@ subroutine initialize_MOM(Time, Time_init, param_file, dirs, CS, &
   !$omp target enter data map(to: CS%AD%du_dt_str) if (associated(CS%AD%du_dt_str))
   !$omp target enter data map(to: CS%AD%dv_dt_str) if (associated(CS%AD%dv_dt_str))
 
-  !$omp target enter data map(alloc: CS%u, CS%v, CS%h) &
-  !$omp if (CS%do_dynamics)
+  !$omp target enter data map(alloc: CS%u, CS%v, CS%h) if (CS%do_dynamics)
   !$omp target update to(CS%u, CS%v, CS%h) if (CS%do_dynamics)
 
   !$omp target enter data map(alloc: CS%uh, CS%vh) if (CS%do_dynamics)
@@ -4366,28 +4365,29 @@ subroutine adjust_ssh_for_p_atm(tv, G, GV, US, ssh, p_atm, use_EOS)
   integer :: i, j, is, ie, js, je
 
   is = G%isc ; ie = G%iec ; js = G%jsc ; je = G%jec
-    calc_rho = use_EOS .and. associated(tv%eqn_of_state)
-    ! Correct the output sea surface height for the contribution from the ice pressure.
+  calc_rho = use_EOS .and. associated(tv%eqn_of_state)
+  ! Correct the output sea surface height for the contribution from the ice pressure.
+
   if (calc_rho) then
     !$omp target update from(ssh, p_atm, tv%T, tv%S)
     EOSdom(:) = EOS_domain(G%HI)
     do j=js,je
-        call calculate_density(tv%T(:,j,1), tv%S(:,j,1), 0.5*p_atm(:,j), Rho_conv, &
-                               tv%eqn_of_state, EOSdom)
-        do i=is,ie
-          IgR0 = 1.0 / (Rho_conv(i) * GV%g_Earth)
-          ssh(i,j) = ssh(i,j) + p_atm(i,j) * IgR0
-        enddo
+      call calculate_density(tv%T(:,j,1), tv%S(:,j,1), 0.5*p_atm(:,j), &
+          Rho_conv, tv%eqn_of_state, EOSdom)
+      do i=is,ie
+        IgR0 = 1.0 / (Rho_conv(i) * GV%g_Earth)
+        ssh(i,j) = ssh(i,j) + p_atm(i,j) * IgR0
+      enddo
     enddo
     !$omp target update to(ssh)
-      else
-        IgR0 = 1.0 / (GV%Rho0 * GV%g_Earth)
+  else
+    IgR0 = 1.0 / (GV%Rho0 * GV%g_Earth)
     do concurrent (j=js:je, i=is:ie)
-          ssh(i,j) = ssh(i,j) + p_atm(i,j) * IgR0
+      ssh(i,j) = ssh(i,j) + p_atm(i,j) * IgR0
     enddo
   endif
-
 end subroutine adjust_ssh_for_p_atm
+
 
 !> Set the surface (return) properties of the ocean model by
 !! setting the appropriate fields in sfc_state.  Unused fields
