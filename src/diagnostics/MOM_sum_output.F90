@@ -794,18 +794,14 @@ subroutine write_energy(u, v, h, tv, day, n, G, GV, US, CS, tracer_CSp, dt_forci
     do concurrent (j=1:size(Temp_int,2), i=1:size(Temp_int,1))
       Temp_int(i,j) = 0.0 ; Salt_int(i,j) = 0.0
     enddo
-#if defined(__INTEL_COMPILER) && !defined(__INTEL_LLVM_COMPILER)
-    ! Preserve classic ifort's salt and heat budget rounding with FMA enabled.
-    do k=1,nz ; do j=js,je ; do i=is,ie
-#else
-    !$omp target teams distribute parallel do collapse(2) private(k)
-    do j=js,je ; do i=is,ie
+    do concurrent (j=js:je) DO_LOCALITY(local(k))
       do k=1,nz
-#endif
-      Salt_int(i,j) = Salt_int(i,j) + tv%S(i,j,k) * (h(i,j,k)*(GV%H_to_RZ * areaTm(i,j)))
-      Temp_int(i,j) = Temp_int(i,j) + (tv%C_p * tv%T(i,j,k)) * (h(i,j,k)*(GV%H_to_RZ * areaTm(i,j)))
+        do concurrent (i=is:ie)
+          Salt_int(i,j) = Salt_int(i,j) + tv%S(i,j,k) * (h(i,j,k)*(GV%H_to_RZ * areaTm(i,j)))
+          Temp_int(i,j) = Temp_int(i,j) + (tv%C_p * tv%T(i,j,k)) * (h(i,j,k)*(GV%H_to_RZ * areaTm(i,j)))
+        enddo
       enddo
-    enddo ; enddo
+    enddo
     salt_EFP = reproducing_sum_EFP(Salt_int, isr, ier, jsr, jer, only_on_PE=.true., &
                                    unscale=US%RZL2_to_kg*US%S_to_ppt, on_device=.true.)
     heat_EFP = reproducing_sum_EFP(Temp_int, isr, ier, jsr, jer, only_on_PE=.true., &
