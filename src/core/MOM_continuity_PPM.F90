@@ -1560,11 +1560,11 @@ subroutine zonal_flux_adjust(u, h_in, h_W, h_E, uhbt, uh_tot_0, duhdu_tot_0, &
     enddo
 
     domore = .false.
-    do concurrent (jj=1:jje, II=1:IIe) DO_LOCALITY(local(I,j,ddu,du_prev) reduce(.or.:domore))
+    do concurrent (jj=1:jje, II=1:IIe, do_ij(II,jj)) &
+        DO_LOCALITY(local(I,j,ddu,du_prev) reduce(.or.:domore))
       I = IsbB + II - 1
       j = jsb + jj - 1
 
-      if (do_ij(II,jj)) then
         if ((dt * min(G%IareaT(i,j),G%IareaT(i+1,j))*abs(uh_err(II,jj)) > tol_eta) .or. &
             (better_iter .and. ((abs(uh_err(II,jj)) > tol_vel * duhdu_tot(II,jj)) .or. &
                                    (abs(uh_err(II,jj)) > uh_err_best(II,jj))) )) then
@@ -1590,7 +1590,6 @@ subroutine zonal_flux_adjust(u, h_in, h_W, h_E, uhbt, uh_tot_0, duhdu_tot_0, &
         else
           do_ij(II,jj) = .false.
         endif
-      endif
     enddo
 
     if (.not.domore) exit
@@ -2722,11 +2721,11 @@ subroutine meridional_flux_adjust(v, h_in, h_S, h_N, vhbt, vh_tot_0, dvhdv_tot_0
     enddo
 
     domore = .false.
-    do concurrent (JJ=1:JJe, ii=1:iie) DO_LOCALITY(local(i,J,ddv,dv_prev) reduce(.or.:domore))
+    do concurrent (JJ=1:JJe, ii=1:iie, do_ij(ii,JJ)) &
+        DO_LOCALITY(local(i,J,ddv,dv_prev) reduce(.or.:domore))
       i = isb + ii - 1
       J = JsbB + JJ - 1
 
-      if (do_ij(ii,JJ)) then
         if ((dt * min(G%IareaT(i,j),G%IareaT(i,j+1))*abs(vh_err(ii,JJ)) > tol_eta) .or. &
             (better_iter .and. ((abs(vh_err(ii,JJ)) > tol_vel * dvhdv_tot(ii,JJ)) .or. &
                                    (abs(vh_err(ii,JJ)) > vh_err_best(ii,JJ))) )) then
@@ -2752,7 +2751,6 @@ subroutine meridional_flux_adjust(v, h_in, h_S, h_N, vhbt, vh_tot_0, dvhdv_tot_0
         else
           do_ij(ii,JJ) = .false.
         endif
-      endif
     enddo
 
     if (.not.domore) exit
@@ -2764,9 +2762,7 @@ subroutine meridional_flux_adjust(v, h_in, h_S, h_N, vhbt, vh_tot_0, dvhdv_tot_0
     enddo
     if (local_open_BC) then
       !$omp target update from(dv, do_ij, vh_err, dvhdv_tot)
-  if (present(vh_3d)) then
-        !$omp target update from(vh_3d)
-      endif
+      !$omp target update from(vh_3d) if (present(vh_3d))
       do k=1,nz
         do JJ=1,JJe ; do ii=1,iie ; if (do_ij(ii,JJ)) then
           i = isb + ii - 1
