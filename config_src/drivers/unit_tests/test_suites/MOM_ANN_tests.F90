@@ -9,6 +9,7 @@ use MOM_ANN, only : ANN_CS, ANN_allocate, ANN_apply, ANN_apply_vector_orig
 use MOM_ANN, only : ANN_apply_vector_oi, ANN_apply_array_sio, ANN_end, ANN_random
 use MOM_ANN, only : set_layer, set_input_normalization, set_output_normalization
 use testdrive, only : check, error_type, new_unittest, unittest_type
+use MOM_testdrive_utils, only : collect_error
 
 implicit none ; private
 
@@ -95,7 +96,8 @@ end subroutine set_hidden_layers
 
 !> Check hidden-layer inference with bias and normalization.
 subroutine test_hidden_layer(error)
-  type(error_type), allocatable, intent(out) :: error !< Failure, if any
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(error_type), allocatable :: err ! The result of a single check
   type(ANN_CS) :: ann ! Network
   real :: result(1), without_bias, with_bias, normalized ! Network outputs [A]
 
@@ -112,16 +114,18 @@ subroutine test_hidden_layer(error)
   normalized = result(1)
   call ANN_end(ann)
 
-  call check(error, without_bias == 3., "Rectifier and summation")
-  if (allocated(error)) return
-  call check(error, with_bias == 6., "Rectifier, summation and bias")
-  if (allocated(error)) return
-  call check(error, normalized == 2., "Rectifier, summation, bias and normalization")
+  call check(err, without_bias == 3., "Rectifier and summation")
+  call collect_error(error, err)
+  call check(err, with_bias == 6., "Rectifier, summation and bias")
+  call collect_error(error, err)
+  call check(err, normalized == 2., "Rectifier, summation, bias and normalization")
+  call collect_error(error, err)
 end subroutine test_hidden_layer
 
 !> Check four-layer inference using the vector and array implementations.
 subroutine test_four_layers(error)
-  type(error_type), allocatable, intent(out) :: error !< Failure, if any
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(error_type), allocatable :: err ! The result of a single check
   type(ANN_CS) :: ann ! Network
   real :: original(1), optimized(1), array_result(2,1) ! Network outputs [A]
 
@@ -135,11 +139,12 @@ subroutine test_four_layers(error)
   call ANN_apply_array_sio(2, reshape([0., 1., 2., 3., 4., 5., 6., 7.], [2, 4]), array_result, ann)
   call ANN_end(ann)
 
-  call check(error, original(1) == 2., "Original vector inference")
-  if (allocated(error)) return
-  call check(error, optimized(1) == 2., "Optimized vector inference")
-  if (allocated(error)) return
-  call check(error, all(array_result(:,1) == [2., 5.]), "Array inference")
+  call check(err, original(1) == 2., "Original vector inference")
+  call collect_error(error, err)
+  call check(err, optimized(1) == 2., "Optimized vector inference")
+  call collect_error(error, err)
+  call check(err, all(array_result(:,1) == [2., 5.]), "Array inference")
+  call collect_error(error, err)
 end subroutine test_four_layers
 
 !> Compare inference implementations for seeded random networks and inputs.
