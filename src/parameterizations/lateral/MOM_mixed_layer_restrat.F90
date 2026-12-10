@@ -35,7 +35,11 @@ implicit none ; private
 public mixedlayer_restrat
 public mixedlayer_restrat_init
 public mixedlayer_restrat_register_restarts
-public mixedlayer_restrat_unit_tests
+
+#ifdef MOM6_UNIT_TEST
+! These are exposed only for the unit tests in config_src/drivers/unit_tests.
+public mu, xi, rmean2ts
+#endif
 
 ! A note on unit descriptions in comments: MOM6 uses units that can be rescaled for dimensional
 ! consistency testing. These are noted in comments with units like Z, H, L, and T, along with
@@ -2826,91 +2830,6 @@ subroutine mixedlayer_restrat_register_restarts(HI, GV, US, param_file, CS, rest
   endif
 
 end subroutine mixedlayer_restrat_register_restarts
-
-!> Returns true if a unit test of functions in MOM_mixedlayer_restrat fail.
-!! Returns false otherwise.
-logical function mixedlayer_restrat_unit_tests(verbose)
-  logical, intent(in) :: verbose !< If true, write results to stdout
-
-  ! Local variables
-  logical :: this_test
-
-  print *,'===== mixedlayer_restrat: mixedlayer_restrat_unit_tests =================='
-
-  ! Tests of the shape function mu(z)
-  this_test = &
-    test_answer(verbose, mu(3.,0.), 0., 'mu(3)=0')
-  this_test = this_test .or. &
-    test_answer(verbose, mu(0.,0.), 0., 'mu(0)=0')
-  this_test = this_test .or. &
-    test_answer(verbose, mu(-0.25,0.), 0.7946428571428572, 'mu(-0.25)=0.7946...', tol=epsilon(1.))
-  this_test = this_test .or. &
-    test_answer(verbose, mu(-0.5,0.), 1., 'mu(-0.5)=1')
-  this_test = this_test .or. &
-    test_answer(verbose, mu(-0.75,0.), 0.7946428571428572, 'mu(-0.75)=0.7946...', tol=epsilon(1.))
-  this_test = this_test .or. &
-    test_answer(verbose, mu(-1.,0.), 0., 'mu(-1)=0')
-  this_test = this_test .or. &
-    test_answer(verbose, mu(-3.,0.), 0., 'mu(-3)=0')
-  this_test = this_test .or. &
-    test_answer(verbose, mu(-0.5,0.5), 1., 'mu(-0.5,0.5)=1')
-  this_test = this_test .or. &
-    test_answer(verbose, mu(-1.,0.5), 0.25, 'mu(-1,0.5)=0.25')
-  this_test = this_test .or. &
-    test_answer(verbose, mu(-1.5,0.5), 0., 'mu(-1.5,0.5)=0')
-  if (.not. this_test) print '(a)','  Passed tests of mu(z)'
-  mixedlayer_restrat_unit_tests = this_test
-
-  ! Tests of the two time-scale running mean function
-  this_test = &
-    test_answer(verbose, rmean2ts(3.,2.,0.,0.,3.), 3., 'rmean2ts(3,2,0,0,3)=3')
-  this_test = this_test .or. &
-    test_answer(verbose, rmean2ts(1.,2.,0.,0.,3.), 1., 'rmean2ts(1,2,0,0,3)=1')
-  this_test = this_test .or. &
-    test_answer(verbose, rmean2ts(4.,0.,3.,0.,1.), 1., 'rmean2ts(4,0,3,0,1)=1')
-  this_test = this_test .or. &
-    test_answer(verbose, rmean2ts(0.,4.,0.,3.,1.), 3., 'rmean2ts(0,4,0,3,1)=3')
-  if (.not. this_test) print '(a)','  Passed tests of rmean2ts(s,f,g,d,dt)'
-  mixedlayer_restrat_unit_tests = mixedlayer_restrat_unit_tests .or. this_test
-
-  ! Tests of the Zhang23 shape function xi(z)
-  this_test = &
-    test_answer(verbose, xi(0.,.false.), 0., 'xi(0)=0')
-  this_test = this_test .or. &
-    test_answer(verbose, xi(-0.75,.false.), 1., 'xi(-0.75)=1', tol=4.*epsilon(1.))
-  this_test = this_test .or. &
-    test_answer(verbose, xi(-3.,.false.), 0., 'xi(-3)=0')
-  this_test = this_test .or. &
-    test_answer(verbose, xi(-0.75,.true.), 0., 'xi(-0.75,reach_bottom)=0')
-  if (.not. this_test) print '(a)','  Passed tests of xi(z)'
-  mixedlayer_restrat_unit_tests = mixedlayer_restrat_unit_tests .or. this_test
-
-end function mixedlayer_restrat_unit_tests
-
-!> Returns true if any cell of u and u_true are not identical. Returns false otherwise.
-logical function test_answer(verbose, u, u_true, label, tol)
-  logical,            intent(in) :: verbose !< If true, write results to stdout
-  real,               intent(in) :: u      !< Values to test in arbitrary units [A]
-  real,               intent(in) :: u_true !< Values to test against (correct answer) [A]
-  character(len=*),   intent(in) :: label  !< Message
-  real, optional,     intent(in) :: tol    !< The tolerance for differences between u and u_true [A]
-  ! Local variables
-  real :: tolerance ! The tolerance for differences between u and u_true [A]
-
-  tolerance = 0.0 ; if (present(tol)) tolerance = tol
-  test_answer = .false.
-
-  if (abs(u - u_true) > tolerance) test_answer = .true.
-  if (test_answer .or. verbose) then
-    if (test_answer) then
-      print '(3(a,1pe24.16),1x,a,1x,a)','computed =',u,' correct =',u_true, &
-            ' err=',u-u_true,' < wrong',label
-    else
-      print '(2(a,1pe24.16),1x,a)','computed =',u,' correct =',u_true,label
-    endif
-  endif
-
-end function test_answer
 
 !> \namespace mom_mixed_layer_restrat
 !!

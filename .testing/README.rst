@@ -47,6 +47,9 @@ dependency before building unit tests::
 
    git submodule update --init pkg/test-drive
 
+The unit-test build (and only it) is compiled with ``-DMOM6_UNIT_TEST``, which
+exposes otherwise-private procedures of MOM6 modules to the test suites.
+
 Normal MOM6 builds do not require test-drive or CMake. The existing
 ``DO_UNIT_TESTS`` model-startup checks remain available.
 
