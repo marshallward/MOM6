@@ -2,7 +2,7 @@
 ! See the LICENSE file for licensing information.
 ! SPDX-License-Identifier: Apache-2.0
 
-!> Unit tests for exp_repro
+!> Test-drive unit tests for exp_repro
 module MOM_exp_repro_tests
 
 use, intrinsic :: ieee_arithmetic, only : ieee_value
@@ -16,13 +16,13 @@ use, intrinsic :: ieee_exceptions, only : ieee_invalid, ieee_overflow
 use, intrinsic :: ieee_exceptions, only : ieee_underflow, ieee_inexact
 use, intrinsic :: ieee_exceptions, only : ieee_divide_by_zero
 
-use MOM_error_handler, only : assert
-use MOM_unit_testing, only : TestSuite
+use testdrive, only : check, error_type, new_unittest, skip_test, unittest_type
+use MOM_testdrive_utils, only : collect_error
 use MOM_intrinsic_functions, only : exp_repro
 
 implicit none ; private
 
-public :: add_exp_repro_tests
+public :: collect_exp_repro_tests
 
 integer, parameter :: realquad = selected_real_kind(p=30, r=300)
   !< Potential real128 precision kind.  If unavailable, this will be negative.
@@ -66,24 +66,23 @@ real, parameter :: log_tiny = -708.39641853226408
 real, parameter :: exp_log_tiny = 2.2250738585072625e-308
   !< exp(log_tiny) [nondim]
 
-! Module-level flag to enable/disable IEEE exception tests
-logical :: ieee_flags_supported = .false.
-  !< True if the platform supports IEEE exception flag queries
-
 contains
 
-!> Check if IEEE exception flags are supported on this platform
-subroutine check_ieee_support
+!> True if the platform supports querying all of the IEEE exception flags used by these tests
+logical function ieee_flags_supported()
   ieee_flags_supported = ieee_support_flag(ieee_overflow) &
       .and. ieee_support_flag(ieee_underflow) &
       .and. ieee_support_flag(ieee_inexact) &
       .and. ieee_support_flag(ieee_invalid) &
       .and. ieee_support_flag(ieee_divide_by_zero)
-end subroutine check_ieee_support
+end function ieee_flags_supported
 
 
 !> Test that exp_repro(0) = 1 exactly
-subroutine test_exp_zero
+subroutine test_exp_zero(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(error_type), allocatable :: check_err ! The result of a single check
+
   real :: val
     ! Result [nondim]
 
@@ -91,12 +90,16 @@ subroutine test_exp_zero
 
   print '(2x, "exp_repro(0) = ", ES22.15)', val
 
-  call assert(val == 1., "exp_repro(0) should equal 1 exactly")
+  call check(check_err, val == 1., "exp_repro(0) should equal 1 exactly")
+  call collect_error(error, check_err)
 end subroutine test_exp_zero
 
 
 !> Test that exp_repro(-0) = 1 exactly
-subroutine test_exp_neg_zero
+subroutine test_exp_neg_zero(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(error_type), allocatable :: check_err ! The result of a single check
+
   real :: val
     ! Result [nondim]
 
@@ -104,12 +107,16 @@ subroutine test_exp_neg_zero
 
   print '(2x, "exp_repro(-0) = ", ES22.15)', val
 
-  call assert(val == 1., "exp_repro(-0) should equal 1 exactly")
+  call check(check_err, val == 1., "exp_repro(-0) should equal 1 exactly")
+  call collect_error(error, check_err)
 end subroutine test_exp_neg_zero
 
 
 !> Test exp_repro(1) against reference value
-subroutine test_exp_one
+subroutine test_exp_one(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(error_type), allocatable :: check_err ! The result of a single check
+
   real :: val, err
     ! Result and relative error [nondim]
   real, parameter :: tol = 1.e-15
@@ -120,12 +127,16 @@ subroutine test_exp_one
 
   print '(2x, "exp_repro(1) = ", ES22.15, ", rel err = ", ES9.2)', val, err
 
-  call assert(err < tol, "exp_repro(1) relative error exceeds tolerance")
+  call check(check_err, err < tol, "exp_repro(1) relative error exceeds tolerance")
+  call collect_error(error, check_err)
 end subroutine test_exp_one
 
 
 !> Test exp_repro(-1) against reference value
-subroutine test_exp_neg_one
+subroutine test_exp_neg_one(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(error_type), allocatable :: check_err ! The result of a single check
+
   real :: val, err
     ! Result and relative error [nondim]
   real, parameter :: tol = 1.e-15
@@ -136,12 +147,16 @@ subroutine test_exp_neg_one
 
   print '(2x, "exp_repro(-1) = ", ES22.15, ", rel err = ", ES9.2)', val, err
 
-  call assert(err < tol, "exp_repro(-1) relative error exceeds tolerance")
+  call check(check_err, err < tol, "exp_repro(-1) relative error exceeds tolerance")
+  call collect_error(error, check_err)
 end subroutine test_exp_neg_one
 
 
 !> Test exp_repro at a general value (0.33)
-subroutine test_exp_general
+subroutine test_exp_general(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(error_type), allocatable :: check_err ! The result of a single check
+
   real :: x, val, ref, err
     ! Input, result, reference, and relative error [nondim]
   real, parameter :: tol = 1.e-15
@@ -154,12 +169,16 @@ subroutine test_exp_general
 
   print '(2x, "exp_repro(0.33) = ", ES22.15, ", rel err = ", ES9.2)', val, err
 
-  call assert(err < tol, "exp_repro(0.33) relative error exceeds tolerance")
+  call check(check_err, err < tol, "exp_repro(0.33) relative error exceeds tolerance")
+  call collect_error(error, check_err)
 end subroutine test_exp_general
 
 
 !> Test exp_repro at range reduction boundary: ln(2)
-subroutine test_exp_ln2
+subroutine test_exp_ln2(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(error_type), allocatable :: check_err ! The result of a single check
+
   real :: val, err
     ! Result and relative error [nondim]
   real, parameter :: tol = 1.e-15
@@ -170,12 +189,16 @@ subroutine test_exp_ln2
 
   print '(2x, "exp_repro(ln2) = ", ES22.15, ", rel err = ", ES9.2)', val, err
 
-  call assert(err < tol, "exp_repro(ln(2)) should be close to 2")
+  call check(check_err, err < tol, "exp_repro(ln(2)) should be close to 2")
+  call collect_error(error, check_err)
 end subroutine test_exp_ln2
 
 
 !> Test exp_repro at range reduction boundary: -ln(2)
-subroutine test_exp_neg_ln2
+subroutine test_exp_neg_ln2(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(error_type), allocatable :: check_err ! The result of a single check
+
   real :: val, err
     ! Result and relative error [nondim]
   real, parameter :: tol = 1.e-15
@@ -186,12 +209,16 @@ subroutine test_exp_neg_ln2
 
   print '(2x, "exp_repro(-ln2) = ", ES22.15, ", rel err = ", ES9.2)', val, err
 
-  call assert(err < tol, "exp_repro(-ln(2)) should be close to 0.5")
+  call check(check_err, err < tol, "exp_repro(-ln(2)) should be close to 0.5")
+  call collect_error(error, check_err)
 end subroutine test_exp_neg_ln2
 
 
 !> Test exp_repro at half the range reduction boundary: 0.5*ln(2)
-subroutine test_exp_half_ln2
+subroutine test_exp_half_ln2(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(error_type), allocatable :: check_err ! The result of a single check
+
   real :: val, err
     ! Result and relative error [nondim]
   real, parameter :: tol = 1.e-15
@@ -202,12 +229,16 @@ subroutine test_exp_half_ln2
 
   print '(2x, "exp_repro(ln2/2) = ", ES22.15, ", rel err = ", ES9.2)', val, err
 
-  call assert(err < tol, "exp_repro(0.5*ln(2)) should be close to sqrt(2)")
+  call check(check_err, err < tol, "exp_repro(0.5*ln(2)) should be close to sqrt(2)")
+  call collect_error(error, check_err)
 end subroutine test_exp_half_ln2
 
 
 !> Test exp_repro with tiny argument (tests 1 + x accuracy)
-subroutine test_exp_tiny_pos
+subroutine test_exp_tiny_pos(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(error_type), allocatable :: check_err ! The result of a single check
+
   real :: x, val, ref, err
     ! Input, result, reference, and relative error [nondim]
   real, parameter :: tol = 1.e-15
@@ -220,12 +251,16 @@ subroutine test_exp_tiny_pos
 
   print '(2x, "exp_repro(1e-15) = ", ES22.15, ", rel err = ", ES9.2)', val, err
 
-  call assert(err < tol, "exp_repro(1e-15) relative error exceeds tolerance")
+  call check(check_err, err < tol, "exp_repro(1e-15) relative error exceeds tolerance")
+  call collect_error(error, check_err)
 end subroutine test_exp_tiny_pos
 
 
 !> Test exp_repro with tiny negative argument
-subroutine test_exp_tiny_neg
+subroutine test_exp_tiny_neg(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(error_type), allocatable :: check_err ! The result of a single check
+
   real :: x, val, ref, err
     ! Input, result, reference, and relative error [nondim]
   real, parameter :: tol = 1.e-15
@@ -238,12 +273,16 @@ subroutine test_exp_tiny_neg
 
   print '(2x, "exp_repro(-1e-15) = ", ES22.15, ", rel err = ", ES9.2)', val, err
 
-  call assert(err < tol, "exp_repro(-1e-15) relative error exceeds tolerance")
+  call check(check_err, err < tol, "exp_repro(-1e-15) relative error exceeds tolerance")
+  call collect_error(error, check_err)
 end subroutine test_exp_tiny_neg
 
 
 !> Test exp_repro overflow behavior: exp(1000)
-subroutine test_exp_overflow
+subroutine test_exp_overflow(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(error_type), allocatable :: check_err ! The result of a single check
+
   real :: x, val, ref
     ! Input, result, and reference [nondim]
 
@@ -253,12 +292,16 @@ subroutine test_exp_overflow
 
   print '(2x, "exp_repro(1000) = ", ES22.15)', val
 
-  call assert(val == ref, "exp_repro(1000) should overflow to +Inf")
+  call check(check_err, val == ref, "exp_repro(1000) should overflow to +Inf")
+  call collect_error(error, check_err)
 end subroutine test_exp_overflow
 
 
 !> Test exp_repro extreme overflow behavior: exp(10000)
-subroutine test_exp_extreme_overflow
+subroutine test_exp_extreme_overflow(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(error_type), allocatable :: check_err ! The result of a single check
+
   real :: x, val, ref
     ! Input, result, and reference [nondim]
 
@@ -268,12 +311,16 @@ subroutine test_exp_extreme_overflow
 
   print '(2x, "exp_repro(10000) = ", ES22.15)', val
 
-  call assert(val == ref, "exp_repro(10000) should overflow to +Inf")
+  call check(check_err, val == ref, "exp_repro(10000) should overflow to +Inf")
+  call collect_error(error, check_err)
 end subroutine test_exp_extreme_overflow
 
 
 !> Test exp_repro underflow behavior: exp(-1000)
-subroutine test_exp_underflow
+subroutine test_exp_underflow(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(error_type), allocatable :: check_err ! The result of a single check
+
   real :: x, val, ref
     ! Input, result, and reference [nondim]
 
@@ -283,12 +330,16 @@ subroutine test_exp_underflow
 
   print '(2x, "exp_repro(-1000) = ", ES22.15)', val
 
-  call assert(val == ref, "exp_repro(-1000) should underflow to 0")
+  call check(check_err, val == ref, "exp_repro(-1000) should underflow to 0")
+  call collect_error(error, check_err)
 end subroutine test_exp_underflow
 
 
 !> Test exp_repro extreme underflow behavior: exp(-10000)
-subroutine test_exp_extreme_underflow
+subroutine test_exp_extreme_underflow(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(error_type), allocatable :: check_err ! The result of a single check
+
   real :: x, val, ref
     ! Input, result, and reference [nondim]
 
@@ -298,12 +349,16 @@ subroutine test_exp_extreme_underflow
 
   print '(2x, "exp_repro(-10000) = ", ES22.15)', val
 
-  call assert(val == ref, "exp_repro(-10000) should underflow to 0")
+  call check(check_err, val == ref, "exp_repro(-10000) should underflow to 0")
+  call collect_error(error, check_err)
 end subroutine test_exp_extreme_underflow
 
 
 !> Test exp_repro near overflow boundary (709.78)
-subroutine test_exp_near_overflow
+subroutine test_exp_near_overflow(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(error_type), allocatable :: check_err ! The result of a single check
+
   real :: x, val, ref, err
     ! Input, result, reference, and relative error [nondim]
   real, parameter :: tol = 1.e-14
@@ -316,12 +371,16 @@ subroutine test_exp_near_overflow
 
   print '(2x, "exp_repro(709.78) = ", ES22.15, ", rel err = ", ES9.2)', val, err
 
-  call assert(err < tol, "exp_repro(709.78) relative error exceeds tolerance")
+  call check(check_err, err < tol, "exp_repro(709.78) relative error exceeds tolerance")
+  call collect_error(error, check_err)
 end subroutine test_exp_near_overflow
 
 
 !> Test exp_repro near underflow boundary (-708.39)
-subroutine test_exp_near_underflow
+subroutine test_exp_near_underflow(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(error_type), allocatable :: check_err ! The result of a single check
+
   real :: x, val, ref, err
     ! Input, result, reference, and relative error [nondim]
   real, parameter :: tol = 1.e-14
@@ -334,12 +393,16 @@ subroutine test_exp_near_underflow
 
   print '(2x, "exp_repro(-708.39) = ", ES22.15, ", rel err = ", ES9.2)', val, err
 
-  call assert(err < tol, "exp_repro(-708.39) relative error exceeds tolerance")
+  call check(check_err, err < tol, "exp_repro(-708.39) relative error exceeds tolerance")
+  call collect_error(error, check_err)
 end subroutine test_exp_near_underflow
 
 
 !> Test exp_repro in subnormal region (-745.13)
-subroutine test_exp_subnormal
+subroutine test_exp_subnormal(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(error_type), allocatable :: check_err ! The result of a single check
+
   real :: x, val, ref, err
     ! Input, result, reference, and relative error [nondim]
   real, parameter :: tol = 1.e-10
@@ -354,15 +417,20 @@ subroutine test_exp_subnormal
   ! For subnormals, check absolute error or that both are very small
   if (ref > 0.) then
     err = abs(val - ref) / ref
-    call assert(err < tol, "exp_repro(-745.13) relative error exceeds tolerance")
+    call check(check_err, err < tol, "exp_repro(-745.13) relative error exceeds tolerance")
+    call collect_error(error, check_err)
   else
-    call assert(val == 0., "exp_repro(-745.13) should be zero or subnormal")
+    call check(check_err, val == 0., "exp_repro(-745.13) should be zero or subnormal")
+    call collect_error(error, check_err)
   endif
 end subroutine test_exp_subnormal
 
 
 !> Test exp_repro at largest representable float boundary
-subroutine test_exp_largest_float
+subroutine test_exp_largest_float(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(error_type), allocatable :: check_err ! The result of a single check
+
   real :: x, val, ref, err
     ! Input, result, reference, and relative error [nondim]
   real, parameter :: tol = 1.e-13
@@ -375,12 +443,16 @@ subroutine test_exp_largest_float
 
   print '(2x, "exp_repro(log(huge)) = ", ES22.15, ", rel err = ", ES9.2)', val, err
 
-  call assert(err < tol, "exp_repro(log(huge)) relative error exceeds tolerance")
+  call check(check_err, err < tol, "exp_repro(log(huge)) relative error exceeds tolerance")
+  call collect_error(error, check_err)
 end subroutine test_exp_largest_float
 
 
 !> Test exp_repro at smallest normal float boundary
-subroutine test_exp_smallest_float
+subroutine test_exp_smallest_float(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(error_type), allocatable :: check_err ! The result of a single check
+
   real :: val, ref, err
     ! Result, reference, and relative error [nondim]
   real, parameter :: tol = 5.e-14
@@ -392,12 +464,16 @@ subroutine test_exp_smallest_float
 
   print '(2x, "exp_repro(log(tiny)) = ", ES22.15, ", rel err = ", ES9.2)', val, err
 
-  call assert(err < tol, "exp_repro(log(tiny)) relative error exceeds tolerance")
+  call check(check_err, err < tol, "exp_repro(log(tiny)) relative error exceeds tolerance")
+  call collect_error(error, check_err)
 end subroutine test_exp_smallest_float
 
 
 !> Test exp_repro(+Inf) = +Inf
-subroutine test_exp_pos_inf
+subroutine test_exp_pos_inf(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(error_type), allocatable :: check_err ! The result of a single check
+
   real :: x, val, ref
     ! Input, result, and reference [nondim]
 
@@ -407,12 +483,16 @@ subroutine test_exp_pos_inf
 
   print '(2x, "exp_repro(+Inf) = ", ES22.15)', val
 
-  call assert(val == ref, "exp_repro(+Inf) should equal +Inf")
+  call check(check_err, val == ref, "exp_repro(+Inf) should equal +Inf")
+  call collect_error(error, check_err)
 end subroutine test_exp_pos_inf
 
 
 !> Test exp_repro(-Inf) = 0
-subroutine test_exp_neg_inf
+subroutine test_exp_neg_inf(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(error_type), allocatable :: check_err ! The result of a single check
+
   real :: x, val
     ! Input and result [nondim]
 
@@ -421,12 +501,16 @@ subroutine test_exp_neg_inf
 
   print '(2x, "exp_repro(-Inf) = ", ES22.15)', val
 
-  call assert(val == 0., "exp_repro(-Inf) should equal 0")
+  call check(check_err, val == 0., "exp_repro(-Inf) should equal 0")
+  call collect_error(error, check_err)
 end subroutine test_exp_neg_inf
 
 
 !> Test exp_repro(NaN) = NaN
-subroutine test_exp_nan
+subroutine test_exp_nan(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(error_type), allocatable :: check_err ! The result of a single check
+
   real :: x, val
     ! Input and result [nondim]
 
@@ -435,12 +519,16 @@ subroutine test_exp_nan
 
   print '(2x, "exp_repro(NaN) = ", ES22.15)', val
 
-  call assert(ieee_is_nan(val), "exp_repro(NaN) should be NaN")
+  call check(check_err, ieee_is_nan(val), "exp_repro(NaN) should be NaN")
+  call collect_error(error, check_err)
 end subroutine test_exp_nan
 
 
 !> Test exp_repro(-NaN) = NaN
-subroutine test_exp_neg_nan
+subroutine test_exp_neg_nan(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(error_type), allocatable :: check_err ! The result of a single check
+
   real :: x, val
     ! Input and result [nondim]
 
@@ -449,7 +537,8 @@ subroutine test_exp_neg_nan
 
   print '(2x, "exp_repro(-NaN) = ", ES22.15)', val
 
-  call assert(ieee_is_nan(val), "exp_repro(-NaN) should be NaN")
+  call check(check_err, ieee_is_nan(val), "exp_repro(-NaN) should be NaN")
+  call collect_error(error, check_err)
 end subroutine test_exp_neg_nan
 
 
@@ -458,7 +547,10 @@ end subroutine test_exp_neg_nan
 !! exp_repro should be within 1.5 ULP of the true value (1 ULP with FMA).
 !! We test against 2 ULP to allow for combined error from exp_repro and the
 !! quad-precision reference.
-subroutine test_exp_ulp_accuracy
+subroutine test_exp_ulp_accuracy(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(error_type), allocatable :: check_err ! The result of a single check
+
   integer, parameter :: npts = 100000
   real, parameter :: xmin = -10.
     ! Lower input bound [nondim]
@@ -480,6 +572,11 @@ subroutine test_exp_ulp_accuracy
   integer :: i
 
   ! Generate test points
+  if (realquad < 0) then
+    call skip_test(error, "Quad precision is unavailable.")
+    return
+  endif
+
   I_npts = 1. / (npts - 1)
   do i = 1, npts
     x(i) = xmin + (i - 1) * ((xmax - xmin) * I_npts)
@@ -505,21 +602,22 @@ subroutine test_exp_ulp_accuracy
 
   ! Assert that exp_repro() is within 2 ULP.
   print '(1x,a)', '=== scalar exp_repro() accuracy'
-  call check_ulp_accuracy(x, val, val_quad, max_ulp_tol=2.)
+  call check_ulp_accuracy(error, x, val, val_quad, max_ulp_tol=2.)
 
   ! We expect scalar and vector implementations to agree.
-  call assert(all(val == val_vec), 'Scalar and vector exp_repro() do not agree')
+  call check(check_err, all(val == val_vec), 'Scalar and vector exp_repro() do not agree')
+  call collect_error(error, check_err)
   print '(1x,a)', '=== vector exp_repro() matches scalar'
 
   ! exp() accuracy is provided for comparison.
   print '(1x,a)', '=== scalar exp() accuracy'
-  call check_ulp_accuracy(x, val_exp, val_quad)
+  call check_ulp_accuracy(error, x, val_exp, val_quad)
 
   if (all(val_exp == val_exp_vec)) then
     print '(1x,a)', '=== vector exp() matches scalar'
   else
     print '(1x,a)', '=== vector exp() accuracy'
-    call check_ulp_accuracy(x, val_exp_vec, val_quad_vec)
+    call check_ulp_accuracy(error, x, val_exp_vec, val_quad_vec)
   endif
 end subroutine test_exp_ulp_accuracy
 
@@ -528,7 +626,10 @@ end subroutine test_exp_ulp_accuracy
 !! Absolute, relative, and ULP error is computed, as well as the number of
 !! points above 0.5 and 1 ULP.  An error is raised if any point exceeds the
 !! optionally prescribed maximum ULP tolerance.
-subroutine check_ulp_accuracy(x, val, ref, max_ulp_tol)
+subroutine check_ulp_accuracy(error, x, val, ref, max_ulp_tol)
+  type(error_type), allocatable, intent(inout) :: error !< All failures, if any
+  type(error_type), allocatable :: check_err ! The result of a single check
+
   real, intent(in) :: x(:)
     !< Input grid [nondim]
   real, intent(in) :: val(:)
@@ -629,7 +730,8 @@ subroutine check_ulp_accuracy(x, val, ref, max_ulp_tol)
 
   ! exp_repro should be within 2 ULP of the quad-precision reference.
   if (present(max_ulp_tol)) then
-    call assert(max_ulp < max_ulp_tol, "Max ULP error exceeds tolerance")
+    call check(check_err, max_ulp < max_ulp_tol, "Max ULP error exceeds tolerance")
+    call collect_error(error, check_err)
   endif
 end subroutine check_ulp_accuracy
 
@@ -639,7 +741,10 @@ end subroutine check_ulp_accuracy
 !! This property test verifies that exp_repro produces consistent results
 !! by checking that the product of two exponentials equals the exponential
 !! of the sum, within floating-point tolerance.
-subroutine test_exp_product_property
+subroutine test_exp_product_property(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(error_type), allocatable :: check_err ! The result of a single check
+
   integer, parameter :: npts = 1000
   real, parameter :: tol = 1.e-14
     ! Relative tolerance [nondim]
@@ -693,7 +798,8 @@ subroutine test_exp_product_property
   print '("max rel err in exp(r1)*exp(r2) vs exp(r1+r2):", t48, ES12.5)', max_err
   print '("  at r1 = ", f10.6, ", r2 = ", f10.6)', r1_max, r2_max
 
-  call assert(max_err < tol, "exp_repro product property test failed")
+  call check(check_err, max_err < tol, "exp_repro product property test failed")
+  call collect_error(error, check_err)
 end subroutine test_exp_product_property
 
 
@@ -701,7 +807,10 @@ end subroutine test_exp_product_property
 !!
 !! This property test verifies that exp_repro(-x) equals the reciprocal
 !! of exp_repro(x), within floating-point tolerance.
-subroutine test_exp_negation_property
+subroutine test_exp_negation_property(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(error_type), allocatable :: check_err ! The result of a single check
+
   integer, parameter :: npts = 1000
   real, parameter :: tol = 1.e-14
     ! Relative tolerance [nondim]
@@ -745,12 +854,16 @@ subroutine test_exp_negation_property
   print '("max rel err in exp(-x) vs 1/exp(x):", t48, ES12.5)', max_err
   print '("  at x = ", f10.6)', x_max
 
-  call assert(max_err < tol, "exp_repro negation property test failed")
+  call check(check_err, max_err < tol, "exp_repro negation property test failed")
+  call collect_error(error, check_err)
 end subroutine test_exp_negation_property
 
 
 !> Test that exp_repro is elemental (works on arrays)
-subroutine test_exp_elemental
+subroutine test_exp_elemental(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(error_type), allocatable :: check_err ! The result of a single check
+
   real :: x(5), val(5), ref(5), err
     ! Inputs, results, references, and relative error [nondim]
   real, parameter :: tol = 1.e-14
@@ -765,19 +878,26 @@ subroutine test_exp_elemental
   do i=1,5
     if (ref(i) /= 0.) then
       err = abs(val(i) - ref(i)) / abs(ref(i))
-      call assert(err < tol, "exp_repro elemental test failed")
+      call check(check_err, err < tol, "exp_repro elemental test failed")
+      call collect_error(error, check_err)
     endif
   enddo
 end subroutine test_exp_elemental
 
 
 !> Test IEEE exception flags for normal input (should raise inexact only)
-subroutine test_exp_flags_normal
+subroutine test_exp_flags_normal(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(error_type), allocatable :: check_err ! The result of a single check
+
   real, volatile :: x, val
     ! Input and result [nondim]
   logical :: flag_invalid, flag_overflow, flag_underflow, flag_inexact
 
-  if (.not. ieee_flags_supported) return
+  if (.not.ieee_flags_supported()) then
+    call skip_test(error, "IEEE exception flags are not supported on this platform.")
+    return
+  endif
 
   x = 0.33
 
@@ -788,20 +908,30 @@ subroutine test_exp_flags_normal
   call ieee_get_flag(ieee_underflow, flag_underflow)
   call ieee_get_flag(ieee_inexact, flag_inexact)
 
-  call assert(.not. flag_invalid, "exp_repro(0.33) should not raise invalid")
-  call assert(.not. flag_overflow, "exp_repro(0.33) should not raise overflow")
-  call assert(.not. flag_underflow, "exp_repro(0.33) should not raise underflow")
-  call assert(flag_inexact, "exp_repro(0.33) should raise inexact")
+  call check(check_err, .not. flag_invalid, "exp_repro(0.33) should not raise invalid")
+  call collect_error(error, check_err)
+  call check(check_err, .not. flag_overflow, "exp_repro(0.33) should not raise overflow")
+  call collect_error(error, check_err)
+  call check(check_err, .not. flag_underflow, "exp_repro(0.33) should not raise underflow")
+  call collect_error(error, check_err)
+  call check(check_err, flag_inexact, "exp_repro(0.33) should raise inexact")
+  call collect_error(error, check_err)
 end subroutine test_exp_flags_normal
 
 
 !> Test IEEE exception flags for overflow (should raise overflow + inexact)
-subroutine test_exp_flags_overflow
+subroutine test_exp_flags_overflow(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(error_type), allocatable :: check_err ! The result of a single check
+
   real, volatile :: x, val
     ! Input and result [nondim]
   logical :: flag_invalid, flag_overflow, flag_underflow, flag_inexact
 
-  if (.not. ieee_flags_supported) return
+  if (.not.ieee_flags_supported()) then
+    call skip_test(error, "IEEE exception flags are not supported on this platform.")
+    return
+  endif
 
   x = 1000.
 
@@ -812,20 +942,30 @@ subroutine test_exp_flags_overflow
   call ieee_get_flag(ieee_underflow, flag_underflow)
   call ieee_get_flag(ieee_inexact, flag_inexact)
 
-  call assert(.not. flag_invalid, "exp_repro(1000) should not raise invalid")
-  call assert(flag_overflow, "exp_repro(1000) should raise overflow")
-  call assert(.not. flag_underflow, "exp_repro(1000) should not raise underflow")
-  call assert(flag_inexact, "exp_repro(1000) should raise inexact")
+  call check(check_err, .not. flag_invalid, "exp_repro(1000) should not raise invalid")
+  call collect_error(error, check_err)
+  call check(check_err, flag_overflow, "exp_repro(1000) should raise overflow")
+  call collect_error(error, check_err)
+  call check(check_err, .not. flag_underflow, "exp_repro(1000) should not raise underflow")
+  call collect_error(error, check_err)
+  call check(check_err, flag_inexact, "exp_repro(1000) should raise inexact")
+  call collect_error(error, check_err)
 end subroutine test_exp_flags_overflow
 
 
 !> Test IEEE exception flags for underflow (should raise underflow + inexact)
-subroutine test_exp_flags_underflow
+subroutine test_exp_flags_underflow(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(error_type), allocatable :: check_err ! The result of a single check
+
   real, volatile :: x, val
     ! Input and result [nondim]
   logical :: flag_invalid, flag_overflow, flag_underflow, flag_inexact
 
-  if (.not. ieee_flags_supported) return
+  if (.not.ieee_flags_supported()) then
+    call skip_test(error, "IEEE exception flags are not supported on this platform.")
+    return
+  endif
 
   x = -1000.
 
@@ -836,20 +976,30 @@ subroutine test_exp_flags_underflow
   call ieee_get_flag(ieee_underflow, flag_underflow)
   call ieee_get_flag(ieee_inexact, flag_inexact)
 
-  call assert(.not. flag_invalid, "exp_repro(-1000) should not raise invalid")
-  call assert(.not. flag_overflow, "exp_repro(-1000) should not raise overflow")
-  call assert(flag_underflow, "exp_repro(-1000) should raise underflow")
-  call assert(flag_inexact, "exp_repro(-1000) should raise inexact")
+  call check(check_err, .not. flag_invalid, "exp_repro(-1000) should not raise invalid")
+  call collect_error(error, check_err)
+  call check(check_err, .not. flag_overflow, "exp_repro(-1000) should not raise overflow")
+  call collect_error(error, check_err)
+  call check(check_err, flag_underflow, "exp_repro(-1000) should raise underflow")
+  call collect_error(error, check_err)
+  call check(check_err, flag_inexact, "exp_repro(-1000) should raise inexact")
+  call collect_error(error, check_err)
 end subroutine test_exp_flags_underflow
 
 
 !> Test IEEE exception flags for +Inf input (should raise no flags)
-subroutine test_exp_flags_pos_inf
+subroutine test_exp_flags_pos_inf(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(error_type), allocatable :: check_err ! The result of a single check
+
   real, volatile :: x, val
     ! Input and result [nondim]
   logical :: flag_invalid, flag_overflow, flag_underflow, flag_inexact
 
-  if (.not. ieee_flags_supported) return
+  if (.not.ieee_flags_supported()) then
+    call skip_test(error, "IEEE exception flags are not supported on this platform.")
+    return
+  endif
 
   x = ieee_value(0., ieee_positive_inf)
 
@@ -860,20 +1010,30 @@ subroutine test_exp_flags_pos_inf
   call ieee_get_flag(ieee_underflow, flag_underflow)
   call ieee_get_flag(ieee_inexact, flag_inexact)
 
-  call assert(.not. flag_invalid, "exp_repro(+Inf) should not raise invalid")
-  call assert(.not. flag_overflow, "exp_repro(+Inf) should not raise overflow")
-  call assert(.not. flag_underflow, "exp_repro(+Inf) should not raise underflow")
-  call assert(.not. flag_inexact, "exp_repro(+Inf) should not raise inexact")
+  call check(check_err, .not. flag_invalid, "exp_repro(+Inf) should not raise invalid")
+  call collect_error(error, check_err)
+  call check(check_err, .not. flag_overflow, "exp_repro(+Inf) should not raise overflow")
+  call collect_error(error, check_err)
+  call check(check_err, .not. flag_underflow, "exp_repro(+Inf) should not raise underflow")
+  call collect_error(error, check_err)
+  call check(check_err, .not. flag_inexact, "exp_repro(+Inf) should not raise inexact")
+  call collect_error(error, check_err)
 end subroutine test_exp_flags_pos_inf
 
 
 !> Test IEEE exception flags for -Inf input (should raise no flags)
-subroutine test_exp_flags_neg_inf
+subroutine test_exp_flags_neg_inf(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(error_type), allocatable :: check_err ! The result of a single check
+
   real, volatile :: x, val
     ! Input and result [nondim]
   logical :: flag_invalid, flag_overflow, flag_underflow, flag_inexact
 
-  if (.not. ieee_flags_supported) return
+  if (.not.ieee_flags_supported()) then
+    call skip_test(error, "IEEE exception flags are not supported on this platform.")
+    return
+  endif
 
   x = ieee_value(0., ieee_negative_inf)
 
@@ -884,20 +1044,30 @@ subroutine test_exp_flags_neg_inf
   call ieee_get_flag(ieee_underflow, flag_underflow)
   call ieee_get_flag(ieee_inexact, flag_inexact)
 
-  call assert(.not. flag_invalid, "exp_repro(-Inf) should not raise invalid")
-  call assert(.not. flag_overflow, "exp_repro(-Inf) should not raise overflow")
-  call assert(.not. flag_underflow, "exp_repro(-Inf) should not raise underflow")
-  call assert(.not. flag_inexact, "exp_repro(-Inf) should not raise inexact")
+  call check(check_err, .not. flag_invalid, "exp_repro(-Inf) should not raise invalid")
+  call collect_error(error, check_err)
+  call check(check_err, .not. flag_overflow, "exp_repro(-Inf) should not raise overflow")
+  call collect_error(error, check_err)
+  call check(check_err, .not. flag_underflow, "exp_repro(-Inf) should not raise underflow")
+  call collect_error(error, check_err)
+  call check(check_err, .not. flag_inexact, "exp_repro(-Inf) should not raise inexact")
+  call collect_error(error, check_err)
 end subroutine test_exp_flags_neg_inf
 
 
 !> Test IEEE exception flags for NaN input (should raise no flags for quiet NaN)
-subroutine test_exp_flags_nan
+subroutine test_exp_flags_nan(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(error_type), allocatable :: check_err ! The result of a single check
+
   real, volatile :: x, val
     ! Input and result [nondim]
   logical :: flag_invalid, flag_overflow, flag_underflow, flag_inexact
 
-  if (.not. ieee_flags_supported) return
+  if (.not.ieee_flags_supported()) then
+    call skip_test(error, "IEEE exception flags are not supported on this platform.")
+    return
+  endif
 
   x = ieee_value(0., ieee_quiet_nan)
 
@@ -908,75 +1078,55 @@ subroutine test_exp_flags_nan
   call ieee_get_flag(ieee_underflow, flag_underflow)
   call ieee_get_flag(ieee_inexact, flag_inexact)
 
-  call assert(.not. flag_invalid, "exp_repro(NaN) should not raise invalid")
-  call assert(.not. flag_overflow, "exp_repro(NaN) should not raise overflow")
-  call assert(.not. flag_underflow, "exp_repro(NaN) should not raise underflow")
-  call assert(.not. flag_inexact, "exp_repro(NaN) should not raise inexact")
+  call check(check_err, .not. flag_invalid, "exp_repro(NaN) should not raise invalid")
+  call collect_error(error, check_err)
+  call check(check_err, .not. flag_overflow, "exp_repro(NaN) should not raise overflow")
+  call collect_error(error, check_err)
+  call check(check_err, .not. flag_underflow, "exp_repro(NaN) should not raise underflow")
+  call collect_error(error, check_err)
+  call check(check_err, .not. flag_inexact, "exp_repro(NaN) should not raise inexact")
+  call collect_error(error, check_err)
 end subroutine test_exp_flags_nan
 
 
-!> Add exp_repro tests to the intrinsic function test suite.
-subroutine add_exp_repro_tests(suite)
-  type(TestSuite), intent(inout) :: suite
+!> Collect the exp_repro tests.
+subroutine collect_exp_repro_tests(tests)
+  type(unittest_type), allocatable, intent(out) :: tests(:) !< Named tests
 
-  call check_ieee_support
-
-  ! Basic value tests
-  call suite%add(test_exp_zero, "test_exp_zero")
-  call suite%add(test_exp_neg_zero, "test_exp_neg_zero")
-  call suite%add(test_exp_one, "test_exp_one")
-  call suite%add(test_exp_neg_one, "test_exp_neg_one")
-  call suite%add(test_exp_general, "test_exp_general")
-
-  ! Range reduction boundary tests
-  call suite%add(test_exp_ln2, "test_exp_ln2")
-  call suite%add(test_exp_neg_ln2, "test_exp_neg_ln2")
-  call suite%add(test_exp_half_ln2, "test_exp_half_ln2")
-
-  ! Tiny argument tests
-  call suite%add(test_exp_tiny_pos, "test_exp_tiny_pos")
-  call suite%add(test_exp_tiny_neg, "test_exp_tiny_neg")
-
-  ! Overflow/underflow tests
-  call suite%add(test_exp_overflow, "test_exp_overflow")
-  call suite%add(test_exp_extreme_overflow, "test_exp_extreme_overflow")
-  call suite%add(test_exp_underflow, "test_exp_underflow")
-  call suite%add(test_exp_extreme_underflow, "test_exp_extreme_underflow")
-  call suite%add(test_exp_near_overflow, "test_exp_near_overflow")
-  call suite%add(test_exp_near_underflow, "test_exp_near_underflow")
-  call suite%add(test_exp_subnormal, "test_exp_subnormal")
-
-  ! Boundary tests
-  call suite%add(test_exp_largest_float, "test_exp_largest_float")
-  call suite%add(test_exp_smallest_float, "test_exp_smallest_float")
-
-  ! Special value tests
-  call suite%add(test_exp_pos_inf, "test_exp_pos_inf")
-  call suite%add(test_exp_neg_inf, "test_exp_neg_inf")
-  call suite%add(test_exp_nan, "test_exp_nan")
-  call suite%add(test_exp_neg_nan, "test_exp_neg_nan")
-
-  ! Evaluate exp_repro error if quad precision is available
-  if (realquad >= 0) then
-    call suite%add(test_exp_ulp_accuracy, "test_exp_ulp_accuracy")
-  else
-    print '(1x,a)', 'Skipping exp_repro ULP accuracy test: quad precision is unavailable.'
-  endif
-
-  ! Property tests
-  call suite%add(test_exp_product_property, "test_exp_product_property")
-  call suite%add(test_exp_negation_property, "test_exp_negation_property")
-
-  ! Elemental test
-  call suite%add(test_exp_elemental, "test_exp_elemental")
-
-  ! IEEE exception flag tests (skipped if not supported)
-  call suite%add(test_exp_flags_normal, "test_exp_flags_normal")
-  call suite%add(test_exp_flags_overflow, "test_exp_flags_overflow")
-  call suite%add(test_exp_flags_underflow, "test_exp_flags_underflow")
-  call suite%add(test_exp_flags_pos_inf, "test_exp_flags_pos_inf")
-  call suite%add(test_exp_flags_neg_inf, "test_exp_flags_neg_inf")
-  call suite%add(test_exp_flags_nan, "test_exp_flags_nan")
-end subroutine add_exp_repro_tests
+  tests = [ &
+    new_unittest("test_exp_zero", test_exp_zero), &
+    new_unittest("test_exp_neg_zero", test_exp_neg_zero), &
+    new_unittest("test_exp_one", test_exp_one), &
+    new_unittest("test_exp_neg_one", test_exp_neg_one), &
+    new_unittest("test_exp_general", test_exp_general), &
+    new_unittest("test_exp_ln2", test_exp_ln2), &
+    new_unittest("test_exp_neg_ln2", test_exp_neg_ln2), &
+    new_unittest("test_exp_half_ln2", test_exp_half_ln2), &
+    new_unittest("test_exp_tiny_pos", test_exp_tiny_pos), &
+    new_unittest("test_exp_tiny_neg", test_exp_tiny_neg), &
+    new_unittest("test_exp_overflow", test_exp_overflow), &
+    new_unittest("test_exp_extreme_overflow", test_exp_extreme_overflow), &
+    new_unittest("test_exp_underflow", test_exp_underflow), &
+    new_unittest("test_exp_extreme_underflow", test_exp_extreme_underflow), &
+    new_unittest("test_exp_near_overflow", test_exp_near_overflow), &
+    new_unittest("test_exp_near_underflow", test_exp_near_underflow), &
+    new_unittest("test_exp_subnormal", test_exp_subnormal), &
+    new_unittest("test_exp_largest_float", test_exp_largest_float), &
+    new_unittest("test_exp_smallest_float", test_exp_smallest_float), &
+    new_unittest("test_exp_pos_inf", test_exp_pos_inf), &
+    new_unittest("test_exp_neg_inf", test_exp_neg_inf), &
+    new_unittest("test_exp_nan", test_exp_nan), &
+    new_unittest("test_exp_neg_nan", test_exp_neg_nan), &
+    new_unittest("test_exp_ulp_accuracy", test_exp_ulp_accuracy), &
+    new_unittest("test_exp_product_property", test_exp_product_property), &
+    new_unittest("test_exp_negation_property", test_exp_negation_property), &
+    new_unittest("test_exp_elemental", test_exp_elemental), &
+    new_unittest("test_exp_flags_normal", test_exp_flags_normal), &
+    new_unittest("test_exp_flags_overflow", test_exp_flags_overflow), &
+    new_unittest("test_exp_flags_underflow", test_exp_flags_underflow), &
+    new_unittest("test_exp_flags_pos_inf", test_exp_flags_pos_inf), &
+    new_unittest("test_exp_flags_neg_inf", test_exp_flags_neg_inf), &
+    new_unittest("test_exp_flags_nan", test_exp_flags_nan) ]
+end subroutine collect_exp_repro_tests
 
 end module MOM_exp_repro_tests

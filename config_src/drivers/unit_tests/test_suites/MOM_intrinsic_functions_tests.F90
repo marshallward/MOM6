@@ -2,7 +2,7 @@
 ! See the LICENSE file for licensing information.
 ! SPDX-License-Identifier: Apache-2.0
 
-!> Unit test driver for MOM_intrinsic_functions
+!> Test-drive unit tests for MOM_intrinsic_functions
 module MOM_intrinsic_functions_tests
 
 use, intrinsic :: ieee_arithmetic, only : ieee_value
@@ -16,42 +16,100 @@ use, intrinsic :: ieee_exceptions, only : ieee_invalid, ieee_overflow
 use, intrinsic :: ieee_exceptions, only : ieee_underflow, ieee_inexact
 use, intrinsic :: ieee_exceptions, only : ieee_divide_by_zero
 
-use MOM_error_handler, only : assert
-use MOM_unit_testing, only : TestSuite
-use MOM_intrinsic_functions, only : exp_repro, log_repro
-use MOM_exp_repro_tests, only : add_exp_repro_tests
-use MOM_log_repro_tests, only : add_log_repro_tests
+use testdrive, only : check, error_type, new_unittest, skip_test, unittest_type
+use MOM_testdrive_utils, only : check_real, collect_error
+use MOM_intrinsic_functions, only : cuberoot, exp_repro, log_repro
+use MOM_exp_repro_tests, only : collect_exp_repro_tests
+use MOM_log_repro_tests, only : collect_log_repro_tests
 
 implicit none ; private
 
-public :: run_intrinsic_functions_tests
+public :: collect_tests
 
 real, parameter :: log_huge = 709.78271289338397
   !< log(huge()) [nondim]
 real, parameter :: log_tiny = -708.39641853226408
   !< log(tiny()) [nondim]
 
-! Module-level flag to enable/disable IEEE exception tests
-logical :: ieee_flags_supported = .false.
-  !< True if the platform supports IEEE exception flag queries
-
 contains
 
-!> Check if IEEE exception flags are supported on this platform
-subroutine check_ieee_support
+!> Collect all of the tests of the functions in MOM_intrinsic_functions
+subroutine collect_tests(tests)
+  type(unittest_type), allocatable, intent(out) :: tests(:) !< Named tests
+  ! Local variables
+  type(unittest_type), allocatable :: exp_tests(:) ! The exp_repro tests
+  type(unittest_type), allocatable :: log_tests(:) ! The log_repro tests
+  type(unittest_type), allocatable :: other_tests(:) ! The tests of cuberoot and of exp_repro with log_repro
+
+  call collect_exp_repro_tests(exp_tests)
+  call collect_log_repro_tests(log_tests)
+  other_tests = [ &
+    new_unittest("test_cuberoot_values", test_cuberoot_values), &
+    new_unittest("test_cuberoot_sweep", test_cuberoot_sweep), &
+    new_unittest("test_exp_log_inverse_property", test_exp_log_inverse_property), &
+    new_unittest("test_ieee_flags_summary", test_ieee_flags_summary) ]
+  tests = [exp_tests, log_tests, other_tests]
+end subroutine collect_tests
+
+!> True if the platform supports querying all of the IEEE exception flags used by these tests
+logical function ieee_flags_supported()
   ieee_flags_supported = ieee_support_flag(ieee_overflow) &
       .and. ieee_support_flag(ieee_underflow) &
       .and. ieee_support_flag(ieee_inexact) &
       .and. ieee_support_flag(ieee_invalid) &
       .and. ieee_support_flag(ieee_divide_by_zero)
-end subroutine check_ieee_support
+end function ieee_flags_supported
+
+!> Check that the cube of cuberoot(val) closely matches val for a set of hand-picked values.
+subroutine test_cuberoot_values(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(error_type), allocatable :: check_err ! The result of a single check
+  real :: vals(10) ! Values to test, in arbitrary units [A]
+  integer :: n
+
+  vals = [1.2345678901234e9, -9.8765432109876e-21, 64.0, -0.5000000000001, 0.0, 1.0, 0.125, 0.965, &
+          1.0 - epsilon(1.0), 1.0 - 0.5*epsilon(1.0)]
+  do n = 1, size(vals)
+    call check_real(check_err, vals(n) - cuberoot(vals(n))**3, 0., thr=2.0e-15*abs(vals(n)), &
+                    more="val - cuberoot(val)**3 for val = "//real_string(vals(n)))
+    call collect_error(error, check_err)
+  enddo
+end subroutine test_cuberoot_values
+
+!> Check that the cube of cuberoot(val) closely matches val over a sweep of values spanning
+!! many orders of magnitude and both signs.
+subroutine test_cuberoot_sweep(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(error_type), allocatable :: check_err ! The result of a single check
+  real :: testval  ! A test value for self-consistency testing [A]
+  integer :: n
+
+  testval = 1.0e-99
+  do n = -160, 160
+    call check_real(check_err, testval - cuberoot(testval)**3, 0., thr=2.0e-15*abs(testval), &
+                    more="val - cuberoot(val)**3 for val = "//real_string(testval))
+    call collect_error(error, check_err)
+    testval = (-2.908 * (1.414213562373 + 1.2345678901234e-5*n)) * testval
+  enddo
+end subroutine test_cuberoot_sweep
+
+!> Return a string with a real value to full precision
+function real_string(val) result(str)
+  real, intent(in) :: val !< The value to write [A]
+  character(len=24) :: str !< The value as a string
+
+  write(str, '(ES22.15)') val
+end function real_string
 
 
 !> Test the inverse property: log(exp(x)) = x
 !!
 !! This property test verifies that log_repro and exp_repro are consistent
 !! over a moderate range, within floating-point tolerance.
-subroutine test_exp_log_inverse_property
+subroutine test_exp_log_inverse_property(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(error_type), allocatable :: check_err ! The result of a single check
+
   integer, parameter :: npts = 1000
   real, parameter :: tol = 1.e-13
     ! Error tolerance [nondim]
@@ -96,7 +154,8 @@ subroutine test_exp_log_inverse_property
   print '("max rel err in log(exp(x)) vs x:", t52, ES12.5)', max_err
   print '("  at x = ", f10.6)', x_max
 
-  call assert(max_err < tol, "exp_repro/log_repro inverse property test failed")
+  call check(check_err, max_err < tol, "exp_repro/log_repro inverse property test failed")
+  call collect_error(error, check_err)
 end subroutine test_exp_log_inverse_property
 
 
@@ -105,7 +164,8 @@ end subroutine test_exp_log_inverse_property
 !! This is informational only - it shows which flags are raised by exp(),
 !! exp_repro(), log(), and log_repro() for different input categories. Not
 !! enforced by assertions.
-subroutine print_ieee_flags_summary
+subroutine test_ieee_flags_summary(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
   real, volatile :: x
     ! Input [nondim]
   real, volatile :: val_intrinsic, val_repro
@@ -121,8 +181,8 @@ subroutine print_ieee_flags_summary
   real :: test_values(12)
     ! Test inputs [nondim]
 
-  if (.not. ieee_flags_supported) then
-    print '(2x, "IEEE flags not supported on this platform")'
+  if (.not.ieee_flags_supported()) then
+    call skip_test(error, "IEEE exception flags are not supported on this platform.")
     return
   endif
 
@@ -211,28 +271,6 @@ contains
     str(4:4) = merge('X', '.', flags(4))
     str(5:5) = merge('Z', '.', flags(5))
   end subroutine get_flag_string
-end subroutine print_ieee_flags_summary
-
-
-!> Run all intrinsic function tests
-subroutine run_intrinsic_functions_tests
-  type(TestSuite) :: suite
-
-  ! Check IEEE exception support before printing the informational summary.
-  call check_ieee_support
-
-  suite = TestSuite()
-
-  call add_exp_repro_tests(suite)
-  call add_log_repro_tests(suite)
-
-  ! exp_repro/log_repro consistency tests
-  call suite%add(test_exp_log_inverse_property, "test_exp_log_inverse_property")
-
-  call suite%run()
-
-  ! Print IEEE flags summary table (informational, not enforced)
-  call print_ieee_flags_summary()
-end subroutine run_intrinsic_functions_tests
+end subroutine test_ieee_flags_summary
 
 end module MOM_intrinsic_functions_tests

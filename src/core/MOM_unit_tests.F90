@@ -8,7 +8,6 @@ module MOM_unit_tests
 ! This file is part of MOM6. See LICENSE.md for the license.
 
 use MOM_error_handler,              only : MOM_error, FATAL, is_root_pe
-use MOM_intrinsic_functions,        only : intrinsic_functions_unit_tests
 use MOM_remapping,                  only : remapping_unit_tests
 
 implicit none ; private
@@ -30,8 +29,6 @@ subroutine unit_tests(verbosity)
   if (is_root_pe()) then ! The following need only be tested on 1 PE
     if (remapping_unit_tests(verbose)) call MOM_error(FATAL, &
        "MOM_unit_tests: remapping_unit_tests FAILED")
-    if (intrinsic_functions_unit_tests(verbose)) call MOM_error(FATAL, &
-       "MOM_unit_tests: intrinsic_functions_unit_tests FAILED")
   endif
 
 end subroutine unit_tests
