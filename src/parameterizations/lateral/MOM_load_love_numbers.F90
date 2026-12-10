@@ -7,13 +7,15 @@ module MOM_load_love_numbers
 
 use MOM_error_handler,    only : MOM_error, FATAL
 use MOM_string_functions, only : left_int
-use numerical_testing_type, only : testing
-
-use, intrinsic :: iso_fortran_env, only : int64
 
 implicit none ; private
 
-public get_love_numbers, love_numbers_unit_tests
+public get_love_numbers
+
+#ifdef MOM6_UNIT_TEST
+! These are exposed only for the unit tests in config_src/drivers/unit_tests.
+public lmax, h_CM, l_CM, k_CM
+#endif
 
 integer, parameter :: lmax = 1440 !< Maximum degree of the stored Love numbers
 
@@ -776,76 +778,6 @@ subroutine get_love_numbers(nmax, h_love, l_love, k_love)
     k_love(1) = ((-1.0 / 3.0) * H1 - (2.0 / 3.0) * L1) - 1.0
   endif
 end subroutine get_love_numbers
-
-!> Returns true if the stored Love numbers differ from reference checksums, or if get_love_numbers
-!! returns values that differ from the stored ones, guarding the tables against accidental changes.
-logical function love_numbers_unit_tests(verbose) result(fail)
-  logical, intent(in) :: verbose !< If true, write results to stdout
-
-  ! Local variables
-  type(testing) :: test ! Manage tests
-  real, dimension(0:lmax) :: h_love, l_love, k_love ! Load Love numbers in the CF frame [nondim]
-  ! Reference checksums of the bit patterns of the stored Love numbers in the CM frame
-  integer(kind=int64), parameter :: h_chksum = 8923640887951479_int64
-  integer(kind=int64), parameter :: l_chksum = 4497336149065008_int64
-  integer(kind=int64), parameter :: k_chksum = 8913297571643176_int64
-  ! Reference degree 1 Love numbers in the CF frame [nondim]
-  real, parameter :: h1_ref = -0.25986397620000001, l1_ref = 0.12993198810000001, k1_ref = 0.026013781799999913
-  real :: tol ! Tolerance for the degree 1 Love numbers, which depend on compiler arithmetic [nondim]
-
-  call test%set(verbose=verbose)
-  write(test%stdout,*) '==== MOM_load_love_numbers: love_numbers_unit_tests ===='
-
-  ! The checksums are of 8-byte bit patterns, so skip the test otherwise.
-  fail = .false.
-  if (storage_size(h_love) /= 64) then
-    write(test%stdout,*) 'love_numbers_unit_tests: skipped, the checksums assume 8-byte reals.'
-    return
-  endif
-
-  ! Check the stored Love numbers for all degrees bitwise against reference checksums.
-  call test_chksum(test, "h_CM", h_CM, h_chksum)
-  call test_chksum(test, "l_CM", l_CM, l_chksum)
-  call test_chksum(test, "k_CM", k_CM, k_chksum)
-
-  call get_love_numbers(lmax, h_love, l_love, k_love)
-
-  ! Check that get_love_numbers returns the stored values exactly for all degrees but 1.
-  call test%test((h_love(0) /= h_CM(0)) .or. any(h_love(2:) /= h_CM(2:)) .or. &
-                 (l_love(0) /= l_CM(0)) .or. any(l_love(2:) /= l_CM(2:)) .or. &
-                 (k_love(0) /= k_CM(0)) .or. any(k_love(2:) /= k_CM(2:)), &
-                 "get_love_numbers returns the stored values")
-
-  ! Check the degree 1 numbers converted to the CF frame within a round-off tolerance.
-  tol = 4.0 * epsilon(tol)
-  call test%real_scalar(h_love(1), h1_ref, "h_love(1)", tol=tol)
-  call test%real_scalar(l_love(1), l1_ref, "l_love(1)", tol=tol)
-  call test%real_scalar(k_love(1), k1_ref, "k_love(1)", tol=tol)
-
-  fail = test%summarize("love_numbers_unit_tests")
-end function love_numbers_unit_tests
-
-!> Compares the bit-pattern checksum of a Love number array with a reference value.
-subroutine test_chksum(test, name, love, ref)
-  type(testing),           intent(inout) :: test !< Manage tests
-  character(len=*),        intent(in)    :: name !< The name of the Love number
-  real, dimension(0:lmax), intent(in)    :: love !< Love numbers for degrees 0 to lmax [nondim]
-  integer(kind=int64),     intent(in)    :: ref  !< The reference checksum
-
-  integer(kind=int64) :: chksum ! The checksum of the bit patterns of love
-  integer(kind=int64) :: bits   ! The bit pattern of a Love number
-  character(len=128) :: mesg
-  integer :: n
-
-  chksum = 0
-  do n=0,lmax
-    bits = transfer(love(n), bits)
-    chksum = chksum + int(n+1, kind=int64) * (ibits(bits, 0, 32) + 2_int64 * ibits(bits, 32, 32))
-  enddo
-
-  write(mesg, '(2a,i0,a,i0)') name, " checksum ", chksum, ", reference ", ref
-  call test%test(chksum /= ref, trim(mesg))
-end subroutine test_chksum
 
 !> \namespace mom_load_love_numbers
 !! \section section_Love_numbers The Love numbers

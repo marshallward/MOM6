@@ -2,13 +2,17 @@
 ! See the LICENSE file for licensing information.
 ! SPDX-License-Identifier: Apache-2.0
 
+!> Driver for the load Love number unit tests.
 program test_MOM_load_love_numbers
 
-use MOM_load_love_numbers, only : love_numbers_unit_tests
 use MOM_error_handler, only : set_skip_mpi
+use MOM_load_love_numbers_tests, only : collect_tests
+use MOM_testdrive_utils, only : run_unit_test_driver
+
+implicit none
 
 call set_skip_mpi(.true.) ! This unit tests is not expecting MPI to be used
 
-if ( love_numbers_unit_tests(.true.) ) stop 1
+call run_unit_test_driver(collect_tests, "test_MOM_load_love_numbers")
 
 end program test_MOM_load_love_numbers
