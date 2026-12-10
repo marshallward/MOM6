@@ -5,22 +5,14 @@
 !> Driver for the artificial neural network unit tests.
 program test_MOM_ANN
 
-use, intrinsic :: iso_fortran_env, only : error_unit, output_unit
 use MOM_error_handler, only : set_skip_mpi
 use MOM_ANN_tests, only : collect_tests
-use testdrive, only : run_testsuite
+use MOM_testdrive_utils, only : run_unit_test_driver
 
 implicit none
 
-integer :: status ! Number of failed tests
-
 call set_skip_mpi(.true.) ! This unit tests is not expecting MPI to be used
 
-status = 0
-call run_testsuite(collect_tests, output_unit, status, parallel=.false.)
-if (status > 0) then
-  write(error_unit, '(i0,a)') status, " test(s) failed in test_MOM_ANN"
-  stop 1
-endif
+call run_unit_test_driver(collect_tests, "test_MOM_ANN")
 
 end program test_MOM_ANN

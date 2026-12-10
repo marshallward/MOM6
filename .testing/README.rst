@@ -50,6 +50,13 @@ dependency before building unit tests::
 The unit-test build (and only it) is compiled with ``-DMOM6_UNIT_TEST``, which
 exposes otherwise-private procedures of MOM6 modules to the test suites.
 
+Each test-drive program runs its whole suite by default. It also accepts a
+test name, to run only that test, or ``--list``, to print the test names one
+per line::
+
+   build/unit/test_MOM_mixedlayer_restrat --list
+   build/unit/test_MOM_mixedlayer_restrat "mu shape function"
+
 Normal MOM6 builds do not require test-drive or CMake. The existing
 ``DO_UNIT_TESTS`` model-startup checks remain available.
 
