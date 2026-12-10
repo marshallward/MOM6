@@ -67,7 +67,7 @@ The directory tree is::
   |   +-- tracer                       # Tracer transport and specific tracers
   |   +-- user                         # Idealized configuration initialization
   +-- .testing
-      +-- tc0                          # Unit tests
+      +-- tc0                          # Minimal single-layer configuration
       +-- tc1 / tc1.a / tc1.b          # Benchmark configurations
       +-- tc2 / tc2.a                  # ALE with tides / sigma-coordinate
       +-- tc3                          # Open boundary conditions

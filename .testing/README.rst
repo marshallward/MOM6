@@ -57,8 +57,8 @@ per line::
    build/unit/test_MOM_mixedlayer_restrat --list
    build/unit/test_MOM_mixedlayer_restrat "mu shape function"
 
-Normal MOM6 builds do not require test-drive or CMake. The existing
-``DO_UNIT_TESTS`` model-startup checks remain available.
+Normal MOM6 builds do not require test-drive or CMake. The former
+``DO_UNIT_TESTS`` model-startup checks have all moved into these programs.
 
 ``make -j build.timing``
    Build the timing test programs in config_src/drivers/timing_tests
@@ -288,7 +288,7 @@ For each group, we test each of the following configurations, which represent
 idealizations of various production experiments.
 
 ``tc0``
-   Unit testing of various model components, based on ``unit_tests``
+   A minimal single-layer adiabatic configuration on a 4x4 grid
 
 ``tc1``
    A low-resolution version of the ``benchmark`` configuration

@@ -195,6 +195,11 @@ subroutine find_obsolete_params(param_file)
   call obsolete_logical(param_file, "USE_GRID_SPACE_DIAGNOSTIC_AXES", &
                         hint="Instead use USE_INDEX_DIAGNOSTIC_AXIS.")
 
+  ! The unit tests are now separate programs, so DO_UNIT_TESTS only warns, whatever its value.
+  test_logic = .false. ; call read_param(param_file, "DO_UNIT_TESTS", test_logic)
+  call obsolete_logical(param_file, "DO_UNIT_TESTS", warning_val=test_logic, &
+                        hint="The unit tests are in config_src/drivers/unit_tests; use 'make -C .testing run.unit'.")
+
   ! Write the file version number to the model log.
   call log_version(param_file, mdl, version)
 

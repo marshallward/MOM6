@@ -50,7 +50,6 @@ use MOM_spatial_means,        only : global_mass_integral
 use MOM_time_manager,         only : time_type, real_to_time, operator(+)
 use MOM_time_manager,         only : operator(-), operator(>), operator(*), operator(/)
 use MOM_time_manager,         only : operator(>=), operator(==), increment_date
-use MOM_unit_tests,           only : unit_tests
 
 ! MOM core modules
 use MOM_ALE,                   only : ALE_init, ALE_end, ALE_regrid, ALE_CS, adjustGridForIntegrity
@@ -529,7 +528,6 @@ integer :: id_clock_ALE
 integer :: id_clock_other
 integer :: id_clock_offline_tracer
 integer :: id_clock_save_restart
-integer :: id_clock_unit_tests
 integer :: id_clock_stoch
 integer :: id_clock_varT
 !>@}
@@ -2383,7 +2381,6 @@ subroutine initialize_MOM(Time, Time_init, param_file, dirs, CS, &
   logical :: use_EOS           ! If true, density calculated from T & S using an equation of state.
   logical :: symmetric         ! If true, use symmetric memory allocation.
   logical :: save_IC           ! If true, save the initial conditions.
-  logical :: do_unit_tests     ! If true, call unit tests.
   logical :: fpmix             ! Needed to decide if BLD should be passed to RK2.
   logical, parameter :: test_grid_copy = .false.
 
@@ -2473,16 +2470,6 @@ subroutine initialize_MOM(Time, Time_init, param_file, dirs, CS, &
                  "\t2 = Only FATAL, WARNING, NOTE [default]\n" // &
                  "\t6 = Above plus call tree messages\n" //&
                  "\t9 = All)", default=2, debuggingParam=.true.)
-  call get_param(param_file, "MOM", "DO_UNIT_TESTS", do_unit_tests, &
-                 "If True, exercises unit tests at model start up.", &
-                 default=.false., debuggingParam=.true.)
-  if (do_unit_tests) then
-    id_clock_unit_tests = cpu_clock_id('(Ocean unit tests)', grain=CLOCK_MODULE)
-    call cpu_clock_begin(id_clock_unit_tests)
-    call unit_tests(verbosity)
-    call cpu_clock_end(id_clock_unit_tests)
-  endif
-
   call get_param(param_file, "MOM", "SPLIT", CS%split, &
                  "Use the split time stepping if true.", default=.true.)
   call get_param(param_file, "MOM", "SPLIT_RK2B", CS%use_alt_split, &
