@@ -12,11 +12,11 @@
 !! present in recon1d_plm_hybgen.
 module Recon1d_PLM_hybgen_poly
 
-use Recon1d_PLM_hybgen, only : PLM_hybgen, testing
+use Recon1d_PLM_hybgen, only : PLM_hybgen
 
 implicit none ; private
 
-public PLM_hybgen_poly, testing
+public PLM_hybgen_poly
 
 !> PLM reconstruction following "hybgen", reproducing the OM4-era evaluation.
 !!
@@ -27,7 +27,6 @@ public PLM_hybgen_poly, testing
 !! - f()                    -> recon1d_plm_hybgen.f()
 !! - dfdx()                 -> recon1d_plm_hybgen.dfdx()
 !! - check_reconstruction() -> recon1d_plm_hybgen.check_reconstruction()
-!! - unit_tests()           -> recon1d_plm_hybgen.unit_tests()
 !! - destroy()              -> recon1d_plm_hybgen.destroy()
 !! - remap_to_sub_grid()    -> recon1d_type.remap_to_sub_grid()
 !! - init_parent()          -> recon1d_plm_hybgen.init()

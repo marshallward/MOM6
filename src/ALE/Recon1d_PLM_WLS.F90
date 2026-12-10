@@ -3,11 +3,16 @@ module Recon1d_PLM_WLS
 
 ! This file is part of MOM6. See LICENSE.md for the license.
 
-use Recon1d_type, only : Recon1d, testing
+use Recon1d_type, only : Recon1d
 
 implicit none ; private
 
-public PLM_WLS, testing
+public PLM_WLS
+
+! These are exposed only for the unit tests in config_src/drivers/unit_tests.
+#ifdef MOM6_UNIT_TEST
+public :: LS_error
+#endif
 
 !> PLM reconstruction using Weighted Least Squares constrained to conserve for central cell
 !!
@@ -19,7 +24,6 @@ public PLM_WLS, testing
 !! - dfdx()                    *locally defined
 !! - x()                    -> recon1d_type.x()
 !! - check_reconstruction()    *locally defined
-!! - unit_tests()              *locally defined
 !! - destroy()                 *locally defined
 !! - remap_to_sub_grid()    -> recon1d_type.remap_to_sub_grid()
 !! - init_parent()          -> init()
@@ -28,9 +32,16 @@ type, extends (Recon1d) :: PLM_WLS
 
   real, allocatable :: ul(:) !< Left edge value [A]
   real, allocatable :: ur(:) !< Right edge value [A]
+#ifdef MOM6_UNIT_TEST
+  ! Exposed only for the unit tests in config_src/drivers/unit_tests.
+  real, allocatable :: slp(:) !< Difference across cell, ur - ul [A].
+                              !! This is redundant with ul and ur and not used
+                              !! in any evaluations, but is needed for testing.
+#else
   real, allocatable, private :: slp(:) !< Difference across cell, ur - ul [A].
                               !! This is redundant with ul and ur and not used
                               !! in any evaluations, but is needed for testing.
+#endif
 
 contains
   !> Implementation of the PLM_WLS initialization
@@ -47,8 +58,6 @@ contains
   procedure :: destroy => destroy
   !> Implementation of check reconstruction for the PLM_WLS reconstruction
   procedure :: check_reconstruction => check_reconstruction
-  !> Implementation of unit tests for the PLM_WLS reconstruction
-  procedure :: unit_tests => unit_tests
 
   !> Duplicate interface to init()
   procedure :: init_parent => init
@@ -296,105 +305,6 @@ real function LS_error(this, k, h, u)
   LS_error = h_c * ( ( hx2l + hx2r ) * ( this%slp(k) - slp ) )**2
   LS_error = LS_error / ( hc0 * ( hx2l + hx2r ) )
 end function LS_error
-
-!> Runs PLM_WLS reconstruction unit tests and returns True for any fails, False otherwise
-logical function unit_tests(this, verbose, stdout, stderr)
-  class(PLM_WLS), intent(inout) :: this    !< This reconstruction
-  logical,        intent(in)    :: verbose !< True, if verbose
-  integer,        intent(in)    :: stdout  !< I/O channel for stdout
-  integer,        intent(in)    :: stderr  !< I/O channel for stderr
-  ! Local variables
-  real, allocatable :: ul(:), ur(:), um(:) ! test values [A]
-  real, allocatable :: ull(:), urr(:) ! test values [A]
-  type(testing) :: test ! convenience functions
-  integer :: k
-
-  call test%set( stdout=stdout ) ! Sets the stdout channel in test
-  call test%set( stderr=stderr ) ! Sets the stderr channel in test
-  call test%set( verbose=verbose ) ! Sets the verbosity flag in test
-
-  call this%init(3, h_neglect=1.e-20)
-  call test%test( this%n /= 3, "Setting number of levels")
-  allocate( um(3), ul(3), ur(3), ull(3), urr(3) )
-
-  call this%reconstruct( (/1.,1.,1./), (/-1.,0.,2./) )
-  call test%real_arr(3, this%slp, (/1.,1.5,2./), "(1,1,1)(-1,0,2) slope")
-
-  do k = 1, 3
-    um(k) = LS_error(this, k, (/1.,1.,1./), (/-1.,0.,2./) )
-  enddo
-  call test%real_arr(3, um, (/0.,0.,0./), "(1,1,1)(-1,0,2) LS' rel error")
-
-  call this%reconstruct( (/0.,1.,1./), (/-1.,0.,2./) )
-  call test%real_arr(3, this%slp, (/0.,2.,2./), "(0,1,1)(-1,0,2) slope")
-
-  do k = 1, 3
-    um(k) = LS_error(this, k, (/0.,1.,1./), (/-1.,0.,2./) )
-  enddo
-  call test%real_arr(3, um, (/0.,0.,0./), "(0,1,1)(-1,0,2) LS' rel error")
-
-  call this%reconstruct( (/1.,1.,1./), (/-2.,0.,1./) )
-  call test%real_arr(3, this%slp, (/2.,1.5,1./), "(1,1,1)(-2,0,1) slope")
-
-  call this%reconstruct( (/1.,1.,0./), (/-2.,0.,1./) )
-  call test%real_arr(3, this%slp, (/2.,2.,0./), "(1,1,0)(-2,0,1) slope")
-
-  call this%destroy()
-  call this%init(3) ! Reset to defaults
-
-  ! Straight line data on uniform grid
-  call this%reconstruct( (/2.,2.,2./), (/1.,3.,5./) )
-  call test%real_arr(3, this%u_mean, (/1.,3.,5./), "Straight line data")
-
-  do k = 1, 3
-    ul(k) = this%f(k, 0.)
-    um(k) = this%f(k, 0.5)
-    ur(k) = this%f(k, 1.)
-  enddo
-  call test%real_arr(3, ul, (/0.,2.,4./), "Evaluation on left edge")
-  call test%real_arr(3, um, (/1.,3.,5./), "Evaluation in center")
-  call test%real_arr(3, ur, (/2.,4.,6./), "Evaluation on right edge")
-
-  do k = 1, 3
-    ul(k) = this%dfdx(k, 0.)
-    um(k) = this%dfdx(k, 0.5)
-    ur(k) = this%dfdx(k, 1.)
-  enddo
-  call test%real_arr(3, ul, (/2.,2.,2./), "dfdx on left edge")
-  call test%real_arr(3, um, (/2.,2.,2./), "dfdx in center")
-  call test%real_arr(3, ur, (/2.,2.,2./), "dfdx on right edge")
-
-  do k = 1, 3
-    um(k) = LS_error(this, k, (/2.,2.,2./), (/1.,3.,5./) )
-  enddo
-  call test%real_arr(3, um, (/0.,0.,0./), "Rel error is 0")
-
-  do k = 1, 3
-    um(k) = this%average(k, 0.5, 0.75) ! Average from x=0.5 to 0.75 in each cell
-  enddo
-  call test%real_arr(3, um, (/1.25,3.25,5.25/), "Return interval average")
-
-  call test%real_scalar( this%x(1,0.), 0., 'f-1(1,0)=0')
-  call test%real_scalar( this%x(1,1.), 0.5, 'f-1(1,1)=0.5')
-  call test%real_scalar( this%x(1,3.), 1., 'f-1(1,3)=1')
-  call test%real_scalar( this%x(2,1.), 0., 'f-1(2,1)=0')
-  call test%real_scalar( this%x(2,3.), 0.5, 'f-1(2,3)=0.5')
-  call test%real_scalar( this%x(2,5.), 1., 'f-1(2,5)=1')
-  call test%real_scalar( this%x(3,3.), 0., 'f-1(3,3)=0')
-  call test%real_scalar( this%x(3,5.), 0.5, 'f-1(3,5)=0.5')
-  call test%real_scalar( this%x(3,7.), 1., 'f-1(3,7)=1')
-
-  call this%destroy()
-  deallocate( um, ul, ur, ull, urr )
-
-  allocate( um(4), ul(4), ur(4) )
-  call this%init(4)
-
-  deallocate( um, ul, ur )
-
-  unit_tests = test%summarize("PLM_WLS:unit_tests")
-
-end function unit_tests
 
 !> \namespace recon1d_plm_wls
 !!
