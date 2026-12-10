@@ -24,12 +24,11 @@ MAKEDEP_DIRS = @MAKEDEP_DIRS@
 ifneq ($(TESTDRIVE_BUILD),)
 FCFLAGS += -I$(TESTDRIVE_BUILD)/include
 LIBS += $(TESTDRIVE_BUILD)/libtest-drive.a
-test_MOM_string_functions.o MOM_string_functions_tests.o \
-test_MOM_array_transform.o MOM_array_transform_tests.o \
-test_numerical_testing_type.o numerical_testing_type_tests.o \
-test_MOM_ANN.o MOM_ANN_tests.o \
-test_MOM_mixedlayer_restrat.o MOM_mixed_layer_restrat_tests.o \
-MOM_testdrive_utils.o: $(TESTDRIVE_BUILD)/libtest-drive.a
+# The unit test drivers and suites use test-drive, so it must be built before they are compiled.
+TESTDRIVE_OBJS = $(patsubst %.F90,%.o,$(notdir $(wildcard \
+  @srcdir@/config_src/drivers/unit_tests/*.F90 \
+  @srcdir@/config_src/drivers/unit_tests/test_suites/*.F90)))
+$(TESTDRIVE_OBJS): $(TESTDRIVE_BUILD)/libtest-drive.a
 endif
 
 -include Makefile.dep

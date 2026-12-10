@@ -6,8 +6,8 @@
 module MOM_mixed_layer_restrat_tests
 
 use MOM_mixed_layer_restrat, only : mu, xi, rmean2ts
-use testdrive, only : check, error_type, new_unittest, unittest_type
-use MOM_testdrive_utils, only : collect_error
+use testdrive, only : error_type, new_unittest, unittest_type
+use MOM_testdrive_utils, only : check_real, collect_error
 
 implicit none ; private
 
@@ -30,25 +30,25 @@ subroutine test_mu(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
   type(error_type), allocatable :: err ! The result of a single check
 
-  call check(err, mu(3., 0.), 0., more="mu(3)=0", thr=0.)
+  call check_real(err, mu(3., 0.), 0., more="mu(3)=0", thr=0.)
   call collect_error(error, err)
-  call check(err, mu(0., 0.), 0., more="mu(0)=0", thr=0.)
+  call check_real(err, mu(0., 0.), 0., more="mu(0)=0", thr=0.)
   call collect_error(error, err)
-  call check(err, mu(-0.25, 0.), 0.7946428571428572, more="mu(-0.25)=0.7946...", thr=epsilon(1.))
+  call check_real(err, mu(-0.25, 0.), 0.7946428571428572, more="mu(-0.25)=0.7946...", thr=epsilon(1.))
   call collect_error(error, err)
-  call check(err, mu(-0.5, 0.), 1., more="mu(-0.5)=1", thr=0.)
+  call check_real(err, mu(-0.5, 0.), 1., more="mu(-0.5)=1", thr=0.)
   call collect_error(error, err)
-  call check(err, mu(-0.75, 0.), 0.7946428571428572, more="mu(-0.75)=0.7946...", thr=epsilon(1.))
+  call check_real(err, mu(-0.75, 0.), 0.7946428571428572, more="mu(-0.75)=0.7946...", thr=epsilon(1.))
   call collect_error(error, err)
-  call check(err, mu(-1., 0.), 0., more="mu(-1)=0", thr=0.)
+  call check_real(err, mu(-1., 0.), 0., more="mu(-1)=0", thr=0.)
   call collect_error(error, err)
-  call check(err, mu(-3., 0.), 0., more="mu(-3)=0", thr=0.)
+  call check_real(err, mu(-3., 0.), 0., more="mu(-3)=0", thr=0.)
   call collect_error(error, err)
-  call check(err, mu(-0.5, 0.5), 1., more="mu(-0.5,0.5)=1", thr=0.)
+  call check_real(err, mu(-0.5, 0.5), 1., more="mu(-0.5,0.5)=1", thr=0.)
   call collect_error(error, err)
-  call check(err, mu(-1., 0.5), 0.25, more="mu(-1,0.5)=0.25", thr=0.)
+  call check_real(err, mu(-1., 0.5), 0.25, more="mu(-1,0.5)=0.25", thr=0.)
   call collect_error(error, err)
-  call check(err, mu(-1.5, 0.5), 0., more="mu(-1.5,0.5)=0", thr=0.)
+  call check_real(err, mu(-1.5, 0.5), 0., more="mu(-1.5,0.5)=0", thr=0.)
   call collect_error(error, err)
 end subroutine test_mu
 
@@ -57,13 +57,13 @@ subroutine test_xi(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
   type(error_type), allocatable :: err ! The result of a single check
 
-  call check(err, xi(0., .false.), 0., more="xi(0)=0", thr=0.)
+  call check_real(err, xi(0., .false.), 0., more="xi(0)=0", thr=0.)
   call collect_error(error, err)
-  call check(err, xi(-0.75, .false.), 1., more="xi(-0.75)=1", thr=4.*epsilon(1.))
+  call check_real(err, xi(-0.75, .false.), 1., more="xi(-0.75)=1", thr=4.*epsilon(1.))
   call collect_error(error, err)
-  call check(err, xi(-3., .false.), 0., more="xi(-3)=0", thr=0.)
+  call check_real(err, xi(-3., .false.), 0., more="xi(-3)=0", thr=0.)
   call collect_error(error, err)
-  call check(err, xi(-0.75, .true.), 0., more="xi(-0.75,reach_bottom)=0", thr=0.)
+  call check_real(err, xi(-0.75, .true.), 0., more="xi(-0.75,reach_bottom)=0", thr=0.)
   call collect_error(error, err)
 end subroutine test_xi
 
@@ -72,13 +72,13 @@ subroutine test_rmean2ts(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
   type(error_type), allocatable :: err ! The result of a single check
 
-  call check(err, rmean2ts(3., 2., 0., 0., 3.), 3., more="rmean2ts(3,2,0,0,3)=3", thr=0.)
+  call check_real(err, rmean2ts(3., 2., 0., 0., 3.), 3., more="rmean2ts(3,2,0,0,3)=3", thr=0.)
   call collect_error(error, err)
-  call check(err, rmean2ts(1., 2., 0., 0., 3.), 1., more="rmean2ts(1,2,0,0,3)=1", thr=0.)
+  call check_real(err, rmean2ts(1., 2., 0., 0., 3.), 1., more="rmean2ts(1,2,0,0,3)=1", thr=0.)
   call collect_error(error, err)
-  call check(err, rmean2ts(4., 0., 3., 0., 1.), 1., more="rmean2ts(4,0,3,0,1)=1", thr=0.)
+  call check_real(err, rmean2ts(4., 0., 3., 0., 1.), 1., more="rmean2ts(4,0,3,0,1)=1", thr=0.)
   call collect_error(error, err)
-  call check(err, rmean2ts(0., 4., 0., 3., 1.), 3., more="rmean2ts(0,4,0,3,1)=3", thr=0.)
+  call check_real(err, rmean2ts(0., 4., 0., 3., 1.), 3., more="rmean2ts(0,4,0,3,1)=3", thr=0.)
   call collect_error(error, err)
 end subroutine test_rmean2ts
 

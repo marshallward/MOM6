@@ -6,12 +6,13 @@
 module MOM_testdrive_utils
 
 use, intrinsic :: iso_fortran_env, only : error_unit, output_unit
-use testdrive, only : collect_interface, error_type, get_argument, run_selected, run_testsuite
-use testdrive, only : unittest_type
+use, intrinsic :: ieee_arithmetic, only : ieee_is_nan
+use testdrive, only : check, collect_interface, error_type, get_argument, run_selected, run_testsuite
+use testdrive, only : test_failed, to_string, unittest_type
 
 implicit none ; private
 
-public :: collect_error, run_unit_test_driver
+public :: collect_error, run_unit_test_driver, check_real, check_real_array
 
 contains
 
@@ -76,5 +77,62 @@ subroutine collect_error(error, check_error)
   check_error%stat = passed%stat
   deallocate(check_error)
 end subroutine collect_error
+
+!> Check that a real value matches the expected value to within a tolerance.
+!!
+!! Unlike the check() from test-drive, this fails if the value being tested is a NaN, whereas
+!! test-drive's comparison of a NaN against a threshold never fails.
+subroutine check_real(error, actual, expected, more, thr, rel)
+  type(error_type), allocatable, intent(out) :: error !< Failure, if any
+  real,                       intent(in)  :: actual   !< The value being tested [A]
+  real,                       intent(in)  :: expected !< The expected value [A]
+  character(len=*), optional, intent(in)  :: more     !< Context added to any failure message
+  real,             optional, intent(in)  :: thr      !< The tolerance for differences, by default
+                                                      !! epsilon of the expected value [A] or
+                                                      !! [nondim] if rel is true
+  logical,          optional, intent(in)  :: rel      !< If true, thr is a relative tolerance
+
+  if (ieee_is_nan(actual)) then
+    call test_failed(error, "NaN found where a real value was expected", &
+                     "expected "//to_string(expected), more)
+    return
+  endif
+  call check(error, actual, expected, more=more, thr=thr, rel=rel)
+end subroutine check_real
+
+!> Check that every element of a real array matches the expected values to within an absolute
+!! tolerance.  Any NaN in the tested array is a failure.  The failure message gives the number of
+!! mismatched elements and the values at the first of them.
+subroutine check_real_array(error, actual, expected, more, thr)
+  type(error_type), allocatable, intent(out) :: error   !< Failure, if any
+  real,                       intent(in)  :: actual(:)   !< The values being tested [A]
+  real,                       intent(in)  :: expected(:) !< The expected values [A]
+  character(len=*), optional, intent(in)  :: more       !< Context added to any failure message
+  real,             optional, intent(in)  :: thr        !< The absolute tolerance for differences,
+                                                        !! by default 0 [A]
+  ! Local variables
+  real :: tol ! The tolerance for differences [A]
+  integer :: n, n_bad, first_bad ! An index, the number of mismatches, and the first mismatch
+
+  if (size(actual) /= size(expected)) then
+    call test_failed(error, "Array size mismatch", "expected "//to_string(size(expected))// &
+                     " elements but got "//to_string(size(actual)), more)
+    return
+  endif
+
+  tol = 0.0 ; if (present(thr)) tol = thr
+  n_bad = 0 ; first_bad = 0
+  do n = 1, size(actual)
+    if (ieee_is_nan(actual(n)) .or. (abs(actual(n) - expected(n)) > tol)) then
+      n_bad = n_bad + 1
+      if (first_bad == 0) first_bad = n
+    endif
+  enddo
+
+  if (n_bad > 0) call test_failed(error, "Real array mismatch", &
+      to_string(n_bad)//" of "//to_string(size(actual))//" elements differ; the first is element "// &
+      to_string(first_bad)//", expected "//to_string(expected(first_bad))//" but got "// &
+      to_string(actual(first_bad)), more)
+end subroutine check_real_array
 
 end module MOM_testdrive_utils
