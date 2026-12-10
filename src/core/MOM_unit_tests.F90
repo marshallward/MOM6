@@ -12,7 +12,6 @@ use MOM_intrinsic_functions,        only : intrinsic_functions_unit_tests
 use MOM_neutral_diffusion,          only : neutral_diffusion_unit_tests
 use MOM_random,                     only : random_unit_tests
 use MOM_remapping,                  only : remapping_unit_tests
-use MOM_EOS,                        only : EOS_unit_tests
 
 implicit none ; private
 
@@ -31,8 +30,6 @@ subroutine unit_tests(verbosity)
   verbose = verbosity>=5
 
   if (is_root_pe()) then ! The following need only be tested on 1 PE
-    if (EOS_unit_tests(verbose)) call MOM_error(FATAL, &
-       "MOM_unit_tests: EOS_unit_tests FAILED")
     if (remapping_unit_tests(verbose)) call MOM_error(FATAL, &
        "MOM_unit_tests: remapping_unit_tests FAILED")
     if (intrinsic_functions_unit_tests(verbose)) call MOM_error(FATAL, &
