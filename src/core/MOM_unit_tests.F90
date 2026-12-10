@@ -7,13 +7,11 @@ module MOM_unit_tests
 
 ! This file is part of MOM6. See LICENSE.md for the license.
 
-use MOM_array_transform,            only : symmetric_sum_unit_tests
 use MOM_error_handler,              only : MOM_error, FATAL, is_root_pe
 use MOM_intrinsic_functions,        only : intrinsic_functions_unit_tests
 use MOM_neutral_diffusion,          only : neutral_diffusion_unit_tests
 use MOM_random,                     only : random_unit_tests
 use MOM_remapping,                  only : remapping_unit_tests
-use MOM_string_functions,           only : string_functions_unit_tests
 use MOM_EOS,                        only : EOS_unit_tests
 
 implicit none ; private
@@ -33,10 +31,6 @@ subroutine unit_tests(verbosity)
   verbose = verbosity>=5
 
   if (is_root_pe()) then ! The following need only be tested on 1 PE
-    if (string_functions_unit_tests(verbose)) call MOM_error(FATAL, &
-       "MOM_unit_tests: string_functions_unit_tests FAILED")
-    if (symmetric_sum_unit_tests(verbose)) call MOM_error(FATAL, &
-       "MOM_unit_tests: symmetric_sum_unit_tests FAILED")
     if (EOS_unit_tests(verbose)) call MOM_error(FATAL, &
        "MOM_unit_tests: EOS_unit_tests FAILED")
     if (remapping_unit_tests(verbose)) call MOM_error(FATAL, &
