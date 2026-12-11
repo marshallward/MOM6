@@ -32,13 +32,24 @@ implicit none ; private
 public energetic_PBL, energetic_PBL_init, energetic_PBL_end
 public energetic_PBL_get_MLD
 
+! These are exposed only for the unit tests in config_src/drivers/unit_tests.
+#ifdef MOM6_UNIT_TEST
+public :: find_mstar, find_PE_chg, find_Kd_from_PE_chg, exp_decay_TKE_adjust, ePBL_column
+public :: Use_Fixed_mstar, mstar_from_Ekman, mstar_from_RH18, No_Langmuir, Langmuir_rescale, Langmuir_add
+public :: wT_from_cRoot_TKE, wT_from_RH18
+#endif
+
 ! A note on unit descriptions in comments: MOM6 uses units that can be rescaled for dimensional
 ! consistency testing. These are noted in comments with units like Z, H, L, and T, along with
 ! their mks counterparts with notation like "a velocity [Z T-1 ~> m s-1]".  If the units
 ! vary with the Boussinesq approximation, the Boussinesq variant is given first.
 
 !> This control structure holds parameters for the MOM_energetic_PBL module
+#ifdef MOM6_UNIT_TEST
+type, public :: energetic_PBL_CS ! The components are exposed only for the unit tests in config_src/drivers/unit_tests.
+#else
 type, public :: energetic_PBL_CS ; private
+#endif
   logical :: initialized = .false. !< True if this control structure has been initialized.
 
   !/ Constants
@@ -306,7 +317,11 @@ character*(20), parameter :: ADDITIVE_STRING = "ADDITIVE"
 logical :: report_avg_its = .false.  !< Report the average number of ePBL iterations for debugging.
 
 !> A type for conveniently passing around ePBL diagnostics for a column.
+#ifdef MOM6_UNIT_TEST
+type, public :: ePBL_column_diags ! The components are exposed only for the unit tests in config_src/drivers/unit_tests.
+#else
 type, public :: ePBL_column_diags ; private
+#endif
   !>@{ Local column copies of energy change diagnostics, all in [R Z3 T-3 ~> W m-2].
   real :: dTKE_conv, dTKE_forcing, dTKE_wind, dTKE_mixing ! Local column diagnostics [R Z3 T-3 ~> W m-2]
   real :: dTKE_MKE, dTKE_mech_decay, dTKE_conv_decay      ! Local column diagnostics [R Z3 T-3 ~> W m-2]
