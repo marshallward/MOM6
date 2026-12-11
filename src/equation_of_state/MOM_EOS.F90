@@ -62,6 +62,7 @@ public get_EOS_name
 #ifdef MOM6_UNIT_TEST
 ! These are exposed only for the unit tests in config_src/drivers/unit_tests.
 public TFREEZE_LINEAR, TFREEZE_MILLERO, TFREEZE_TEOS10, TFREEZE_TEOSPOLY
+public EOS_set_test_options
 #endif
 
 ! A note on unit descriptions in comments: MOM6 uses units that can be rescaled for dimensional
@@ -1785,6 +1786,32 @@ subroutine EOS_manual_init(EOS, form_of_EOS, form_of_TFreeze, EOS_quadrature, Co
   if (present(dTFr_dp        ))  EOS%dTFr_dp         = dTFr_dp
 
 end subroutine EOS_manual_init
+
+#ifdef MOM6_UNIT_TEST
+!> Set the dimensional rescaling factors and the thermodynamic variable flags of an equation of state
+!! structure, which EOS_manual_init does not do.  This is exposed only for the unit tests.
+subroutine EOS_set_test_options(EOS, RL2_T2_to_Pa, S_to_ppt, degC_to_C, use_conT_absS, &
+                                TFreeze_S_is_pracS, TFreeze_T_is_potT)
+  type(EOS_type), intent(inout) :: EOS !< Equation of state structure
+  real,    optional, intent(in) :: RL2_T2_to_Pa !< Convert pressures from R L2 T-2 to Pa [Pa T2 R-1 L-2 ~> 1]
+  real,    optional, intent(in) :: S_to_ppt !< Convert salinity from S to ppt [ppt S-1 ~> 1]
+  real,    optional, intent(in) :: degC_to_C !< Convert temperature from degC to C [C degC-1 ~> 1]
+  logical, optional, intent(in) :: use_conT_absS !< True if the model uses conservative temperature
+                                       !! and absolute salinity
+  logical, optional, intent(in) :: TFreeze_S_is_pracS !< True if the freezing point expression uses
+                                       !! practical salinity
+  logical, optional, intent(in) :: TFreeze_T_is_potT !< True if the freezing point expression
+                                       !! yields a potential temperature
+
+  if (present(RL2_T2_to_Pa)) EOS%RL2_T2_to_Pa = RL2_T2_to_Pa
+  if (present(S_to_ppt)) then ; EOS%S_to_ppt = S_to_ppt ; EOS%ppt_to_S = 1.0 / S_to_ppt ; endif
+  if (present(degC_to_C)) then ; EOS%degC_to_C = degC_to_C ; EOS%C_to_degC = 1.0 / degC_to_C ; endif
+  if (present(use_conT_absS)) EOS%use_conT_absS = use_conT_absS
+  if (present(TFreeze_S_is_pracS)) EOS%TFreeze_S_is_pracS = TFreeze_S_is_pracS
+  if (present(TFreeze_T_is_potT)) EOS%TFreeze_T_is_potT = TFreeze_T_is_potT
+
+end subroutine EOS_set_test_options
+#endif
 
 ! !> Set equation of state structure (EOS) to linear with given coefficients
 ! !!
