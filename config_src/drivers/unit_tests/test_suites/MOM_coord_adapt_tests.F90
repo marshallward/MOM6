@@ -25,8 +25,8 @@ use MOM_EOS, only : EOS_type, EOS_manual_init, EOS_LINEAR
 use MOM_unit_scaling, only : unit_scale_type, unit_no_scaling_init
 use MOM_variables, only : ocean_grid_type, thermo_var_ptrs
 use MOM_verticalGrid, only : verticalGrid_type
-use testdrive, only : check, error_type, new_unittest, unittest_type
-use MOM_testdrive_utils, only : check_real, check_real_array, collect_error
+use testdrive, only : error_type, new_unittest, unittest_type
+use MOM_testdrive_utils, only : check, check_real, check_real_array
 use, intrinsic :: ieee_arithmetic, only : ieee_is_finite
 
 implicit none ; private
@@ -165,53 +165,45 @@ end function ordered_and_finite
 !> Check the defaults set by init_coord_adapt, including rescaling, and its cleanup.
 subroutine test_init_defaults(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(adapt_CS), pointer :: CS => null() ! The control structure
   real :: res(3) ! The nominal resolution [m]
 
   res = (/ 5.0, 10.0, 20.0 /)
   call init_coord_adapt(CS, 3, res, 2.0, 3.0)
-  call check(err, associated(CS), more="CS is associated after init") ; call collect_error(error, err)
-  call check(err, CS%nk, 3, more="nk") ; call collect_error(error, err)
-  call check_real_array(err, CS%coordinateResolution, res, more="coordinateResolution is copied", thr=0.0)
-  call collect_error(error, err)
-  call check_real(err, CS%adaptTimeRatio, 0.1, more="adaptTimeRatio default", thr=0.0) ; call collect_error(error, err)
-  call check_real(err, CS%adaptAlpha, 1.0, more="adaptAlpha default", thr=0.0) ; call collect_error(error, err)
-  call check_real(err, CS%adaptZoom, 400.0, more="adaptZoom default is 200 m times m_to_H", thr=0.0)
-  call collect_error(error, err)
-  call check_real(err, CS%adaptZoomCoeff, 0.0, more="adaptZoomCoeff default", thr=0.0) ; call collect_error(error, err)
-  call check_real(err, CS%adaptBuoyCoeff, 0.0, more="adaptBuoyCoeff default", thr=0.0) ; call collect_error(error, err)
-  call check_real(err, CS%adaptDrho0, 1.5, more="adaptDrho0 default is 0.5 kg m-3 times kg_m3_to_R", thr=0.0)
-  call collect_error(error, err)
-  call check(err, CS%adaptDoMin, .false., more="adaptDoMin default") ; call collect_error(error, err)
+  call check(error, associated(CS), more="CS is associated after init")
+  call check(error, CS%nk, 3, more="nk")
+  call check_real_array(error, CS%coordinateResolution, res, more="coordinateResolution is copied", thr=0.0)
+  call check_real(error, CS%adaptTimeRatio, 0.1, more="adaptTimeRatio default", thr=0.0)
+  call check_real(error, CS%adaptAlpha, 1.0, more="adaptAlpha default", thr=0.0)
+  call check_real(error, CS%adaptZoom, 400.0, more="adaptZoom default is 200 m times m_to_H", thr=0.0)
+  call check_real(error, CS%adaptZoomCoeff, 0.0, more="adaptZoomCoeff default", thr=0.0)
+  call check_real(error, CS%adaptBuoyCoeff, 0.0, more="adaptBuoyCoeff default", thr=0.0)
+  call check_real(error, CS%adaptDrho0, 1.5, more="adaptDrho0 default is 0.5 kg m-3 times kg_m3_to_R", thr=0.0)
+  call check(error, CS%adaptDoMin, .false., more="adaptDoMin default")
   call end_coord_adapt(CS)
-  call check(err, associated(CS), .false., more="CS is not associated after end_coord_adapt")
-  call collect_error(error, err)
+  call check(error, associated(CS), .false., more="CS is not associated after end_coord_adapt")
 end subroutine test_init_defaults
 
 !> Check that set_adapt_params changes only the parameters that are present.
 subroutine test_set_params(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(adapt_CS), pointer :: CS => null() ! The control structure
 
   call init_coord_adapt(CS, 2, (/ 1.0, 1.0 /), 1.0, 1.0)
   call set_adapt_params(CS, adaptTimeRatio=0.7, adaptZoomCoeff=0.3, adaptDoMin=.true.)
-  call check_real(err, CS%adaptTimeRatio, 0.7, more="adaptTimeRatio set", thr=0.0) ; call collect_error(error, err)
-  call check_real(err, CS%adaptZoomCoeff, 0.3, more="adaptZoomCoeff set", thr=0.0) ; call collect_error(error, err)
-  call check(err, CS%adaptDoMin, .true., more="adaptDoMin set") ; call collect_error(error, err)
-  call check_real(err, CS%adaptAlpha, 1.0, more="adaptAlpha unchanged", thr=0.0) ; call collect_error(error, err)
-  call check_real(err, CS%adaptZoom, 200.0, more="adaptZoom unchanged", thr=0.0) ; call collect_error(error, err)
-  call check_real(err, CS%adaptBuoyCoeff, 0.0, more="adaptBuoyCoeff unchanged", thr=0.0)
-  call collect_error(error, err)
-  call check_real(err, CS%adaptDrho0, 0.5, more="adaptDrho0 unchanged", thr=0.0) ; call collect_error(error, err)
+  call check_real(error, CS%adaptTimeRatio, 0.7, more="adaptTimeRatio set", thr=0.0)
+  call check_real(error, CS%adaptZoomCoeff, 0.3, more="adaptZoomCoeff set", thr=0.0)
+  call check(error, CS%adaptDoMin, .true., more="adaptDoMin set")
+  call check_real(error, CS%adaptAlpha, 1.0, more="adaptAlpha unchanged", thr=0.0)
+  call check_real(error, CS%adaptZoom, 200.0, more="adaptZoom unchanged", thr=0.0)
+  call check_real(error, CS%adaptBuoyCoeff, 0.0, more="adaptBuoyCoeff unchanged", thr=0.0)
+  call check_real(error, CS%adaptDrho0, 0.5, more="adaptDrho0 unchanged", thr=0.0)
   call set_adapt_params(CS, adaptAlpha=2.0, adaptZoom=50.0, adaptBuoyCoeff=0.25, adaptDrho0=3.0)
-  call check_real(err, CS%adaptAlpha, 2.0, more="adaptAlpha set", thr=0.0) ; call collect_error(error, err)
-  call check_real(err, CS%adaptZoom, 50.0, more="adaptZoom set", thr=0.0) ; call collect_error(error, err)
-  call check_real(err, CS%adaptBuoyCoeff, 0.25, more="adaptBuoyCoeff set", thr=0.0) ; call collect_error(error, err)
-  call check_real(err, CS%adaptDrho0, 3.0, more="adaptDrho0 set", thr=0.0) ; call collect_error(error, err)
-  call check_real(err, CS%adaptTimeRatio, 0.7, more="adaptTimeRatio still set", thr=0.0)
-  call collect_error(error, err)
+  call check_real(error, CS%adaptAlpha, 2.0, more="adaptAlpha set", thr=0.0)
+  call check_real(error, CS%adaptZoom, 50.0, more="adaptZoom set", thr=0.0)
+  call check_real(error, CS%adaptBuoyCoeff, 0.25, more="adaptBuoyCoeff set", thr=0.0)
+  call check_real(error, CS%adaptDrho0, 3.0, more="adaptDrho0 set", thr=0.0)
+  call check_real(error, CS%adaptTimeRatio, 0.7, more="adaptTimeRatio still set", thr=0.0)
   call end_coord_adapt(CS)
 end subroutine test_set_params
 
@@ -219,7 +211,6 @@ end subroutine test_set_params
 !! be unchanged, whatever the smoothing strength.
 subroutine test_uniform_unchanged(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(fixture) :: fx ! The test columns
   type(adapt_CS), pointer :: CS => null() ! The control structure
   real :: zNext(5) ! The new interface depths [m]
@@ -227,12 +218,10 @@ subroutine test_uniform_unchanged(error)
   call setup(fx, (/ 25.0, 25.0, 25.0, 25.0 /), (/ 10.0, 10.0, 10.0, 10.0 /), (/ 35.0, 35.0, 35.0, 35.0 /))
   CS => make_CS(4, 0.1, 1.0)
   call rebuild(fx, CS, zNext)
-  call check_real_array(err, zNext, (/ 0.0, 25.0, 50.0, 75.0, 100.0 /), more="default smoothing", thr=tol)
-  call collect_error(error, err)
+  call check_real_array(error, zNext, (/ 0.0, 25.0, 50.0, 75.0, 100.0 /), more="default smoothing", thr=tol)
   call set_adapt_params(CS, adaptTimeRatio=50.0)
   call rebuild(fx, CS, zNext)
-  call check_real_array(err, zNext, (/ 0.0, 25.0, 50.0, 75.0, 100.0 /), more="strong smoothing", thr=tol)
-  call collect_error(error, err)
+  call check_real_array(error, zNext, (/ 0.0, 25.0, 50.0, 75.0, 100.0 /), more="strong smoothing", thr=tol)
   call end_coord_adapt(CS) ; call teardown(fx)
 end subroutine test_uniform_unchanged
 
@@ -240,7 +229,6 @@ end subroutine test_uniform_unchanged
 !! non-uniform grid and with horizontal density variations.
 subroutine test_identity(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(fixture) :: fx ! The test columns
   type(adapt_CS), pointer :: CS => null() ! The control structure
   real :: zNext(4) ! The new interface depths [m]
@@ -249,8 +237,7 @@ subroutine test_identity(error)
   fx%tInt(1,2,2:3) = fx%tInt(1,2,2:3) - 2.0 ; fx%tInt(2,3,2:3) = fx%tInt(2,3,2:3) + 3.0
   CS => make_CS(3, 0.0, 0.0)
   call rebuild(fx, CS, zNext)
-  call check_real_array(err, zNext, (/ 0.0, 10.0, 60.0, 100.0 /), more="alpha=0 and ratio=0", thr=0.0)
-  call collect_error(error, err)
+  call check_real_array(error, zNext, (/ 0.0, 10.0, 60.0, 100.0 /), more="alpha=0 and ratio=0", thr=0.0)
   call end_coord_adapt(CS) ; call teardown(fx)
 end subroutine test_identity
 
@@ -258,7 +245,6 @@ end subroutine test_identity
 !! the smoothing gives z = (z0 + k D) / (1 + 2 k) for a column of depth D.
 subroutine test_smoothing_nz2(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(fixture) :: fx ! The test columns
   type(adapt_CS), pointer :: CS => null() ! The control structure
   real :: zNext(3) ! The new interface depths [m]
@@ -268,10 +254,9 @@ subroutine test_smoothing_nz2(error)
   CS => make_CS(2, 0.1, 1.0)
   k = 0.1 * 2.0**2
   call rebuild(fx, CS, zNext)
-  call check_real(err, zNext(2), (30.0 + k * 100.0) / (1.0 + 2.0 * k), more="interior interface", thr=tol)
-  call collect_error(error, err)
-  call check_real(err, zNext(1), 0.0, more="surface", thr=0.0) ; call collect_error(error, err)
-  call check_real(err, zNext(3), 100.0, more="bottom", thr=0.0) ; call collect_error(error, err)
+  call check_real(error, zNext(2), (30.0 + k * 100.0) / (1.0 + 2.0 * k), more="interior interface", thr=tol)
+  call check_real(error, zNext(1), 0.0, more="surface", thr=0.0)
+  call check_real(error, zNext(3), 100.0, more="bottom", thr=0.0)
   call end_coord_adapt(CS) ; call teardown(fx)
 end subroutine test_smoothing_nz2
 
@@ -279,7 +264,6 @@ end subroutine test_smoothing_nz2
 !! Cramer's rule.
 subroutine test_smoothing_nz3(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(fixture) :: fx ! The test columns
   type(adapt_CS), pointer :: CS => null() ! The control structure
   real :: zNext(4) ! The new interface depths [m]
@@ -291,11 +275,9 @@ subroutine test_smoothing_nz3(error)
   det = (1.0 + 2.0 * k)**2 - k**2
   r2 = 10.0 ; r3 = 60.0 + k * 100.0
   call rebuild(fx, CS, zNext)
-  call check_real(err, zNext(2), (((1.0 + 2.0*k) * r2) + (k * r3)) / det, more="interface 2", thr=tol)
-  call collect_error(error, err)
-  call check_real(err, zNext(3), (((1.0 + 2.0*k) * r3) + (k * r2)) / det, more="interface 3", thr=tol)
-  call collect_error(error, err)
-  call check(err, ordered_and_finite(zNext), .true., more="ordered") ; call collect_error(error, err)
+  call check_real(error, zNext(2), (((1.0 + 2.0*k) * r2) + (k * r3)) / det, more="interface 2", thr=tol)
+  call check_real(error, zNext(3), (((1.0 + 2.0*k) * r3) + (k * r2)) / det, more="interface 3", thr=tol)
+  call check(error, ordered_and_finite(zNext), .true., more="ordered")
   call end_coord_adapt(CS) ; call teardown(fx)
 end subroutine test_smoothing_nz3
 
@@ -303,7 +285,6 @@ end subroutine test_smoothing_nz3
 !! 1/k.
 subroutine test_strong_smoothing(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(fixture) :: fx ! The test columns
   type(adapt_CS), pointer :: CS => null() ! The control structure
   real :: zNext(5) ! The new interface depths [m]
@@ -312,8 +293,7 @@ subroutine test_strong_smoothing(error)
   CS => make_CS(4, 1.0e8, 1.0)
   call rebuild(fx, CS, zNext)
   ! The deviation from uniform spacing is of order z0 / k = 100 / 1.6e9, so 1e-6 is a generous bound.
-  call check_real_array(err, zNext, (/ 0.0, 25.0, 50.0, 75.0, 100.0 /), more="strongly smoothed", thr=1.0e-6)
-  call collect_error(error, err)
+  call check_real_array(error, zNext, (/ 0.0, 25.0, 50.0, 75.0, 100.0 /), more="strongly smoothed", thr=1.0e-6)
   call end_coord_adapt(CS) ; call teardown(fx)
 end subroutine test_strong_smoothing
 
@@ -321,7 +301,6 @@ end subroutine test_strong_smoothing
 !! zmid is the layer's mid-depth before smoothing, so it is larger near the surface.
 subroutine test_zoom_coeff(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(fixture) :: fx ! The test columns
   type(adapt_CS), pointer :: CS => null() ! The control structure
   real :: zNext(3) ! The new interface depths [m]
@@ -335,9 +314,8 @@ subroutine test_zoom_coeff(error)
   k1 = (0.1 * 4.0 * 100.0) / (20.0 + 0.5 * (0.0 + z0))
   k2 = (0.1 * 4.0 * 100.0) / (20.0 + 0.5 * (z0 + 100.0))
   call rebuild(fx, CS, zNext)
-  call check(err, k1 > k2, .true., more="the surface layer is smoothed more strongly") ; call collect_error(error, err)
-  call check_real(err, zNext(2), (z0 + k2 * 100.0) / (1.0 + k1 + k2), more="interior interface", thr=tol)
-  call collect_error(error, err)
+  call check(error, k1 > k2, .true., more="the surface layer is smoothed more strongly")
+  call check_real(error, zNext(2), (z0 + k2 * 100.0) / (1.0 + k1 + k2), more="interior interface", thr=tol)
   call end_coord_adapt(CS) ; call teardown(fx)
 end subroutine test_zoom_coeff
 
@@ -345,7 +323,6 @@ end subroutine test_zoom_coeff
 !! interface is pushed deeper by 0.5 * alpha * del2sigma, here 0.5 * 0.2 = 0.1 m.
 subroutine test_curvature_deeper(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(fixture) :: fx ! The test columns
   type(adapt_CS), pointer :: CS => null() ! The control structure
   real :: zNext(4) ! The new interface depths [m]
@@ -354,15 +331,13 @@ subroutine test_curvature_deeper(error)
   fx%tInt(1,2,2) = fx%tInt(2,2,2) - 1.0 ! The neighbor is colder, so denser, by 0.2 kg m-3
   CS => make_CS(3, 0.0, 1.0)
   call rebuild(fx, CS, zNext)
-  call check_real_array(err, zNext, (/ 0.0, 60.1, 160.0, 300.0 /), more="deeper by 0.1 m", thr=tol)
-  call collect_error(error, err)
+  call check_real_array(error, zNext, (/ 0.0, 60.1, 160.0, 300.0 /), more="deeper by 0.1 m", thr=tol)
   call end_coord_adapt(CS) ; call teardown(fx)
 end subroutine test_curvature_deeper
 
 !> If the density at an interface is denser than at its neighbors the interface moves up.
 subroutine test_curvature_shallower(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(fixture) :: fx ! The test columns
   type(adapt_CS), pointer :: CS => null() ! The control structure
   real :: zNext(4) ! The new interface depths [m]
@@ -371,8 +346,7 @@ subroutine test_curvature_shallower(error)
   fx%tInt(1,2,3) = fx%tInt(2,2,3) + 1.0 ! The neighbor is warmer, so lighter, by 0.2 kg m-3
   CS => make_CS(3, 0.0, 1.0)
   call rebuild(fx, CS, zNext)
-  call check_real_array(err, zNext, (/ 0.0, 60.0, 159.9, 300.0 /), more="shallower by 0.1 m", thr=tol)
-  call collect_error(error, err)
+  call check_real_array(error, zNext, (/ 0.0, 60.0, 159.9, 300.0 /), more="shallower by 0.1 m", thr=tol)
   call end_coord_adapt(CS) ; call teardown(fx)
 end subroutine test_curvature_shallower
 
@@ -381,7 +355,6 @@ end subroutine test_curvature_shallower
 !! anomalies add.
 subroutine test_curvature_salinity(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(fixture) :: fx ! The test columns
   type(adapt_CS), pointer :: CS => null() ! The control structure
   real :: zNext(4) ! The new interface depths [m]
@@ -390,17 +363,16 @@ subroutine test_curvature_salinity(error)
   CS => make_CS(3, 0.0, 1.0)
   fx%sInt(1,2,2) = fx%sInt(2,2,2) - 0.5 ! The neighbor is fresher, so lighter, by 0.4 kg m-3
   call rebuild(fx, CS, zNext)
-  call check_real(err, zNext(2), 60.0 - 0.2, more="salinity only", thr=tol) ; call collect_error(error, err)
+  call check_real(error, zNext(2), 60.0 - 0.2, more="salinity only", thr=tol)
   fx%tInt(1,2,2) = fx%tInt(2,2,2) - 1.0 ! The neighbor is also colder, so denser, by 0.2 kg m-3
   call rebuild(fx, CS, zNext)
-  call check_real(err, zNext(2), 60.0 - 0.1, more="salinity and temperature", thr=tol) ; call collect_error(error, err)
+  call check_real(error, zNext(2), 60.0 - 0.1, more="salinity and temperature", thr=tol)
   call end_coord_adapt(CS) ; call teardown(fx)
 end subroutine test_curvature_salinity
 
 !> The displacement is proportional to adaptAlpha while it is below the limit.
 subroutine test_alpha_scaling(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(fixture) :: fx ! The test columns
   type(adapt_CS), pointer :: CS => null() ! The control structure
   real :: zNext(4) ! The new interface depths [m]
@@ -409,10 +381,10 @@ subroutine test_alpha_scaling(error)
   fx%tInt(1,2,2) = fx%tInt(2,2,2) - 1.0
   CS => make_CS(3, 0.0, 0.5)
   call rebuild(fx, CS, zNext)
-  call check_real(err, zNext(2), 60.05, more="alpha=0.5", thr=tol) ; call collect_error(error, err)
+  call check_real(error, zNext(2), 60.05, more="alpha=0.5", thr=tol)
   call set_adapt_params(CS, adaptAlpha=2.0)
   call rebuild(fx, CS, zNext)
-  call check_real(err, zNext(2), 60.2, more="alpha=2", thr=tol) ; call collect_error(error, err)
+  call check_real(error, zNext(2), 60.2, more="alpha=2", thr=tol)
   call end_coord_adapt(CS) ; call teardown(fx)
 end subroutine test_alpha_scaling
 
@@ -422,7 +394,6 @@ end subroutine test_alpha_scaling
 !! layer 1 (60 m), giving 15 m.
 subroutine test_nyquist_limit(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(fixture) :: fx ! The test columns
   type(adapt_CS), pointer :: CS => null() ! The control structure
   real :: zNext(4) ! The new interface depths [m]
@@ -431,12 +402,10 @@ subroutine test_nyquist_limit(error)
   CS => make_CS(3, 0.0, 1.0)
   fx%tInt(1,2,2) = fx%tInt(2,2,2) - 1000.0 ! del2sigma = +200 kg m-3
   call rebuild(fx, CS, zNext)
-  call check_real(err, zNext(2), 60.0 + 25.0, more="moving down is limited by layer 2", thr=tol)
-  call collect_error(error, err)
+  call check_real(error, zNext(2), 60.0 + 25.0, more="moving down is limited by layer 2", thr=tol)
   fx%tInt(1,2,2) = fx%tInt(2,2,2) + 1000.0 ! del2sigma = -200 kg m-3
   call rebuild(fx, CS, zNext)
-  call check_real(err, zNext(2), 60.0 - 15.0, more="moving up is limited by layer 1", thr=tol)
-  call collect_error(error, err)
+  call check_real(error, zNext(2), 60.0 - 15.0, more="moving up is limited by layer 1", thr=tol)
   call end_coord_adapt(CS) ; call teardown(fx)
 end subroutine test_nyquist_limit
 
@@ -444,7 +413,6 @@ end subroutine test_nyquist_limit
 !! displacement of one, and opposite anomalies in opposite neighbors cancel.
 subroutine test_four_neighbors(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(fixture) :: fx ! The test columns
   type(adapt_CS), pointer :: CS => null() ! The control structure
   real :: zNext(4) ! The new interface depths [m]
@@ -454,21 +422,20 @@ subroutine test_four_neighbors(error)
   fx%tInt(1,2,2) = fx%tInt(2,2,2) - 1.0 ; fx%tInt(3,2,2) = fx%tInt(2,2,2) - 1.0
   fx%tInt(2,1,2) = fx%tInt(2,2,2) - 1.0 ; fx%tInt(2,3,2) = fx%tInt(2,2,2) - 1.0
   call rebuild(fx, CS, zNext)
-  call check_real(err, zNext(2), 60.0 + 0.4, more="four neighbors", thr=tol) ; call collect_error(error, err)
+  call check_real(error, zNext(2), 60.0 + 0.4, more="four neighbors", thr=tol)
   fx%tInt(3,2,2) = fx%tInt(2,2,2) + 1.0 ; fx%tInt(2,3,2) = fx%tInt(2,2,2) + 1.0
   call rebuild(fx, CS, zNext)
-  call check_real(err, zNext(2), 60.0, more="opposite neighbors cancel", thr=tol) ; call collect_error(error, err)
+  call check_real(error, zNext(2), 60.0, more="opposite neighbors cancel", thr=tol)
   ! A neighbor at a different position contributes the same, as only the interface values matter.
   fx%tInt(2,1,2) = fx%tInt(2,2,2) ; fx%tInt(2,3,2) = fx%tInt(2,2,2) ; fx%tInt(3,2,2) = fx%tInt(2,2,2)
   call rebuild(fx, CS, zNext)
-  call check_real(err, zNext(2), 60.1, more="only the i-1 neighbor differs", thr=tol) ; call collect_error(error, err)
+  call check_real(error, zNext(2), 60.1, more="only the i-1 neighbor differs", thr=tol)
   call end_coord_adapt(CS) ; call teardown(fx)
 end subroutine test_four_neighbors
 
 !> A neighbor that is land (mask of zero) must not contribute, even if its values differ.
 subroutine test_masked_neighbors(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(fixture) :: fx ! The test columns
   type(adapt_CS), pointer :: CS => null() ! The control structure
   real :: zNext(4) ! The new interface depths [m]
@@ -479,10 +446,10 @@ subroutine test_masked_neighbors(error)
   fx%tInt(2,1,2) = fx%tInt(2,2,2) - 7.0 ; fx%tInt(2,3,2) = fx%tInt(2,2,2) - 11.0
   fx%G%mask2dT(3,2) = 0.0 ; fx%G%mask2dT(2,1) = 0.0 ; fx%G%mask2dT(2,3) = 0.0
   call rebuild(fx, CS, zNext)
-  call check_real(err, zNext(2), 60.1, more="only the i-1 neighbor is ocean", thr=tol) ; call collect_error(error, err)
+  call check_real(error, zNext(2), 60.1, more="only the i-1 neighbor is ocean", thr=tol)
   fx%G%mask2dT(1,2) = 0.0
   call rebuild(fx, CS, zNext)
-  call check_real(err, zNext(2), 60.0, more="all neighbors are land", thr=0.0) ; call collect_error(error, err)
+  call check_real(error, zNext(2), 60.0, more="all neighbors are land", thr=0.0)
   call end_coord_adapt(CS) ; call teardown(fx)
 end subroutine test_masked_neighbors
 
@@ -490,7 +457,6 @@ end subroutine test_masked_neighbors
 !! resolution, and are not allowed to be below the sea floor.
 subroutine test_domin(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(fixture) :: fx ! The test columns
   type(adapt_CS), pointer :: CS => null() ! The control structure
   real :: zNext(4) ! The new interface depths [m]
@@ -500,8 +466,7 @@ subroutine test_domin(error)
   call init_coord_adapt(CS, 3, (/ 10.0, 10.0, 10.0 /), 1.0, 1.0)
   call set_adapt_params(CS, adaptTimeRatio=0.0, adaptAlpha=0.0, adaptDoMin=.true.)
   call rebuild(fx, CS, zNext)
-  call check_real_array(err, zNext, (/ 0.0, 10.0, 20.0, 30.0 /), more="pushed down to nominal depths", thr=tol)
-  call collect_error(error, err)
+  call check_real_array(error, zNext, (/ 0.0, 10.0, 20.0, 30.0 /), more="pushed down to nominal depths", thr=tol)
   ! Interfaces already deeper than the nominal depths are not moved, and the bottom is not exceeded
   ! when the nominal depths exceed the depth of the column.
   call end_coord_adapt(CS) ; call teardown(fx)
@@ -509,16 +474,14 @@ subroutine test_domin(error)
   call init_coord_adapt(CS, 3, (/ 10.0, 10.0, 10.0 /), 1.0, 1.0)
   call set_adapt_params(CS, adaptTimeRatio=0.0, adaptAlpha=0.0, adaptDoMin=.true.)
   call rebuild(fx, CS, zNext)
-  call check_real_array(err, zNext, (/ 0.0, 12.0, 24.0, 30.0 /), more="deeper interfaces are kept", thr=tol)
-  call collect_error(error, err)
+  call check_real_array(error, zNext, (/ 0.0, 12.0, 24.0, 30.0 /), more="deeper interfaces are kept", thr=tol)
   call end_coord_adapt(CS) ; call teardown(fx)
   call setup(fx, (/ 5.0, 5.0, 5.0 /), (/ 20.0, 15.0, 10.0 /), (/ 35.0, 35.0, 35.0 /))
   call init_coord_adapt(CS, 3, (/ 10.0, 10.0, 10.0 /), 1.0, 1.0)
   call set_adapt_params(CS, adaptTimeRatio=0.0, adaptAlpha=0.0, adaptDoMin=.true.)
   fx%depth(:,:) = 15.0 ! The nominal depth is no greater than the column depth, so no stretching
   call rebuild(fx, CS, zNext)
-  call check_real_array(err, zNext, (/ 0.0, 10.0, 15.0, 15.0 /), more="limited by the sea floor", thr=tol)
-  call collect_error(error, err)
+  call check_real_array(error, zNext, (/ 0.0, 10.0, 15.0, 15.0 /), more="limited by the sea floor", thr=tol)
   call end_coord_adapt(CS) ; call teardown(fx)
 end subroutine test_domin
 
@@ -526,7 +489,6 @@ end subroutine test_domin
 !! nominal bathymetric depth.
 subroutine test_domin_stretch(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(fixture) :: fx ! The test columns
   type(adapt_CS), pointer :: CS => null() ! The control structure
   real :: zNext(4) ! The new interface depths [m]
@@ -536,8 +498,7 @@ subroutine test_domin_stretch(error)
   call init_coord_adapt(CS, 3, (/ 10.0, 10.0, 10.0 /), 1.0, 1.0)
   call set_adapt_params(CS, adaptTimeRatio=0.0, adaptAlpha=0.0, adaptDoMin=.true.)
   call rebuild(fx, CS, zNext)
-  call check_real_array(err, zNext, (/ 0.0, 5.0, 10.0, 30.0 /), more="stretching 0.5", thr=tol)
-  call collect_error(error, err)
+  call check_real_array(error, zNext, (/ 0.0, 5.0, 10.0, 30.0 /), more="stretching 0.5", thr=tol)
   call end_coord_adapt(CS) ; call teardown(fx)
 end subroutine test_domin_stretch
 
@@ -545,7 +506,6 @@ end subroutine test_domin_stretch
 !! parameter settings in a stratified column with horizontal density variations.
 subroutine test_ends_and_order(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(fixture) :: fx ! The test columns
   type(adapt_CS), pointer :: CS => null() ! The control structure
   real :: zNext(6) ! The new interface depths [m]
@@ -565,10 +525,9 @@ subroutine test_ends_and_order(error)
     call set_adapt_params(CS, adaptZoomCoeff=zoom_c(n), adaptBuoyCoeff=buoy_c(n))
     write(label, '("case ",i0)') n
     call rebuild(fx, CS, zNext)
-    call check_real(err, zNext(1), 0.0, more=trim(label)//" surface", thr=0.0) ; call collect_error(error, err)
-    call check_real(err, zNext(6), 150.0, more=trim(label)//" bottom", thr=0.0) ; call collect_error(error, err)
-    call check(err, ordered_and_finite(zNext), .true., more=trim(label)//" ordered and finite")
-    call collect_error(error, err)
+    call check_real(error, zNext(1), 0.0, more=trim(label)//" surface", thr=0.0)
+    call check_real(error, zNext(6), 150.0, more=trim(label)//" bottom", thr=0.0)
+    call check(error, ordered_and_finite(zNext), .true., more=trim(label)//" ordered and finite")
     call end_coord_adapt(CS)
   enddo
   call teardown(fx)
@@ -578,7 +537,6 @@ end subroutine test_ends_and_order
 !! interfaces that cross.
 subroutine test_vanished_layers(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(fixture) :: fx ! The test columns
   type(adapt_CS), pointer :: CS => null() ! The control structure
   real :: zNext(4) ! The new interface depths [m]
@@ -592,9 +550,8 @@ subroutine test_vanished_layers(error)
     CS => make_CS(3, 0.1 * real(n), 1.0)
     call set_adapt_params(CS, adaptBuoyCoeff=0.2 * real(n-1), adaptZoomCoeff=0.1 * real(n-1))
     call rebuild(fx, CS, zNext)
-    call check(err, ordered_and_finite(zNext), .true., more="vanished layer, case "//achar(48+n))
-    call collect_error(error, err)
-    call check_real(err, zNext(4), 100.0, more="bottom", thr=0.0) ; call collect_error(error, err)
+    call check(error, ordered_and_finite(zNext), .true., more="vanished layer, case "//achar(48+n))
+    call check_real(error, zNext(4), 100.0, more="bottom", thr=0.0)
     call end_coord_adapt(CS)
   enddo
   call teardown(fx)

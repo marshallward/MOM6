@@ -19,8 +19,8 @@ use MOM_bkgnd_mixing, only : bkgnd_mixing_cs, calculate_bkgnd_mixing
 use MOM_unit_scaling, only : unit_scale_type, unit_no_scaling_init
 use MOM_variables, only : ocean_grid_type, thermo_var_ptrs
 use MOM_verticalGrid, only : verticalGrid_type
-use testdrive, only : check, error_type, new_unittest, unittest_type
-use MOM_testdrive_utils, only : check_real, check_real_array, collect_error
+use testdrive, only : error_type, new_unittest, unittest_type
+use MOM_testdrive_utils, only : check, check_real, check_real_array
 
 implicit none ; private
 
@@ -142,7 +142,6 @@ end function henyey_factor
 !> Without any of the optional schemes the diffusivity is constant and the viscosity is Prandtl times that.
 subroutine test_constant(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(fixture) :: fx ! The test columns
   integer :: k
 
@@ -150,16 +149,12 @@ subroutine test_constant(error)
   fx%CS%prandtl_bkgnd = 2.5
   fx%G%geoLatT(:,1) = (/ 10.0, -70.0 /)
   call run(fx)
-  call check_real_array(err, fx%Kd_lay(1,:), (/ Kd0, Kd0, Kd0 /), more="layer diffusivity, column 1", thr=0.0)
-  call collect_error(error, err)
-  call check_real_array(err, fx%Kd_lay(2,:), (/ Kd0, Kd0, Kd0 /), more="layer diffusivity, column 2", thr=0.0)
-  call collect_error(error, err)
-  call check_real_array(err, fx%Kd_int(1,:), (/ 0.0, Kd0, Kd0, 0.0 /), more="interface diffusivity", thr=0.0)
-  call collect_error(error, err)
-  call check_real_array(err, fx%Kv(1,:), (/ 0.0, 2.5*Kd0, 2.5*Kd0, 0.0 /), more="viscosity is Prandtl * Kd", thr=0.0)
-  call collect_error(error, err)
+  call check_real_array(error, fx%Kd_lay(1,:), (/ Kd0, Kd0, Kd0 /), more="layer diffusivity, column 1", thr=0.0)
+  call check_real_array(error, fx%Kd_lay(2,:), (/ Kd0, Kd0, Kd0 /), more="layer diffusivity, column 2", thr=0.0)
+  call check_real_array(error, fx%Kd_int(1,:), (/ 0.0, Kd0, Kd0, 0.0 /), more="interface diffusivity", thr=0.0)
+  call check_real_array(error, fx%Kv(1,:), (/ 0.0, 2.5*Kd0, 2.5*Kd0, 0.0 /), more="viscosity is Prandtl * Kd", thr=0.0)
   do k=1,4
-    call check_real(err, fx%Kv(2,k), 2.5 * fx%Kd_int(2,k), more="Kv = Pr Kd", thr=0.0) ; call collect_error(error, err)
+    call check_real(error, fx%Kv(2,k), 2.5 * fx%Kd_int(2,k), more="Kv = Pr Kd", thr=0.0)
   enddo
   call teardown(fx)
 end subroutine test_constant
@@ -168,23 +163,21 @@ end subroutine test_constant
 !! normalisation.
 subroutine test_henyey_30(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(fixture) :: fx ! The test columns
 
   call setup(fx, 2, (/ 10.0, 20.0 /))
   fx%CS%Henyey_IGW_background = .true.
   fx%G%geoLatT(:,1) = (/ 30.0, -30.0 /)
   call run(fx)
-  call check_real(err, fx%Kd_lay(1,1), Kd0, more="30N", thr=rtol*Kd0) ; call collect_error(error, err)
-  call check_real(err, fx%Kd_lay(2,2), Kd0, more="30S", thr=rtol*Kd0) ; call collect_error(error, err)
-  call check_real(err, fx%Kd_int(1,2), Kd0, more="30N interface", thr=rtol*Kd0) ; call collect_error(error, err)
+  call check_real(error, fx%Kd_lay(1,1), Kd0, more="30N", thr=rtol*Kd0)
+  call check_real(error, fx%Kd_lay(2,2), Kd0, more="30S", thr=rtol*Kd0)
+  call check_real(error, fx%Kd_int(1,2), Kd0, more="30N interface", thr=rtol*Kd0)
   call teardown(fx)
 end subroutine test_henyey_30
 
 !> Compare against the published |sin| acosh(N0/|sin|) latitude dependence at several latitudes.
 subroutine test_henyey_formula(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(fixture) :: fx ! The test columns
   real :: lats(6) ! Latitudes to test [degrees_N]
   character(len=40) :: label ! A label for failure messages
@@ -197,35 +190,31 @@ subroutine test_henyey_formula(error)
   call run(fx)
   do i=1,6
     write(label, '("latitude ",f5.1)') lats(i)
-    call check_real(err, fx%Kd_lay(i,1), Kd0 * henyey_factor(lats(i), 20.0), more=trim(label), &
+    call check_real(error, fx%Kd_lay(i,1), Kd0 * henyey_factor(lats(i), 20.0), more=trim(label), &
                     thr=rtol*Kd0*henyey_factor(lats(i), 20.0))
-    call collect_error(error, err)
   enddo
   ! The value at 90 degrees is Kd * acosh(N0) / (0.5 acosh(2 N0)) = 1.68 Kd for N0 = 20.
-  call check_real(err, fx%Kd_lay(6,1) / Kd0, acosh(20.0) / (0.5 * acosh(40.0)), more="pole", thr=rtol)
-  call collect_error(error, err)
+  call check_real(error, fx%Kd_lay(6,1) / Kd0, acosh(20.0) / (0.5 * acosh(40.0)), more="pole", thr=rtol)
   call teardown(fx)
 end subroutine test_henyey_formula
 
 !> The scaling depends only on the absolute value of the latitude.
 subroutine test_henyey_symmetric(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(fixture) :: fx ! The test columns
 
   call setup(fx, 4, (/ 10.0, 20.0 /))
   fx%CS%Henyey_IGW_background = .true.
   fx%G%geoLatT(:,1) = (/ 17.0, -17.0, 64.0, -64.0 /)
   call run(fx)
-  call check_real(err, fx%Kd_lay(1,1), fx%Kd_lay(2,1), more="17N vs 17S", thr=0.0) ; call collect_error(error, err)
-  call check_real(err, fx%Kd_lay(3,1), fx%Kd_lay(4,1), more="64N vs 64S", thr=0.0) ; call collect_error(error, err)
+  call check_real(error, fx%Kd_lay(1,1), fx%Kd_lay(2,1), more="17N vs 17S", thr=0.0)
+  call check_real(error, fx%Kd_lay(3,1), fx%Kd_lay(4,1), more="64N vs 64S", thr=0.0)
   call teardown(fx)
 end subroutine test_henyey_symmetric
 
 !> With N0/(2 Omega) = 20 the scaling increases with latitude, from the equator to the pole.
 subroutine test_henyey_monotonic(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(fixture) :: fx ! The test columns
   character(len=40) :: label ! A label for failure messages
   integer :: i
@@ -237,7 +226,7 @@ subroutine test_henyey_monotonic(error)
   call run(fx)
   do i=1,7
     write(label, '("column ",i0," below column ",i0)') i, i+1
-    call check(err, fx%Kd_lay(i,1) < fx%Kd_lay(i+1,1), .true., more=trim(label)) ; call collect_error(error, err)
+    call check(error, fx%Kd_lay(i,1) < fx%Kd_lay(i+1,1), .true., more=trim(label))
   enddo
   call teardown(fx)
 end subroutine test_henyey_monotonic
@@ -246,31 +235,26 @@ end subroutine test_henyey_monotonic
 !! small distance of the equator where the scaling is less than Kd_min / Kd.
 subroutine test_henyey_floor(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(fixture) :: fx ! The test columns
 
   call setup(fx, 3, (/ 10.0, 20.0 /))
   fx%CS%Henyey_IGW_background = .true.
   fx%G%geoLatT(:,1) = (/ 0.0, 0.001, 0.2 /)
   call run(fx)
-  call check_real(err, fx%Kd_lay(1,1), Kd_min0, more="equator", thr=0.0) ; call collect_error(error, err)
+  call check_real(error, fx%Kd_lay(1,1), Kd_min0, more="equator", thr=0.0)
   ! The scaling at 0.001 degrees is about 1e-4, which is below Kd_min / Kd = 1e-2.
-  call check(err, henyey_factor(0.001, 20.0) < Kd_min0 / Kd0, .true., more="test latitude is below the floor")
-  call collect_error(error, err)
-  call check_real(err, fx%Kd_lay(2,1), Kd_min0, more="0.001 degrees", thr=0.0) ; call collect_error(error, err)
+  call check(error, henyey_factor(0.001, 20.0) < Kd_min0 / Kd0, .true., more="test latitude is below the floor")
+  call check_real(error, fx%Kd_lay(2,1), Kd_min0, more="0.001 degrees", thr=0.0)
   ! Further from the equator the scaling is above the floor, and the floor is not applied.
-  call check_real(err, fx%Kd_lay(3,1), Kd0 * henyey_factor(0.2, 20.0), more="0.2 degrees", &
+  call check_real(error, fx%Kd_lay(3,1), Kd0 * henyey_factor(0.2, 20.0), more="0.2 degrees", &
                   thr=rtol*Kd0*henyey_factor(0.2, 20.0))
-  call collect_error(error, err)
-  call check(err, fx%Kd_lay(3,1) > Kd_min0, .true., more="0.2 degrees is above the floor")
-  call collect_error(error, err)
+  call check(error, fx%Kd_lay(3,1) > Kd_min0, .true., more="0.2 degrees is above the floor")
   call teardown(fx)
 end subroutine test_henyey_floor
 
 !> Poleward of Henyey_max_lat the diffusivity returns to the minimum.
 subroutine test_henyey_max_lat(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(fixture) :: fx ! The test columns
 
   call setup(fx, 4, (/ 10.0, 20.0 /))
@@ -278,15 +262,12 @@ subroutine test_henyey_max_lat(error)
   fx%CS%Henyey_max_lat = 60.0
   fx%G%geoLatT(:,1) = (/ 59.0, 60.0, 61.0, -80.0 /)
   call run(fx)
-  call check_real(err, fx%Kd_lay(1,1), Kd0 * henyey_factor(59.0, 20.0), more="inside", &
+  call check_real(error, fx%Kd_lay(1,1), Kd0 * henyey_factor(59.0, 20.0), more="inside", &
                   thr=rtol*Kd0*henyey_factor(59.0, 20.0))
-  call collect_error(error, err)
-  call check_real(err, fx%Kd_lay(2,1), Kd0 * henyey_factor(60.0, 20.0), more="at the maximum latitude", &
+  call check_real(error, fx%Kd_lay(2,1), Kd0 * henyey_factor(60.0, 20.0), more="at the maximum latitude", &
                   thr=rtol*Kd0*henyey_factor(60.0, 20.0))
-  call collect_error(error, err)
-  call check_real(err, fx%Kd_lay(3,1), Kd_min0, more="outside", thr=0.0) ; call collect_error(error, err)
-  call check_real(err, fx%Kd_lay(4,1), Kd_min0, more="outside, southern hemisphere", thr=0.0)
-  call collect_error(error, err)
+  call check_real(error, fx%Kd_lay(3,1), Kd_min0, more="outside", thr=0.0)
+  call check_real(error, fx%Kd_lay(4,1), Kd_min0, more="outside, southern hemisphere", thr=0.0)
   call teardown(fx)
 end subroutine test_henyey_max_lat
 
@@ -294,7 +275,6 @@ end subroutine test_henyey_max_lat
 !! polar value changes.
 subroutine test_henyey_n0(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(fixture) :: fx ! The test columns
 
   call setup(fx, 2, (/ 10.0, 20.0 /))
@@ -302,17 +282,15 @@ subroutine test_henyey_n0(error)
   fx%CS%N0_2Omega = 5.0
   fx%G%geoLatT(:,1) = (/ 30.0, 90.0 /)
   call run(fx)
-  call check_real(err, fx%Kd_lay(1,1), Kd0, more="30N, N0_2Omega=5", thr=rtol*Kd0) ; call collect_error(error, err)
-  call check_real(err, fx%Kd_lay(2,1), Kd0 * acosh(5.0) / (0.5 * acosh(10.0)), more="90N, N0_2Omega=5", &
+  call check_real(error, fx%Kd_lay(1,1), Kd0, more="30N, N0_2Omega=5", thr=rtol*Kd0)
+  call check_real(error, fx%Kd_lay(2,1), Kd0 * acosh(5.0) / (0.5 * acosh(10.0)), more="90N, N0_2Omega=5", &
                   thr=rtol*Kd0*henyey_factor(90.0, 5.0))
-  call collect_error(error, err)
   call teardown(fx)
 end subroutine test_henyey_n0
 
 !> Compare with Kd (1 + scale 0.5 tanh((|lat| - 35) / 5)).
 subroutine test_tanh_formula(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(fixture) :: fx ! The test columns
   real :: lats(5) ! Latitudes to test [degrees_N]
   character(len=40) :: label ! A label for failure messages
@@ -325,33 +303,31 @@ subroutine test_tanh_formula(error)
   call run(fx)
   do i=1,5
     write(label, '("latitude ",f5.1)') lats(i)
-    call check_real(err, fx%Kd_lay(i,1), Kd0 * (1.0 + 0.4 * 0.5 * tanh((lats(i) - 35.0) / 5.0)), &
+    call check_real(error, fx%Kd_lay(i,1), Kd0 * (1.0 + 0.4 * 0.5 * tanh((lats(i) - 35.0) / 5.0)), &
                     more=trim(label), thr=rtol*Kd0)
-    call collect_error(error, err)
   enddo
   ! The transition latitude is 35 degrees, where the diffusivity is exactly Kd.
-  call check_real(err, fx%Kd_lay(3,1), Kd0, more="35 degrees", thr=rtol*Kd0) ; call collect_error(error, err)
+  call check_real(error, fx%Kd_lay(3,1), Kd0, more="35 degrees", thr=rtol*Kd0)
   call teardown(fx)
 end subroutine test_tanh_formula
 
 !> The tanh function depends on |lat| and is floored by Kd_min, which matters for large negative scale.
 subroutine test_tanh_symmetric_floor(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(fixture) :: fx ! The test columns
 
   call setup(fx, 3, (/ 10.0, 20.0 /))
   fx%CS%Kd_tanh_lat_fn = .true. ; fx%CS%Kd_tanh_lat_scale = 0.4
   fx%G%geoLatT(:,1) = (/ 50.0, -50.0, 0.0 /)
   call run(fx)
-  call check_real(err, fx%Kd_lay(1,1), fx%Kd_lay(2,1), more="50N vs 50S", thr=0.0) ; call collect_error(error, err)
+  call check_real(error, fx%Kd_lay(1,1), fx%Kd_lay(2,1), more="50N vs 50S", thr=0.0)
   ! With scale = -2 the diffusivity at high latitude is Kd (1 - tanh(11)) = 5e-10 Kd, which is below the floor.
   fx%CS%Kd_tanh_lat_scale = -2.0
   fx%G%geoLatT(:,1) = (/ 90.0, -90.0, 35.0 /)
   call run(fx)
-  call check_real(err, fx%Kd_lay(1,1), Kd_min0, more="floored at 90N", thr=0.0) ; call collect_error(error, err)
-  call check_real(err, fx%Kd_lay(2,1), Kd_min0, more="floored at 90S", thr=0.0) ; call collect_error(error, err)
-  call check_real(err, fx%Kd_lay(3,1), Kd0, more="not floored at 35N", thr=rtol*Kd0) ; call collect_error(error, err)
+  call check_real(error, fx%Kd_lay(1,1), Kd_min0, more="floored at 90N", thr=0.0)
+  call check_real(error, fx%Kd_lay(2,1), Kd_min0, more="floored at 90S", thr=0.0)
+  call check_real(error, fx%Kd_lay(3,1), Kd0, more="not floored at 35N", thr=rtol*Kd0)
   call teardown(fx)
 end subroutine test_tanh_symmetric_floor
 
@@ -359,7 +335,6 @@ end subroutine test_tanh_symmetric_floor
 !! within Hmix of the surface, Kd_sfc below 2 Hmix and linear in depth in between.
 subroutine test_mixed_layer(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(fixture) :: fx ! The test columns
   real :: Kml, expected(6) ! The mixed layer diffusivity and the expected layer values [m2 s-1]
   integer :: k
@@ -373,32 +348,28 @@ subroutine test_mixed_layer(error)
   expected(4) = Kml + (Kd0 - Kml) * (35.0 - 25.0) / 25.0
   expected(5) = Kml + (Kd0 - Kml) * (45.0 - 25.0) / 25.0
   expected(6) = Kd0
-  call check_real_array(err, fx%Kd_lay(1,:), expected, more="layer diffusivities", thr=1.0e-15)
+  call check_real_array(error, fx%Kd_lay(1,:), expected, more="layer diffusivities", thr=1.0e-15)
   ! The tolerance is a few roundings of values of order 5e-3 (1e-18), with margin.
-  call collect_error(error, err)
-  call check(err, all(fx%Kd_lay(1,1:3) >= fx%Kd_lay(1,2:4)), .true., more="decreases with depth towards Kd")
-  call collect_error(error, err)
+  call check(error, all(fx%Kd_lay(1,1:3) >= fx%Kd_lay(1,2:4)), .true., more="decreases with depth towards Kd")
   do k=2,6
-    call check_real(err, fx%Kd_int(1,k), 0.5 * (expected(k-1) + expected(k)), more="interface is the mean of layers", &
+    call check_real(error, fx%Kd_int(1,k), 0.5 * (expected(k-1) + expected(k)), &
+                    more="interface is the mean of layers", &
                     thr=1.0e-15)
-    call collect_error(error, err)
   enddo
-  call check_real(err, fx%Kd_int(1,1), 0.0, more="top interface", thr=0.0) ; call collect_error(error, err)
-  call check_real(err, fx%Kd_int(1,7), 0.0, more="bottom interface", thr=0.0) ; call collect_error(error, err)
+  call check_real(error, fx%Kd_int(1,1), 0.0, more="top interface", thr=0.0)
+  call check_real(error, fx%Kd_int(1,7), 0.0, more="bottom interface", thr=0.0)
   call teardown(fx)
 end subroutine test_mixed_layer
 
 !> The mixed layer structure is skipped if Kd_tot_ml equals Kd.
 subroutine test_no_mixed_layer(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(fixture) :: fx ! The test columns
 
   call setup(fx, 1, (/ 10.0, 10.0, 10.0 /))
   fx%CS%physical_OBL_scheme = .false. ; fx%CS%Hmix = 25.0
   call run(fx)
-  call check_real_array(err, fx%Kd_lay(1,:), (/ Kd0, Kd0, Kd0 /), more="Kd_tot_ml = Kd", thr=0.0)
-  call collect_error(error, err)
+  call check_real_array(error, fx%Kd_lay(1,:), (/ Kd0, Kd0, Kd0 /), more="Kd_tot_ml = Kd", thr=0.0)
   call teardown(fx)
 end subroutine test_no_mixed_layer
 
@@ -426,7 +397,6 @@ end subroutine set_bl
 !> The interface diffusivities are c1 + (c2/pi) atan(c3 (z - c4)) at the interface depths.
 subroutine test_bl_formula(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(fixture) :: fx ! The test columns
   real :: z(5) ! The interface depths [m]
   integer :: k
@@ -436,16 +406,14 @@ subroutine test_bl_formula(error)
   z = (/ 0.0, 100.0, 1000.0, 2500.0, 5000.0 /)
   call run(fx)
   do k=1,5
-    call check_real(err, fx%Kd_int(1,k), bl_profile(8.0e-5, 1.05e-4, 4.5e-3, 2500.0, z(k)), &
+    call check_real(error, fx%Kd_int(1,k), bl_profile(8.0e-5, 1.05e-4, 4.5e-3, 2500.0, z(k)), &
                     more="interface depth "//depth_label(z(k)), thr=1.0e-18)
     ! The tolerance is a few roundings of values of order 1e-4 (1e-20), with margin.
-    call collect_error(error, err)
-    call check_real(err, fx%Kv(1,k), 3.0 * bl_profile(8.0e-5, 1.05e-4, 4.5e-3, 2500.0, z(k)), &
+    call check_real(error, fx%Kv(1,k), 3.0 * bl_profile(8.0e-5, 1.05e-4, 4.5e-3, 2500.0, z(k)), &
                     more="viscosity at interface depth "//depth_label(z(k)), thr=1.0e-18)
-    call collect_error(error, err)
   enddo
   ! At the depth c4 the arctangent vanishes, so the diffusivity is exactly c1.
-  call check_real(err, fx%Kd_int(1,4), 8.0e-5, more="at z = c4", thr=1.0e-18) ; call collect_error(error, err)
+  call check_real(error, fx%Kd_int(1,4), 8.0e-5, more="at z = c4", thr=1.0e-18)
   call teardown(fx)
 end subroutine test_bl_formula
 
@@ -460,7 +428,6 @@ end function depth_label
 !> With c2 > 0 and c3 > 0 the diffusivity increases with depth, and it stays within c1 +/- c2/2.
 subroutine test_bl_monotonic(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(fixture) :: fx ! The test columns
   integer :: k
 
@@ -468,20 +435,18 @@ subroutine test_bl_monotonic(error)
   call set_bl(fx)
   call run(fx)
   do k=1,6
-    call check(err, fx%Kd_int(1,k+1) > fx%Kd_int(1,k), .true., more="increases across layer "//achar(48+k))
-    call collect_error(error, err)
+    call check(error, fx%Kd_int(1,k+1) > fx%Kd_int(1,k), .true., more="increases across layer "//achar(48+k))
   enddo
   do k=1,7
-    call check(err, fx%Kd_int(1,k) > 8.0e-5 - 0.5 * 1.05e-4, .true., more="above c1 - c2/2 at interface "//achar(48+k))
-    call collect_error(error, err)
-    call check(err, fx%Kd_int(1,k) < 8.0e-5 + 0.5 * 1.05e-4, .true., more="below c1 + c2/2 at interface "//achar(48+k))
-    call collect_error(error, err)
+    call check(error, fx%Kd_int(1,k) > 8.0e-5 - 0.5 * 1.05e-4, .true., &
+               more="above c1 - c2/2 at interface "//achar(48+k))
+    call check(error, fx%Kd_int(1,k) < 8.0e-5 + 0.5 * 1.05e-4, .true., &
+               more="below c1 + c2/2 at interface "//achar(48+k))
   enddo
   ! Reversing the sign of c2 reverses the direction of the profile.
   fx%CS%Bryan_Lewis_c2 = -1.05e-4
   call run(fx)
-  call check(err, all(fx%Kd_int(1,2:7) < fx%Kd_int(1,1:6)), .true., more="negative c2 decreases with depth")
-  call collect_error(error, err)
+  call check(error, all(fx%Kd_int(1,2:7) < fx%Kd_int(1,1:6)), .true., more="negative c2 decreases with depth")
   call teardown(fx)
 end subroutine test_bl_monotonic
 
@@ -489,7 +454,6 @@ end subroutine test_bl_monotonic
 !! interfaces above and below.
 subroutine test_bl_layers(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(fixture) :: fx ! The test columns
   integer :: k
 
@@ -498,9 +462,8 @@ subroutine test_bl_layers(error)
   fx%CS%Kd = 2.0e-6
   call run(fx)
   do k=1,4
-    call check_real(err, fx%Kd_lay(1,k), 2.0e-6 + 0.5 * (fx%Kd_int(1,k) + fx%Kd_int(1,k+1)), &
+    call check_real(error, fx%Kd_lay(1,k), 2.0e-6 + 0.5 * (fx%Kd_int(1,k) + fx%Kd_int(1,k+1)), &
                     more="layer "//achar(48+k), thr=1.0e-18)
-    call collect_error(error, err)
   enddo
   call teardown(fx)
 end subroutine test_bl_layers
@@ -510,7 +473,6 @@ end subroutine test_bl_layers
 !! (lat/10)**2 within 10 degrees of the equator.
 subroutine test_horiz_formula(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(fixture) :: fx ! The test columns
   real :: lats(5) ! Latitudes to test [degrees_N]
   real :: expected ! The expected diffusivity [m2 s-1]
@@ -529,24 +491,20 @@ subroutine test_horiz_formula(error)
     if (abs(lats(i)) < 10.0) then ; expected = expected + vdc1 * (lats(i) / 10.0)**2
     else ; expected = expected + vdc1 ; endif
     write(label, '("latitude ",f5.1)') lats(i)
-    call check_real(err, fx%Kd_int(i,1), expected, more=trim(label), thr=1.0e-18) ; call collect_error(error, err)
+    call check_real(error, fx%Kd_int(i,1), expected, more=trim(label), thr=1.0e-18)
   enddo
   ! At the equator only the equatorial value remains, up to the tails of the Gaussians (exp(-133)).
-  call check_real(err, fx%Kd_int(1,1), eq, more="equator is the Gregg value", thr=1.0e-18)
-  call collect_error(error, err)
+  call check_real(error, fx%Kd_int(1,1), eq, more="equator is the Gregg value", thr=1.0e-18)
   ! At 28.9 degrees the northern bump is at its maximum.
-  call check_real(err, fx%Kd_int(3,1), (eq + psim) + vdc1, more="PSI maximum", thr=1.0e-18)
-  call collect_error(error, err)
+  call check_real(error, fx%Kd_int(3,1), (eq + psim) + vdc1, more="PSI maximum", thr=1.0e-18)
   ! The result is symmetric about the equator away from the Banda Sea.
-  call check_real(err, fx%Kd_int(3,1), fx%Kd_int(4,1), more="28.9N vs 28.9S", thr=1.0e-18)
-  call collect_error(error, err)
+  call check_real(error, fx%Kd_int(3,1), fx%Kd_int(4,1), more="28.9N vs 28.9S", thr=1.0e-18)
   call teardown(fx)
 end subroutine test_horiz_formula
 
 !> The Banda Sea boxes are set to the Banda value, with the documented open and closed bounds.
 subroutine test_horiz_banda(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(fixture) :: fx ! The test columns
   real :: banda ! The Banda Sea diffusivity [m2 s-1]
 
@@ -558,17 +516,15 @@ subroutine test_horiz_banda(error)
   fx%G%geoLatT(:,1) = (/ -2.0, -5.0, -7.5, -2.0, 0.0, -2.0, -1.0, -4.0 /)
   fx%G%geoLonT(:,1) = (/ 120.0, 120.0, 120.0, 50.0, 120.0, -240.0, 120.0, 140.0 /)
   call run(fx)
-  call check(err, fx%Kd_int(1,1) == banda, .true., more="north Banda Sea") ; call collect_error(error, err)
-  call check(err, fx%Kd_int(2,1) == banda, .true., more="middle Banda Sea") ; call collect_error(error, err)
-  call check(err, fx%Kd_int(3,1) == banda, .true., more="south Banda Sea") ; call collect_error(error, err)
-  call check(err, fx%Kd_int(4,1) /= banda, .true., more="outside in longitude") ; call collect_error(error, err)
-  call check(err, fx%Kd_int(5,1) /= banda, .true., more="outside in latitude") ; call collect_error(error, err)
-  call check(err, fx%Kd_int(6,1) == banda, .true., more="longitude -240 is 120E") ; call collect_error(error, err)
-  call check(err, fx%Kd_int(7,1) /= banda, .true., more="latitude -1 is excluded from the north Banda Sea")
-  call collect_error(error, err)
+  call check(error, fx%Kd_int(1,1) == banda, .true., more="north Banda Sea")
+  call check(error, fx%Kd_int(2,1) == banda, .true., more="middle Banda Sea")
+  call check(error, fx%Kd_int(3,1) == banda, .true., more="south Banda Sea")
+  call check(error, fx%Kd_int(4,1) /= banda, .true., more="outside in longitude")
+  call check(error, fx%Kd_int(5,1) /= banda, .true., more="outside in latitude")
+  call check(error, fx%Kd_int(6,1) == banda, .true., more="longitude -240 is 120E")
+  call check(error, fx%Kd_int(7,1) /= banda, .true., more="latitude -1 is excluded from the north Banda Sea")
   ! At latitude -4 and longitude 140, the middle Banda Sea box (lon < 140) excludes the point.
-  call check(err, fx%Kd_int(8,1) /= banda, .true., more="longitude 140 is excluded from the middle Banda Sea")
-  call collect_error(error, err)
+  call check(error, fx%Kd_int(8,1) /= banda, .true., more="longitude 140 is excluded from the middle Banda Sea")
   call teardown(fx)
 end subroutine test_horiz_banda
 
@@ -576,7 +532,6 @@ end subroutine test_horiz_banda
 !! number times the diffusivity.
 subroutine test_horiz_uniform(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(fixture) :: fx ! The test columns
   integer :: k
 
@@ -585,17 +540,14 @@ subroutine test_horiz_uniform(error)
   fx%G%geoLatT(:,1) = (/ 15.0, -40.0 /) ; fx%G%geoLonT(:,1) = 10.0
   call run(fx)
   do k=2,4
-    call check_real(err, fx%Kd_int(1,k), fx%Kd_int(1,1), more="uniform in depth, column 1", thr=0.0)
-    call collect_error(error, err)
-    call check_real(err, fx%Kd_int(2,k), fx%Kd_int(2,1), more="uniform in depth, column 2", thr=0.0)
-    call collect_error(error, err)
+    call check_real(error, fx%Kd_int(1,k), fx%Kd_int(1,1), more="uniform in depth, column 1", thr=0.0)
+    call check_real(error, fx%Kd_int(2,k), fx%Kd_int(2,1), more="uniform in depth, column 2", thr=0.0)
   enddo
   do k=1,4
-    call check_real(err, fx%Kv(1,k), 2.0 * fx%Kd_int(1,k), more="Kv = Pr Kd", thr=0.0) ; call collect_error(error, err)
+    call check_real(error, fx%Kv(1,k), 2.0 * fx%Kd_int(1,k), more="Kv = Pr Kd", thr=0.0)
   enddo
   do k=1,3
-    call check_real(err, fx%Kd_lay(2,k), fx%Kd_int(2,1), more="layer = interface value", thr=0.0)
-    call collect_error(error, err)
+    call check_real(error, fx%Kd_lay(2,k), fx%Kd_int(2,1), more="layer = interface value", thr=0.0)
   enddo
   call teardown(fx)
 end subroutine test_horiz_uniform

@@ -5,8 +5,8 @@
 !> Test symmetric sums independently of model startup.
 module MOM_array_transform_tests
 
-use testdrive, only : check, error_type, new_unittest, test_failed, unittest_type
-use MOM_testdrive_utils, only : collect_error
+use testdrive, only : error_type, new_unittest, unittest_type
+use MOM_testdrive_utils, only : check, fail
 use MOM_array_transform, only : rotate_array, symmetric_sum
 
 implicit none ; private
@@ -42,7 +42,6 @@ end subroutine fill_array
 !> Compare every subarray's symmetric sum against a naive sum.
 subroutine test_sum_accuracy(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   real :: array(max_size,max_size) ! Test values [A]
   real :: actual, naive, abs_sum, tol ! Sums and their tolerance [A]
   integer :: i, j, n, m ! Array indices and subarray dimensions
@@ -60,8 +59,7 @@ subroutine test_sum_accuracy(error)
     tol = (2.0 * abs_sum) * epsilon(abs_sum)
     write(message,'(i0," x ",i0," symmetric vs naive sum, sum=",es13.5," diff=",es13.5)') &
         n, m, actual, naive - actual
-    call check(err, abs(actual - naive) <= tol, trim(message))
-    call collect_error(error, err)
+    call check(error, abs(actual - naive) <= tol, trim(message))
   enddo ; enddo
 end subroutine test_sum_accuracy
 
@@ -88,8 +86,7 @@ end subroutine test_rotation_270
 
 !> Compare every subarray's symmetric sum with its rotated counterpart.
 subroutine check_rotation(error, turns)
-  type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
+  type(error_type), allocatable, intent(inout) :: error !< All failures, if any
   integer, intent(in) :: turns !< Number of quarter turns
   real :: array(max_size,max_size), rotated(max_size,max_size) ! Test values [A]
   real :: actual, rotated_sum ! Original and rotated sums [A]
@@ -97,7 +94,7 @@ subroutine check_rotation(error, turns)
   character(len=160) :: message ! Failure context
 
   if ((turns < 1) .or. (turns > 3)) then
-    call test_failed(error, "Invalid number of quarter turns")
+    call fail(error, "Invalid number of quarter turns")
     return
   endif
 
@@ -115,8 +112,7 @@ subroutine check_rotation(error, turns)
     end select
     write(message,'(i0," x ",i0," with ",i0," degree rotation, sum=",es13.5," diff=",es13.5)') &
         n, m, 90*turns, actual, rotated_sum - actual
-    call check(err, actual == rotated_sum, trim(message))
-    call collect_error(error, err)
+    call check(error, actual == rotated_sum, trim(message))
   enddo ; enddo
 end subroutine check_rotation
 

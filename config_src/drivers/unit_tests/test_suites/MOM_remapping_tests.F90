@@ -13,8 +13,8 @@ use PCM_functions, only : PCM_reconstruction
 use PLM_functions, only : PLM_reconstruction, PLM_boundary_extrapolation
 use PPM_functions, only : PPM_reconstruction
 use regrid_edge_values, only : edge_values_explicit_h4
-use testdrive, only : error_type, new_unittest, test_failed, to_string, unittest_type
-use MOM_testdrive_utils, only : check_real_array, collect_error
+use testdrive, only : error_type, new_unittest, to_string, unittest_type
+use MOM_testdrive_utils, only : check_int_array, check_real_array, fail
 
 implicit none ; private
 
@@ -125,7 +125,6 @@ end subroutine collect_tests
 !> Check the remapping_core_w function for PPM_H4
 subroutine test_core_w_ppm_h4(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(remapping_CS) :: CS ! Remapping control structure
   real :: h0(4) ! Source grid thicknesses [H]
   real :: u0(4) ! Source grid values [A]
@@ -143,8 +142,7 @@ subroutine test_core_w_ppm_h4(error)
 
   call dzFromH1H2(4, h0, 3, h1, dx1)
   call remapping_core_w(CS, 4, h0, u0, 3, dx1, u1)
-  call check_real_array(err, u1, (/8.,0.,-8./), more='remapping_core_w() PPM_H4')
-  call collect_error(error, err)
+  call check_real_array(error, u1, (/8.,0.,-8./), more='remapping_core_w() PPM_H4')
 
   call end_remapping(CS)
 end subroutine test_core_w_ppm_h4
@@ -152,7 +150,6 @@ end subroutine test_core_w_ppm_h4
 !> Check the remapping_core_h function for PPM_H4
 subroutine test_core_h_ppm_h4(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(remapping_CS) :: CS ! Remapping control structure
   real :: h0(4) ! Source grid thicknesses [H]
   real :: u0(4) ! Source grid values [A]
@@ -171,16 +168,13 @@ subroutine test_core_h_ppm_h4(error)
   h2 = (/0.5, 0.5, 0.5, 0.5, 0.5, 0.5/)
 
   call remapping_core_h(CS, 4, h0, u0, 6, h2, u2, net_err=err_net)
-  call check_real_array(err, u2, (/10.,6.,2.,-2.,-6.,-10./), more='remapping_core_h() 2')
-  call collect_error(error, err)
+  call check_real_array(error, u2, (/10.,6.,2.,-2.,-6.,-10./), more='remapping_core_h() 2')
 
   call remapping_core_h(CS, 4, h0, u0, 6, (/.125,.125,.125,.125,.125,.125/), u2, net_err=err_net)
-  call check_real_array(err, u2, (/11.5,10.5,9.5,8.5,7.5,6.5/), more='remapping_core_h() 3')
-  call collect_error(error, err)
+  call check_real_array(error, u2, (/11.5,10.5,9.5,8.5,7.5,6.5/), more='remapping_core_h() 3')
 
   call remapping_core_h(CS, 4, h0, u0, 3, (/2.25,1.5,1./), u3, net_err=err_net)
-  call check_real_array(err, u3, (/3.,-10.5,-12./), more='remapping_core_h() 4')
-  call collect_error(error, err)
+  call check_real_array(error, u3, (/3.,-10.5,-12./), more='remapping_core_h() 4')
 
   call end_remapping(CS)
 end subroutine test_core_h_ppm_h4
@@ -188,74 +182,52 @@ end subroutine test_core_h_ppm_h4
 !> Check the piecewise constant reconstruction
 subroutine test_pcm_reconstruction(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   real :: ppoly0_E(3,2) ! Edge values of polynomials [A]
   real :: ppoly0_coefs(3,6) ! Coefficients of polynomials [A]
 
   ppoly0_E(:,:) = 0.0 ; ppoly0_coefs(:,:) = 0.0
   call PCM_reconstruction(3, (/1.,2.,4./), ppoly0_E, ppoly0_coefs)
-  call check_real_array(err, ppoly0_E(:,1), (/1.,2.,4./), more='PCM: left edges')
-  call collect_error(error, err)
-  call check_real_array(err, ppoly0_E(:,2), (/1.,2.,4./), more='PCM: right edges')
-  call collect_error(error, err)
-  call check_real_array(err, ppoly0_coefs(:,1), (/1.,2.,4./), more='PCM: P0')
-  call collect_error(error, err)
+  call check_real_array(error, ppoly0_E(:,1), (/1.,2.,4./), more='PCM: left edges')
+  call check_real_array(error, ppoly0_E(:,2), (/1.,2.,4./), more='PCM: right edges')
+  call check_real_array(error, ppoly0_coefs(:,1), (/1.,2.,4./), more='PCM: P0')
 end subroutine test_pcm_reconstruction
 
 !> Check the piecewise linear reconstruction, including its limiters
 subroutine test_plm_reconstruction(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   real :: ppoly0_E(3,2) ! Edge values of polynomials [A]
   real :: ppoly0_coefs(3,6) ! Coefficients of polynomials [A]
 
   ppoly0_E(:,:) = 0.0 ; ppoly0_coefs(:,:) = 0.0
 
   call PLM_reconstruction(3, (/1.,1.,1./), (/1.,3.,5./), ppoly0_E, ppoly0_coefs, h_neglect)
-  call check_real_array(err, ppoly0_E(:,1), (/1.,2.,5./), more='Unlim PLM: left edges')
-  call collect_error(error, err)
-  call check_real_array(err, ppoly0_E(:,2), (/1.,4.,5./), more='Unlim PLM: right edges')
-  call collect_error(error, err)
-  call check_real_array(err, ppoly0_coefs(:,1), (/1.,2.,5./), more='Unlim PLM: P0')
-  call collect_error(error, err)
-  call check_real_array(err, ppoly0_coefs(:,2), (/0.,2.,0./), more='Unlim PLM: P1')
-  call collect_error(error, err)
+  call check_real_array(error, ppoly0_E(:,1), (/1.,2.,5./), more='Unlim PLM: left edges')
+  call check_real_array(error, ppoly0_E(:,2), (/1.,4.,5./), more='Unlim PLM: right edges')
+  call check_real_array(error, ppoly0_coefs(:,1), (/1.,2.,5./), more='Unlim PLM: P0')
+  call check_real_array(error, ppoly0_coefs(:,2), (/0.,2.,0./), more='Unlim PLM: P1')
 
   call PLM_reconstruction(3, (/1.,1.,1./), (/1.,2.,7./), ppoly0_E, ppoly0_coefs, h_neglect)
-  call check_real_array(err, ppoly0_E(:,1), (/1.,1.,7./), more='Left lim PLM: left edges')
-  call collect_error(error, err)
-  call check_real_array(err, ppoly0_E(:,2), (/1.,3.,7./), more='Left lim PLM: right edges')
-  call collect_error(error, err)
-  call check_real_array(err, ppoly0_coefs(:,1), (/1.,1.,7./), more='Left lim PLM: P0')
-  call collect_error(error, err)
-  call check_real_array(err, ppoly0_coefs(:,2), (/0.,2.,0./), more='Left lim PLM: P1')
-  call collect_error(error, err)
+  call check_real_array(error, ppoly0_E(:,1), (/1.,1.,7./), more='Left lim PLM: left edges')
+  call check_real_array(error, ppoly0_E(:,2), (/1.,3.,7./), more='Left lim PLM: right edges')
+  call check_real_array(error, ppoly0_coefs(:,1), (/1.,1.,7./), more='Left lim PLM: P0')
+  call check_real_array(error, ppoly0_coefs(:,2), (/0.,2.,0./), more='Left lim PLM: P1')
 
   call PLM_reconstruction(3, (/1.,1.,1./), (/1.,6.,7./), ppoly0_E, ppoly0_coefs, h_neglect)
-  call check_real_array(err, ppoly0_E(:,1), (/1.,5.,7./), more='Right lim PLM: left edges')
-  call collect_error(error, err)
-  call check_real_array(err, ppoly0_E(:,2), (/1.,7.,7./), more='Right lim PLM: right edges')
-  call collect_error(error, err)
-  call check_real_array(err, ppoly0_coefs(:,1), (/1.,5.,7./), more='Right lim PLM: P0')
-  call collect_error(error, err)
-  call check_real_array(err, ppoly0_coefs(:,2), (/0.,2.,0./), more='Right lim PLM: P1')
-  call collect_error(error, err)
+  call check_real_array(error, ppoly0_E(:,1), (/1.,5.,7./), more='Right lim PLM: left edges')
+  call check_real_array(error, ppoly0_E(:,2), (/1.,7.,7./), more='Right lim PLM: right edges')
+  call check_real_array(error, ppoly0_coefs(:,1), (/1.,5.,7./), more='Right lim PLM: P0')
+  call check_real_array(error, ppoly0_coefs(:,2), (/0.,2.,0./), more='Right lim PLM: P1')
 
   call PLM_reconstruction(3, (/1.,2.,3./), (/1.,4.,9./), ppoly0_E, ppoly0_coefs, h_neglect)
-  call check_real_array(err, ppoly0_E(:,1), (/1.,2.,9./), more='Non-uniform line PLM: left edges')
-  call collect_error(error, err)
-  call check_real_array(err, ppoly0_E(:,2), (/1.,6.,9./), more='Non-uniform line PLM: right edges')
-  call collect_error(error, err)
-  call check_real_array(err, ppoly0_coefs(:,1), (/1.,2.,9./), more='Non-uniform line PLM: P0')
-  call collect_error(error, err)
-  call check_real_array(err, ppoly0_coefs(:,2), (/0.,4.,0./), more='Non-uniform line PLM: P1')
-  call collect_error(error, err)
+  call check_real_array(error, ppoly0_E(:,1), (/1.,2.,9./), more='Non-uniform line PLM: left edges')
+  call check_real_array(error, ppoly0_E(:,2), (/1.,6.,9./), more='Non-uniform line PLM: right edges')
+  call check_real_array(error, ppoly0_coefs(:,1), (/1.,2.,9./), more='Non-uniform line PLM: P0')
+  call check_real_array(error, ppoly0_coefs(:,2), (/0.,4.,0./), more='Non-uniform line PLM: P1')
 end subroutine test_plm_reconstruction
 
 !> Check the explicit fourth-order edge value estimates on a line and a parabola
 subroutine test_h4_edge_values(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   real :: ppoly0_E(5,2) ! Edge values of polynomials [A]
 
   ppoly0_E(:,:) = 0.0
@@ -263,24 +235,19 @@ subroutine test_h4_edge_values(error)
   call edge_values_explicit_h4(5, (/1.,1.,1.,1.,1./), (/1.,3.,5.,7.,9./), &
                                ppoly0_E, h_neglect=1e-10, answer_date=20190101)
   ! The next two tests currently fail due to roundoff, but pass when given a reasonable tolerance.
-  call check_real_array(err, ppoly0_E(:,1), (/0.,2.,4.,6.,8./), more='Line H4: left edges', thr=8.0e-15)
-  call collect_error(error, err)
-  call check_real_array(err, ppoly0_E(:,2), (/2.,4.,6.,8.,10./), more='Line H4: right edges', thr=1.0e-14)
-  call collect_error(error, err)
+  call check_real_array(error, ppoly0_E(:,1), (/0.,2.,4.,6.,8./), more='Line H4: left edges', thr=8.0e-15)
+  call check_real_array(error, ppoly0_E(:,2), (/2.,4.,6.,8.,10./), more='Line H4: right edges', thr=1.0e-14)
 
   call edge_values_explicit_h4(5, (/1.,1.,1.,1.,1./), (/1.,1.,7.,19.,37./), ppoly0_E, &
                                h_neglect=1e-10, answer_date=20190101)
   ! The next two tests are now passing when answer_date >= 20190101, but otherwise only work to roundoff.
-  call check_real_array(err, ppoly0_E(:,1), (/3.,0.,3.,12.,27./), more='Parabola H4: left edges', thr=2.7e-14)
-  call collect_error(error, err)
-  call check_real_array(err, ppoly0_E(:,2), (/0.,3.,12.,27.,48./), more='Parabola H4: right edges', thr=4.8e-14)
-  call collect_error(error, err)
+  call check_real_array(error, ppoly0_E(:,1), (/3.,0.,3.,12.,27./), more='Parabola H4: left edges', thr=2.7e-14)
+  call check_real_array(error, ppoly0_E(:,2), (/0.,3.,12.,27.,48./), more='Parabola H4: right edges', thr=4.8e-14)
 end subroutine test_h4_edge_values
 
 !> Check the piecewise parabolic reconstruction on a line, a parabola and with limiting
 subroutine test_ppm_reconstruction(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   real :: ppoly0_E(5,2) ! Edge values of polynomials [A]
   real :: ppoly0_coefs(5,6) ! Coefficients of polynomials [A]
 
@@ -290,66 +257,30 @@ subroutine test_ppm_reconstruction(error)
   ppoly0_E(:,2) = (/2.,4.,6.,8.,10./)
   call PPM_reconstruction(5, (/1.,1.,1.,1.,1./), (/1.,3.,5.,7.,9./), ppoly0_E, &
                           ppoly0_coefs, h_neglect, answer_date=20190101)
-  call check_real_array(err, ppoly0_coefs(:,1), (/1.,2.,4.,6.,9./), more='Line PPM: P0')
-  call collect_error(error, err)
-  call check_real_array(err, ppoly0_coefs(:,2), (/0.,2.,2.,2.,0./), more='Line PPM: P1')
-  call collect_error(error, err)
-  call check_real_array(err, ppoly0_coefs(:,3), (/0.,0.,0.,0.,0./), more='Line PPM: P2')
-  call collect_error(error, err)
+  call check_real_array(error, ppoly0_coefs(:,1), (/1.,2.,4.,6.,9./), more='Line PPM: P0')
+  call check_real_array(error, ppoly0_coefs(:,2), (/0.,2.,2.,2.,0./), more='Line PPM: P1')
+  call check_real_array(error, ppoly0_coefs(:,3), (/0.,0.,0.,0.,0./), more='Line PPM: P2')
 
   ppoly0_E(:,1) = (/0.,0.,3.,12.,27./)
   ppoly0_E(:,2) = (/0.,3.,12.,27.,48./)
   call PPM_reconstruction(5, (/1.,1.,1.,1.,1./), (/0.,1.,7.,19.,37./), ppoly0_E, &
                           ppoly0_coefs, h_neglect, answer_date=20190101)
-  call check_real_array(err, ppoly0_E(:,1), (/0.,0.,3.,12.,37./), more='Parabola PPM: left edges')
-  call collect_error(error, err)
-  call check_real_array(err, ppoly0_E(:,2), (/0.,3.,12.,27.,37./), more='Parabola PPM: right edges')
-  call collect_error(error, err)
-  call check_real_array(err, ppoly0_coefs(:,1), (/0.,0.,3.,12.,37./), more='Parabola PPM: P0')
-  call collect_error(error, err)
-  call check_real_array(err, ppoly0_coefs(:,2), (/0.,0.,6.,12.,0./), more='Parabola PPM: P1')
-  call collect_error(error, err)
-  call check_real_array(err, ppoly0_coefs(:,3), (/0.,3.,3.,3.,0./), more='Parabola PPM: P2')
-  call collect_error(error, err)
+  call check_real_array(error, ppoly0_E(:,1), (/0.,0.,3.,12.,37./), more='Parabola PPM: left edges')
+  call check_real_array(error, ppoly0_E(:,2), (/0.,3.,12.,27.,37./), more='Parabola PPM: right edges')
+  call check_real_array(error, ppoly0_coefs(:,1), (/0.,0.,3.,12.,37./), more='Parabola PPM: P0')
+  call check_real_array(error, ppoly0_coefs(:,2), (/0.,0.,6.,12.,0./), more='Parabola PPM: P1')
+  call check_real_array(error, ppoly0_coefs(:,3), (/0.,3.,3.,3.,0./), more='Parabola PPM: P2')
 
   ppoly0_E(:,1) = (/0.,0.,6.,10.,15./)
   ppoly0_E(:,2) = (/0.,6.,12.,17.,15./)
   call PPM_reconstruction(5, (/1.,1.,1.,1.,1./), (/0.,5.,7.,16.,15./), ppoly0_E, &
                           ppoly0_coefs, h_neglect, answer_date=20190101)
-  call check_real_array(err, ppoly0_E(:,1), (/0.,3.,6.,16.,15./), more='Limits PPM: left edges')
-  call collect_error(error, err)
-  call check_real_array(err, ppoly0_E(:,2), (/0.,6.,9.,16.,15./), more='Limits PPM: right edges')
-  call collect_error(error, err)
-  call check_real_array(err, ppoly0_coefs(:,1), (/0.,3.,6.,16.,15./), more='Limits PPM: P0')
-  call collect_error(error, err)
-  call check_real_array(err, ppoly0_coefs(:,2), (/0.,6.,0.,0.,0./), more='Limits PPM: P1')
-  call collect_error(error, err)
-  call check_real_array(err, ppoly0_coefs(:,3), (/0.,-3.,3.,0.,0./), more='Limits PPM: P2')
-  call collect_error(error, err)
+  call check_real_array(error, ppoly0_E(:,1), (/0.,3.,6.,16.,15./), more='Limits PPM: left edges')
+  call check_real_array(error, ppoly0_E(:,2), (/0.,6.,9.,16.,15./), more='Limits PPM: right edges')
+  call check_real_array(error, ppoly0_coefs(:,1), (/0.,3.,6.,16.,15./), more='Limits PPM: P0')
+  call check_real_array(error, ppoly0_coefs(:,2), (/0.,6.,0.,0.,0./), more='Limits PPM: P1')
+  call check_real_array(error, ppoly0_coefs(:,3), (/0.,-3.,3.,0.,0./), more='Limits PPM: P2')
 end subroutine test_ppm_reconstruction
-
-!> Check that two integer arrays are identical, noting the first element that differs
-subroutine check_int_array(error, actual, expected, more)
-  type(error_type), allocatable, intent(out) :: error !< Failure, if any
-  integer,                    intent(in)  :: actual(:)   !< The values being tested
-  integer,                    intent(in)  :: expected(:) !< The expected values
-  character(len=*),           intent(in)  :: more        !< Context added to any failure message
-  ! Local variables
-  integer :: n ! An index
-
-  if (size(actual) /= size(expected)) then
-    call test_failed(error, "Array size mismatch", "expected "//to_string(size(expected))// &
-                     " elements but got "//to_string(size(actual)), more)
-    return
-  endif
-  do n = 1, size(actual)
-    if (actual(n) /= expected(n)) then
-      call test_failed(error, "Integer array mismatch", "element "//to_string(n)//", expected "// &
-                       to_string(expected(n))//" but got "//to_string(actual(n)), more)
-      return
-    endif
-  enddo
-end subroutine check_int_array
 
 !> Find the intersection of a source and target grid and check all of the index and thickness arrays.
 !! The arrays that are found are returned so that they can be used in later checks.
@@ -378,26 +309,17 @@ subroutine intersect_and_check(error, n0, h0, n1, h1, exp_h_sub, exp_h0_eff, exp
   integer, intent(out) :: itgt_end(n1) !< Index of the last sub-cell in each target cell
   integer, intent(out) :: isub_src(n0+n1+1) !< Source cell of each sub-cell
   ! Local variables
-  type(error_type), allocatable :: err ! The result of a single check
 
   call intersect_src_tgt_grids(n0, h0, n1, h1, h_sub, h0_eff, &
                                isrc_start, isrc_end, isrc_max, itgt_start, itgt_end, isub_src)
-  call check_real_array(err, h_sub, exp_h_sub, more='h_sub')
-  call collect_error(error, err)
-  call check_real_array(err, h0_eff, exp_h0_eff, more='h0_eff')
-  call collect_error(error, err)
-  call check_int_array(err, isrc_start, exp_isrc_start, more='isrc_start')
-  call collect_error(error, err)
-  call check_int_array(err, isrc_end, exp_isrc_end, more='isrc_end')
-  call collect_error(error, err)
-  call check_int_array(err, isrc_max, exp_isrc_max, more='isrc_max')
-  call collect_error(error, err)
-  call check_int_array(err, itgt_start, exp_itgt_start, more='itgt_start')
-  call collect_error(error, err)
-  call check_int_array(err, itgt_end, exp_itgt_end, more='itgt_end')
-  call collect_error(error, err)
-  call check_int_array(err, isub_src, exp_isub_src, more='isub_src')
-  call collect_error(error, err)
+  call check_real_array(error, h_sub, exp_h_sub, more='h_sub')
+  call check_real_array(error, h0_eff, exp_h0_eff, more='h0_eff')
+  call check_int_array(error, isrc_start, exp_isrc_start, more='isrc_start')
+  call check_int_array(error, isrc_end, exp_isrc_end, more='isrc_end')
+  call check_int_array(error, isrc_max, exp_isrc_max, more='isrc_max')
+  call check_int_array(error, itgt_start, exp_itgt_start, more='itgt_start')
+  call check_int_array(error, itgt_end, exp_itgt_end, more='itgt_end')
+  call check_int_array(error, isub_src, exp_isub_src, more='isub_src')
 end subroutine intersect_and_check
 
 !> Remap a column from a source grid to a sub-grid, and optionally on to a target grid, with
@@ -422,7 +344,6 @@ subroutine plm_sub_grid_and_check(error, n0, h0, u0, n1, h1, h_sub, h0_eff, isrc
   logical, intent(in) :: check_om4 !< If true, also check the OM4 version of the remapping to sub-cells
   real, optional, intent(in) :: exp_u1(n1) !< If present, the expected target grid values [A]
   ! Local variables
-  type(error_type), allocatable :: err ! The result of a single check
   real :: ppoly0_E(n0,2) ! Edge values of polynomials [A]
   real :: ppoly0_coefs(n0,2) ! Coefficients of polynomials [A]
   real :: u_sub(n0+n1+1) ! Sub-cell values [A]
@@ -437,24 +358,20 @@ subroutine plm_sub_grid_and_check(error, n0, h0, u0, n1, h1, h_sub, h0_eff, isrc
     call remap_src_to_sub_grid_om4(n0, h0, u0, ppoly0_E, ppoly0_coefs, &
                                    n1, h_sub, h0_eff, isrc_start, isrc_end, isrc_max, isub_src, &
                                    INTEGRATION_PLM, .false., u_sub, uh_sub, u02_err)
-    call check_real_array(err, u_sub, exp_u_sub, more='u_sub om4')
-    call collect_error(error, err)
+    call check_real_array(error, u_sub, exp_u_sub, more='u_sub om4')
   endif
   call remap_src_to_sub_grid(n0, h0, u0, ppoly0_E, ppoly0_coefs, &
                              n1, h_sub, isrc_start, isrc_end, isrc_max, isub_src, &
                              INTEGRATION_PLM, .false., u_sub, uh_sub, u02_err)
-  call check_real_array(err, u_sub, exp_u_sub, more='u_sub')
-  call collect_error(error, err)
+  call check_real_array(error, u_sub, exp_u_sub, more='u_sub')
 
   if (present(exp_u1)) then
     call remap_sub_to_tgt_grid(n0, n1, h1, h_sub, u_sub, uh_sub, itgt_start, itgt_end, &
                                .false., .false., .false., u1, u02_err)
-    call check_real_array(err, u1, exp_u1, more='u1')
-    call collect_error(error, err)
+    call check_real_array(error, u1, exp_u1, more='u1')
     call remap_sub_to_tgt_grid(n0, n1, h1, h_sub, u_sub, uh_sub, itgt_start, itgt_end, &
                                .true., .false., .false., u1, u02_err)
-    call check_real_array(err, u1, exp_u1, more='u1.b')
-    call collect_error(error, err)
+    call check_real_array(error, u1, exp_u1, more='u1.b')
   endif
 end subroutine plm_sub_grid_and_check
 
@@ -642,7 +559,6 @@ end subroutine test_intersect_6
 !! in the source, and with and without the OM4 treatment of the bottom layer.
 subroutine test_plm_remap_vanished(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(remapping_CS) :: CS ! Remapping control structure
   real :: u2(2) ! Target grid values [A]
 
@@ -651,45 +567,37 @@ subroutine test_plm_remap_vanished(error)
 
   ! Remapping to just the two interior layers yields the same values as u_src(2:3)
   call remapping_core_h(CS, 4, (/0.,1.,1.,0./), (/5.,4.,2.,1./), 2, (/1.,1./), u2)
-  call check_real_array(err, u2, (/4.,2./), more='PLM: remapped  h=0110->h=11 om4')
-  call collect_error(error, err)
+  call check_real_array(error, u2, (/4.,2./), more='PLM: remapped  h=0110->h=11 om4')
   call remapping_core_h(CS, 4, (/0.,1.,1.,0./), (/5.,4.,2.,1./), 2, (/1.,1./), u2)
-  call check_real_array(err, u2, (/4.,2./), more='PLM: remapped  h=0110->h=11')
-  call collect_error(error, err)
+  call check_real_array(error, u2, (/4.,2./), more='PLM: remapped  h=0110->h=11')
 
   ! Remapping to two layers that are deeper. For the bottom layer of thickness 4,
   ! the first 1/4 has average 2, the remaining 3/4 has the bottom edge value or 1
   ! yielding an average of 1.25
   call remapping_core_h(CS, 4, (/0.,1.,1.,0./), (/5.,4.,2.,1./), 2, (/1.,4./), u2)
-  call check_real_array(err, u2, (/4.,1.25/), more='PLM: remapped  h=0110->h=14 om4')
-  call collect_error(error, err)
+  call check_real_array(error, u2, (/4.,1.25/), more='PLM: remapped  h=0110->h=14 om4')
   call remapping_core_h(CS, 4, (/0.,1.,1.,0./), (/5.,4.,2.,1./), 2, (/1.,4./), u2)
-  call check_real_array(err, u2, (/4.,1.25/), more='PLM: remapped  h=0110->h=14')
-  call collect_error(error, err)
+  call check_real_array(error, u2, (/4.,1.25/), more='PLM: remapped  h=0110->h=14')
 
   ! Remapping to two layers with lowest layer not reach the bottom.
   ! Here, the bottom layer samples top half of source yeilding 2.5.
   ! Note: OM4 used the value as if the target layer was the same thickness as source.
   call remapping_set_param(CS, om4_remap_via_sub_cells=.true.)
   call remapping_core_h(CS, 4, (/0.,4.,4.,0./), (/5.,4.,2.,1./), 2, (/4.,2./), u2)
-  call check_real_array(err, u2, (/4.,2./), more='PLM: remapped  h=0440->h=42 om4 (with known bug)')
-  call collect_error(error, err)
+  call check_real_array(error, u2, (/4.,2./), more='PLM: remapped  h=0440->h=42 om4 (with known bug)')
   call remapping_set_param(CS, om4_remap_via_sub_cells=.false.)
   call remapping_core_h(CS, 4, (/0.,4.,4.,0./), (/5.,4.,2.,1./), 2, (/4.,2./), u2)
-  call check_real_array(err, u2, (/4.,2.5/), more='PLM: remapped  h=0440->h=42')
-  call collect_error(error, err)
+  call check_real_array(error, u2, (/4.,2.5/), more='PLM: remapped  h=0440->h=42')
 
   ! Remapping to two layers with no layers sampling the bottom source layer
   ! The first layer samples the top half of u1, yielding 4.5
   ! The second layer samples the next quarter of u1, yielding 3.75
   call remapping_set_param(CS, om4_remap_via_sub_cells=.true.)
   call remapping_core_h(CS, 4, (/0.,5.,5.,0./), (/5.,4.,2.,1./), 2, (/2.,2./), u2)
-  call check_real_array(err, u2, (/4.5,3.5/), more='PLM: remapped  h=0880->h=21 om4 (with known bug)')
-  call collect_error(error, err)
+  call check_real_array(error, u2, (/4.5,3.5/), more='PLM: remapped  h=0880->h=21 om4 (with known bug)')
   call remapping_set_param(CS, om4_remap_via_sub_cells=.false.)
   call remapping_core_h(CS, 4, (/0.,4.,4.,0./), (/5.,4.,2.,1./), 2, (/2.,1./), u2)
-  call check_real_array(err, u2, (/4.5,3.75/), more='PLM: remapped  h=0440->h=21')
-  call collect_error(error, err)
+  call check_real_array(error, u2, (/4.5,3.75/), more='PLM: remapped  h=0440->h=21')
 
   call end_remapping(CS)
 end subroutine test_plm_remap_vanished
@@ -713,10 +621,9 @@ end subroutine test_plm_remap_profile_om4
 !> Check PLM remapping of a column with 8 layers, of which 1 at the top and 2 at the bottom are
 !! vanished, and the rest have thickness 1.0, for a total depth of 5, with u(z) = 1 + z.
 subroutine plm_remap_profile(error, om4)
-  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(error_type), allocatable, intent(inout) :: error !< All failures, if any
   logical, intent(in) :: om4 !< If true, use the OM4 algorithm for remapping via sub-cells
   ! Local variables
-  type(error_type), allocatable :: err ! The result of a single check
   type(remapping_CS) :: CS ! Remapping control structure
   real :: h0(8) ! Source grid thicknesses [H]
   real :: u0(8) ! Source grid values [A]
@@ -738,48 +645,41 @@ subroutine plm_remap_profile(error, om4)
 
   ! Unchanged grid
   call remapping_core_h( CS, 8, h0, u0, 8, [0.,1.,1.,1.,1.,1.,0.,0.], u1)
-  call check_real_array(err, u1, (/1.0,1.5,2.5,3.5,4.5,5.5,6.0,6.0/), &
+  call check_real_array(error, u1, (/1.0,1.5,2.5,3.5,4.5,5.5,6.0,6.0/), &
                         more='PLM: remapped  h=01111100->h=01111100'//om4_tag)
-  call collect_error(error, err)
 
   ! Removing vanished layers (unchanged values for non-vanished layers, layer centers 0.5, 1.5, 2.5, 3.5, 4.5)
   call remapping_core_h( CS, 8, h0, u0, 5, [1.,1.,1.,1.,1.], u1(1:5))
-  call check_real_array(err, u1(1:5), (/1.5,2.5,3.5,4.5,5.5/), more='PLM: remapped  h=01111100->h=11111'//om4_tag)
-  call collect_error(error, err)
+  call check_real_array(error, u1(1:5), (/1.5,2.5,3.5,4.5,5.5/), more='PLM: remapped  h=01111100->h=11111'//om4_tag)
 
   ! Remapping to variable thickness layers (layer centers 0.25, 1.0, 2.25, 4.0)
   call remapping_core_h( CS, 8, h0, u0, 4, [0.5,1.,1.5,2.], u1(1:4))
-  call check_real_array(err, u1(1:4), (/1.25,2.,3.25,5./), more='PLM: remapped  h=01111100->h=h1t2'//om4_tag)
-  call collect_error(error, err)
+  call check_real_array(error, u1(1:4), (/1.25,2.,3.25,5./), more='PLM: remapped  h=01111100->h=h1t2'//om4_tag)
 
   ! Remapping to variable thickness + vanished layers (layer centers 0.25, 1.0, 1.5, 2.25, 4.0)
   call remapping_core_h( CS, 8, h0, u0, 6, [0.5,1.,0.,1.5,2.,0.], u1(1:6))
-  call check_real_array(err, u1(1:6), (/1.25,2.,2.5,3.25,5.,6./), more='PLM: remapped  h=01111100->h=h10t20'//om4_tag)
-  call collect_error(error, err)
+  call check_real_array(error, u1(1:6), (/1.25,2.,2.5,3.25,5.,6./), more='PLM: remapped  h=01111100->h=h10t20'//om4_tag)
 
   ! Remapping to deeper water column (layer centers 0.75, 2.25, 3., 5., 8.)
   call remapping_core_h( CS, 8, h0, u0, 5, [1.5,1.5,0.,4.,2.], u1(1:5))
-  call check_real_array(err, u1(1:5), (/1.75,3.25,4.,5.5,6./), more='PLM: remapped  h=01111100->h=tt02'//om4_tag)
-  call collect_error(error, err)
+  call check_real_array(error, u1(1:5), (/1.75,3.25,4.,5.5,6./), more='PLM: remapped  h=01111100->h=tt02'//om4_tag)
 
   ! Remapping to slightly shorter water column (layer centers 0.5, 1.5, 2.5,, 3.5, 4.25)
   call remapping_core_h( CS, 8, h0, u0, 5, [1.,1.,1.,1.,0.5], u1(1:5))
   if (.not.om4) then
-    call check_real_array(err, u1(1:5), (/1.5,2.5,3.5,4.5,5.25/), more='PLM: remapped  h=01111100->h=1111h')
+    call check_real_array(error, u1(1:5), (/1.5,2.5,3.5,4.5,5.25/), more='PLM: remapped  h=01111100->h=1111h')
   else
-    call check_real_array(err, u1(1:5), (/1.5,2.5,3.5,4.5,5.5/), &
+    call check_real_array(error, u1(1:5), (/1.5,2.5,3.5,4.5,5.5/), &
                           more='PLM: remapped  h=01111100->h=1111h om4 (known bug)')
   endif
-  call collect_error(error, err)
 
   ! Remapping to much shorter water column (layer centers 0.25, 0.5, 1.)
   call remapping_core_h( CS, 8, h0, u0, 3, [0.5,0.,1.], u1(1:3))
   if (.not.om4) then
-    call check_real_array(err, u1(1:3), (/1.25,1.5,2./), more='PLM: remapped  h=01111100->h=h01')
+    call check_real_array(error, u1(1:3), (/1.25,1.5,2./), more='PLM: remapped  h=01111100->h=h01')
   else
-    call check_real_array(err, u1(1:3), (/1.25,1.5,1.875/), more='PLM: remapped  h=01111100->h=h01 om4 (known bug)')
+    call check_real_array(error, u1(1:3), (/1.25,1.5,1.875/), more='PLM: remapped  h=01111100->h=h01 om4 (known bug)')
   endif
-  call collect_error(error, err)
 
   call end_remapping(CS)
 end subroutine plm_remap_profile
@@ -836,13 +736,11 @@ subroutine check_interp(error, msg, nsrc, h_src, u_src, ndest, h_dest, u_true)
   real, dimension(ndest),   intent(in) :: h_dest !< Thickness of destination cells [H]
   real, dimension(ndest+1), intent(in) :: u_true !< Correct value at destination cell interfaces [A]
   ! Local variables
-  type(error_type), allocatable :: err ! The result of a single check
   real, dimension(ndest+1) :: u_dest ! Interpolated value at destination cell interfaces [A]
 
   ! Interpolate from src to dest
   call interpolate_column(nsrc, h_src, u_src, ndest, h_dest, u_dest, .true.)
-  call check_real_array(err, u_dest, u_true, more=msg)
-  call collect_error(error, err)
+  call check_real_array(error, u_dest, u_true, more=msg)
 end subroutine check_interp
 
 !> Check that reintegrate_column() produces the correct answer for a series of test cases.
@@ -901,19 +799,16 @@ subroutine check_reintegrate(error, msg, nsrc, h_src, uh_src, ndest, h_dest, uh_
   real, dimension(ndest), intent(in) :: h_dest  !< Thickness of destination cells [H]
   real, dimension(ndest), intent(in) :: uh_true !< Correct value of destination cell stuff [A H]
   ! Local variables
-  type(error_type), allocatable :: err ! The result of a single check
   real, dimension(ndest) :: uh_dest ! Reintegrated value on destination cells [A H]
 
   ! Reintegrate from src to dest
   call reintegrate_column(nsrc, h_src, uh_src, ndest, h_dest, uh_dest)
-  call check_real_array(err, uh_dest, uh_true, more=msg)
-  call collect_error(error, err)
+  call check_real_array(error, uh_dest, uh_true, more=msg)
 end subroutine check_reintegrate
 
 !> Check that remapping to the exact same grid leaves values unchanged when using a class-based scheme
 subroutine test_class_unchanged_simple(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(remapping_CS) :: CS ! Remapping control structure
   real :: h0(8) ! Source grid thicknesses [H]
   real :: u0(8) ! Source grid values [A]
@@ -923,8 +818,7 @@ subroutine test_class_unchanged_simple(error)
   u0 = (/1.0, 1.5, 2.5, 3.5, 4.5, 5.5, 6.0, 6.0/)
   call initialize_remapping(CS, 'C_PLM_CW', nk=8)
   call remapping_core_h( CS, 8, h0, u0, 8, [0.,1.,1.,1.,1.,1.,0.,0.], u1 )
-  call check_real_array(err, u1, u0, more='remapping_core to unchanged grid with class')
-  call collect_error(error, err)
+  call check_real_array(error, u1, u0, more='remapping_core to unchanged grid with class')
 
   call end_remapping(CS)
 end subroutine test_class_unchanged_simple
@@ -943,7 +837,7 @@ end subroutine seed_random_numbers
 
 !> Test class-based remapping for internal consistency on random data
 subroutine check_recon_consistency(error, scheme)
-  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(error_type), allocatable, intent(inout) :: error !< All failures, if any
   character(len=*),   intent(in)    :: scheme  !< Name of scheme to use
   ! Local variables
   type(remapping_CS) :: remapCS !< Remapping control structure
@@ -971,16 +865,16 @@ subroutine check_recon_consistency(error, scheme)
     endif
   enddo
 
-  if (n_bad > 0) call test_failed(error, trim(to_string(num_comp_samp))//' consistency tests of '//scheme, &
-                                  to_string(n_bad)//' inconsistent reconstructions, the first at iteration '// &
-                                  to_string(first_iter))
+  if (n_bad > 0) call fail(error, trim(to_string(num_comp_samp))//' consistency tests of '//scheme, &
+                           to_string(n_bad)//' inconsistent reconstructions, the first at iteration '// &
+                           to_string(first_iter))
 
   call remapCS%reconstruction%destroy()
 end subroutine check_recon_consistency
 
 !> Test that remapping a uniform field remains uniform
 subroutine check_preserve_uniform(error, scheme)
-  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(error_type), allocatable, intent(inout) :: error !< All failures, if any
   character(len=*),   intent(in)    :: scheme  !< Name of scheme to use
   ! Local variables
   type(remapping_CS) :: remapCS !< Remapping control structure
@@ -1015,9 +909,9 @@ subroutine check_preserve_uniform(error, scheme)
     endif
   enddo
 
-  if (n_bad > 0) call test_failed(error, trim(to_string(num_comp_samp))//' uniformity tests of '//scheme, &
-                                  to_string(n_bad)//' non-uniform results, the first at iteration '// &
-                                  to_string(first_iter))
+  if (n_bad > 0) call fail(error, trim(to_string(num_comp_samp))//' uniformity tests of '//scheme, &
+                           to_string(n_bad)//' non-uniform results, the first at iteration '// &
+                           to_string(first_iter))
 
   call end_remapping(remapCS)
 end subroutine check_preserve_uniform
@@ -1029,7 +923,7 @@ end subroutine check_preserve_uniform
 !!    implying that     ( A * B ) / A != B
 !! 2) this test does not work for vanished layers
 subroutine check_unchanged_grid(error, scheme)
-  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(error_type), allocatable, intent(inout) :: error !< All failures, if any
   character(len=*),   intent(in)    :: scheme  !< Name of scheme to use
   ! Local variables
   type(remapping_CS) :: remapCS !< Remapping control structure
@@ -1064,9 +958,9 @@ subroutine check_unchanged_grid(error, scheme)
     endif
   enddo
 
-  if (n_bad > 0) call test_failed(error, trim(to_string(num_comp_samp))//' unchanged grid tests of '//scheme, &
-                                  to_string(n_bad)//' changed results, the first at iteration '// &
-                                  to_string(first_iter))
+  if (n_bad > 0) call fail(error, trim(to_string(num_comp_samp))//' unchanged grid tests of '//scheme, &
+                           to_string(n_bad)//' changed results, the first at iteration '// &
+                           to_string(first_iter))
 
   call end_remapping(remapCS)
 end subroutine check_unchanged_grid
@@ -1079,7 +973,7 @@ end subroutine check_unchanged_grid
 !! with the same options as the first scheme.
 subroutine check_compare_schemes(error, msg, scheme1, scheme2, answer_date, boundary_extrapolation, &
                                  om4_remap_via_sub_cells, force_bounds_in_subcell, n0, n1, frac_vanished)
-  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(error_type), allocatable, intent(inout) :: error !< All failures, if any
   character(len=*), intent(in) :: msg !< Message to label test
   character(len=*), intent(in) :: scheme1 !< Name of the first scheme
   character(len=*), intent(in) :: scheme2 !< Name of the second scheme
@@ -1134,8 +1028,8 @@ subroutine check_compare_schemes(error, msg, scheme1, scheme2, answer_date, boun
     max_diff = 0.
     do k=1,n1 ; max_diff = max(max_diff, abs( u2(k) - u1(k) )) ; enddo
     if (max_diff > 0.) then
-      call test_failed(error, trim(to_string(num_comp_samp))//' comparisons of '//msg, &
-                       'The answers differ at iteration '//to_string(iter)//' by up to '//to_string(max_diff))
+      call fail(error, trim(to_string(num_comp_samp))//' comparisons of '//msg, &
+                'The answers differ at iteration '//to_string(iter)//' by up to '//to_string(max_diff))
       exit
     endif
   enddo

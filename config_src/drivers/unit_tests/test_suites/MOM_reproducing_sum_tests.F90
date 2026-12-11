@@ -14,8 +14,8 @@ use MOM_domains, only : MOM_domain_type, create_MOM_domain, MOM_infra_init, MOM_
 use MOM_domains, only : MOM_define_layout
 use MOM_error_handler, only : MOM_set_verbosity
 use MOM_hor_index, only : hor_index_type, hor_index_init
-use testdrive, only : check, error_type, new_unittest, unittest_type, to_string
-use MOM_testdrive_utils, only : check_real
+use testdrive, only : error_type, new_unittest, unittest_type, to_string
+use MOM_testdrive_utils, only : check, check_real
 
 implicit none ; private
 

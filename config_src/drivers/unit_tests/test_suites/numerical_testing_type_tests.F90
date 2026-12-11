@@ -7,8 +7,8 @@ module numerical_testing_type_tests
 
 use, intrinsic :: iso_fortran_env, only : iostat_end
 use numerical_testing_type, only : testing
-use testdrive, only : check, error_type, new_unittest, unittest_type
-use MOM_testdrive_utils, only : collect_error
+use testdrive, only : error_type, new_unittest, unittest_type
+use MOM_testdrive_utils, only : check
 
 implicit none ; private
 
@@ -31,7 +31,7 @@ end subroutine collect_tests
 !> Open a scratch stream for expected failure messages.
 subroutine open_output(unit, error)
   integer, intent(out) :: unit !< Scratch stream
-  type(error_type), allocatable, intent(out) :: error !< Failure, if any
+  type(error_type), allocatable, intent(inout) :: error !< Failure, if any
   integer :: status ! I/O status
 
   open(newunit=unit, status="scratch", action="readwrite", iostat=status)
@@ -48,8 +48,7 @@ end subroutine setup_test
 
 !> Check and report the outcomes of passing, ignored, and failed checks.
 subroutine check_outcomes(error, unit, passed, ignored, failed)
-  type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
+  type(error_type), allocatable, intent(inout) :: error !< All failures, if any
   integer, intent(in) :: unit !< Scratch stream
   type(testing), intent(inout) :: passed, ignored, failed !< Testing instances
   logical :: passed_state, ignored_state, failed_state ! Results of summaries
@@ -59,14 +58,10 @@ subroutine check_outcomes(error, unit, passed, ignored, failed)
   ignored_state = ignored%summarize("ignored")
   failed_state = failed%summarize("failing")
   close(unit, iostat=status)
-  call check(err, status, 0, "Closing scratch output")
-  call collect_error(error, err)
-  call check(err, .not. passed_state, "A passing check must not fail")
-  call collect_error(error, err)
-  call check(err, .not. ignored_state, "An ignored check must not fail")
-  call collect_error(error, err)
-  call check(err, failed_state, "A failing check must report failure")
-  call collect_error(error, err)
+  call check(error, status, 0, "Closing scratch output")
+  call check(error, .not. passed_state, "A passing check must not fail")
+  call check(error, .not. ignored_state, "An ignored check must not fail")
+  call check(error, failed_state, "A failing check must report failure")
 end subroutine check_outcomes
 
 !> Check that explicit test results update the state.
@@ -140,7 +135,6 @@ end subroutine test_integer_array
 !> Check summaries for an empty instance and a sequence of checks.
 subroutine test_summary(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(testing) :: instance ! Test state
   logical :: empty_state, failed_state ! Results of summaries
   logical :: found_counts, found_first ! Whether the summary includes the expected details
@@ -178,18 +172,12 @@ subroutine test_summary(error)
     if (status == iostat_end) status = 0
   endif
   close(unit, iostat=close_status)
-  call check(err, close_status, 0, "Closing scratch output")
-  call collect_error(error, err)
-  call check(err, status, 0, "Reading scratch output")
-  call collect_error(error, err)
-  call check(err, .not. empty_state, "An empty summary must pass")
-  call collect_error(error, err)
-  call check(err, failed_state, "A summary must report failure")
-  call collect_error(error, err)
-  call check(err, found_counts, "Summary must report four failures in twelve tests")
-  call collect_error(error, err)
-  call check(err, found_first, "Summary must report the first failure")
-  call collect_error(error, err)
+  call check(error, close_status, 0, "Closing scratch output")
+  call check(error, status, 0, "Reading scratch output")
+  call check(error, .not. empty_state, "An empty summary must pass")
+  call check(error, failed_state, "A summary must report failure")
+  call check(error, found_counts, "Summary must report four failures in twelve tests")
+  call check(error, found_first, "Summary must report the first failure")
 end subroutine test_summary
 
 end module numerical_testing_type_tests

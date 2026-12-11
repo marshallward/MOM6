@@ -5,14 +5,22 @@
 !> Helpers shared by the test-drive unit test suites.
 module MOM_testdrive_utils
 
-use, intrinsic :: iso_fortran_env, only : error_unit, output_unit
+use, intrinsic :: iso_fortran_env, only : error_unit, output_unit, int32, int64
 use, intrinsic :: ieee_arithmetic, only : ieee_is_nan
-use testdrive, only : check, collect_interface, error_type, get_argument, run_selected, run_testsuite
-use testdrive, only : test_failed, to_string, unittest_type
+use testdrive, only : td_check => check, collect_interface, error_type, get_argument, run_selected
+use testdrive, only : run_testsuite, test_failed, to_string, unittest_type
 
 implicit none ; private
 
-public :: collect_error, run_unit_test_driver, check_real, check_real_array
+public :: collect_error, run_unit_test_driver, check, check_real, check_real_array, check_int_array, fail
+
+!> Check a condition or compare a value against the expected value, with the same arguments as the
+!! check() from test-drive.  Unlike test-drive's check(), a failure is added to any failures
+!! already recorded in error, so that a test runs all of its checks and reports every failure.
+!! All of the checks and fail() in this module accumulate their failures in this way.
+interface check
+  module procedure check_true, check_logical, check_int32, check_int64, check_string, check_float
+end interface check
 
 contains
 
@@ -78,12 +86,114 @@ subroutine collect_error(error, check_error)
   deallocate(check_error)
 end subroutine collect_error
 
+!> Record a failure, adding it to any failures already recorded.
+subroutine fail(error, message, more, and_more)
+  type(error_type), allocatable, intent(inout) :: error !< Accumulated failures for the test
+  character(len=*),           intent(in) :: message  !< The failure message
+  character(len=*), optional, intent(in) :: more     !< Another line of the failure message
+  character(len=*), optional, intent(in) :: and_more !< Another line of the failure message
+  ! Local variables
+  type(error_type), allocatable :: err ! The new failure
+
+  call test_failed(err, message, more, and_more)
+  call collect_error(error, err)
+end subroutine fail
+
+!> Check that a logical expression is true.
+subroutine check_true(error, expression, message, more)
+  type(error_type), allocatable, intent(inout) :: error !< Accumulated failures for the test
+  logical,                    intent(in) :: expression !< The condition being tested
+  character(len=*), optional, intent(in) :: message    !< A message to use in place of the default
+  character(len=*), optional, intent(in) :: more       !< Context added to any failure message
+  ! Local variables
+  type(error_type), allocatable :: err ! The result of this check
+
+  call td_check(err, expression, message, more)
+  call collect_error(error, err)
+end subroutine check_true
+
+!> Check that a logical value matches the expected value.
+subroutine check_logical(error, actual, expected, message, more)
+  type(error_type), allocatable, intent(inout) :: error !< Accumulated failures for the test
+  logical,                    intent(in) :: actual   !< The value being tested
+  logical,                    intent(in) :: expected !< The expected value
+  character(len=*), optional, intent(in) :: message  !< A message to use in place of the default
+  character(len=*), optional, intent(in) :: more     !< Context added to any failure message
+  ! Local variables
+  type(error_type), allocatable :: err ! The result of this check
+
+  call td_check(err, actual, expected, message, more)
+  call collect_error(error, err)
+end subroutine check_logical
+
+!> Check that a 32-bit integer matches the expected value.
+subroutine check_int32(error, actual, expected, message, more)
+  type(error_type), allocatable, intent(inout) :: error !< Accumulated failures for the test
+  integer(kind=int32),        intent(in) :: actual   !< The value being tested
+  integer(kind=int32),        intent(in) :: expected !< The expected value
+  character(len=*), optional, intent(in) :: message  !< A message to use in place of the default
+  character(len=*), optional, intent(in) :: more     !< Context added to any failure message
+  ! Local variables
+  type(error_type), allocatable :: err ! The result of this check
+
+  call td_check(err, actual, expected, message, more)
+  call collect_error(error, err)
+end subroutine check_int32
+
+!> Check that a 64-bit integer matches the expected value.
+subroutine check_int64(error, actual, expected, message, more)
+  type(error_type), allocatable, intent(inout) :: error !< Accumulated failures for the test
+  integer(kind=int64),        intent(in) :: actual   !< The value being tested
+  integer(kind=int64),        intent(in) :: expected !< The expected value
+  character(len=*), optional, intent(in) :: message  !< A message to use in place of the default
+  character(len=*), optional, intent(in) :: more     !< Context added to any failure message
+  ! Local variables
+  type(error_type), allocatable :: err ! The result of this check
+
+  call td_check(err, actual, expected, message, more)
+  call collect_error(error, err)
+end subroutine check_int64
+
+!> Check that a string matches the expected string.
+subroutine check_string(error, actual, expected, message, more)
+  type(error_type), allocatable, intent(inout) :: error !< Accumulated failures for the test
+  character(len=*),           intent(in) :: actual   !< The string being tested
+  character(len=*),           intent(in) :: expected !< The expected string
+  character(len=*), optional, intent(in) :: message  !< A message to use in place of the default
+  character(len=*), optional, intent(in) :: more     !< Context added to any failure message
+  ! Local variables
+  type(error_type), allocatable :: err ! The result of this check
+
+  call td_check(err, actual, expected, message, more)
+  call collect_error(error, err)
+end subroutine check_string
+
+!> Check that a real value matches the expected value to within a tolerance, using test-drive's
+!! comparison, which never fails for a NaN compared against a tolerance.  Use check_real() to
+!! also fail on a NaN.
+subroutine check_float(error, actual, expected, message, more, thr, rel)
+  type(error_type), allocatable, intent(inout) :: error !< Accumulated failures for the test
+  real,                       intent(in) :: actual   !< The value being tested [A]
+  real,                       intent(in) :: expected !< The expected value [A]
+  character(len=*), optional, intent(in) :: message  !< A message to use in place of the default
+  character(len=*), optional, intent(in) :: more     !< Context added to any failure message
+  real,             optional, intent(in) :: thr      !< The tolerance for differences, by default
+                                                     !! epsilon of the expected value [A] or
+                                                     !! [nondim] if rel is true
+  logical,          optional, intent(in) :: rel      !< If true, thr is a relative tolerance
+  ! Local variables
+  type(error_type), allocatable :: err ! The result of this check
+
+  call td_check(err, actual, expected, message, more, thr, rel)
+  call collect_error(error, err)
+end subroutine check_float
+
 !> Check that a real value matches the expected value to within a tolerance.
 !!
 !! Unlike the check() from test-drive, this fails if the value being tested is a NaN, whereas
 !! test-drive's comparison of a NaN against a threshold never fails.
 subroutine check_real(error, actual, expected, more, thr, rel)
-  type(error_type), allocatable, intent(out) :: error !< Failure, if any
+  type(error_type), allocatable, intent(inout) :: error !< Accumulated failures for the test
   real,                       intent(in)  :: actual   !< The value being tested [A]
   real,                       intent(in)  :: expected !< The expected value [A]
   character(len=*), optional, intent(in)  :: more     !< Context added to any failure message
@@ -93,18 +203,17 @@ subroutine check_real(error, actual, expected, more, thr, rel)
   logical,          optional, intent(in)  :: rel      !< If true, thr is a relative tolerance
 
   if (ieee_is_nan(actual)) then
-    call test_failed(error, "NaN found where a real value was expected", &
-                     "expected "//to_string(expected), more)
-    return
+    call fail(error, "NaN found where a real value was expected", "expected "//to_string(expected), more)
+  else
+    call check_float(error, actual, expected, more=more, thr=thr, rel=rel)
   endif
-  call check(error, actual, expected, more=more, thr=thr, rel=rel)
 end subroutine check_real
 
 !> Check that every element of a real array matches the expected values to within an absolute
 !! tolerance.  Any NaN in the tested array is a failure.  The failure message gives the number of
 !! mismatched elements and the values at the first of them.
 subroutine check_real_array(error, actual, expected, more, thr)
-  type(error_type), allocatable, intent(out) :: error   !< Failure, if any
+  type(error_type), allocatable, intent(inout) :: error !< Accumulated failures for the test
   real,                       intent(in)  :: actual(:)   !< The values being tested [A]
   real,                       intent(in)  :: expected(:) !< The expected values [A]
   character(len=*), optional, intent(in)  :: more       !< Context added to any failure message
@@ -115,8 +224,8 @@ subroutine check_real_array(error, actual, expected, more, thr)
   integer :: n, n_bad, first_bad ! An index, the number of mismatches, and the first mismatch
 
   if (size(actual) /= size(expected)) then
-    call test_failed(error, "Array size mismatch", "expected "//to_string(size(expected))// &
-                     " elements but got "//to_string(size(actual)), more)
+    call fail(error, "Array size mismatch", "expected "//to_string(size(expected))// &
+              " elements but got "//to_string(size(actual)), more)
     return
   endif
 
@@ -129,10 +238,40 @@ subroutine check_real_array(error, actual, expected, more, thr)
     endif
   enddo
 
-  if (n_bad > 0) call test_failed(error, "Real array mismatch", &
+  if (n_bad > 0) call fail(error, "Real array mismatch", &
       to_string(n_bad)//" of "//to_string(size(actual))//" elements differ; the first is element "// &
       to_string(first_bad)//", expected "//to_string(expected(first_bad))//" but got "// &
       to_string(actual(first_bad)), more)
 end subroutine check_real_array
+
+!> Check that every element of an integer array matches the expected values.  The failure message
+!! gives the number of mismatched elements and the values at the first of them.
+subroutine check_int_array(error, actual, expected, more)
+  type(error_type), allocatable, intent(inout) :: error !< Accumulated failures for the test
+  integer,                    intent(in) :: actual(:)   !< The values being tested
+  integer,                    intent(in) :: expected(:) !< The expected values
+  character(len=*), optional, intent(in) :: more        !< Context added to any failure message
+  ! Local variables
+  integer :: n, n_bad, first_bad ! An index, the number of mismatches, and the first mismatch
+
+  if (size(actual) /= size(expected)) then
+    call fail(error, "Integer array size mismatch", "expected "//to_string(size(expected))// &
+              " elements but got "//to_string(size(actual)), more)
+    return
+  endif
+
+  n_bad = 0 ; first_bad = 0
+  do n = 1, size(actual)
+    if (actual(n) /= expected(n)) then
+      n_bad = n_bad + 1
+      if (first_bad == 0) first_bad = n
+    endif
+  enddo
+
+  if (n_bad > 0) call fail(error, "Integer array mismatch", &
+      to_string(n_bad)//" of "//to_string(size(actual))//" elements differ; the first is element "// &
+      to_string(first_bad)//", expected "//to_string(expected(first_bad))//" but got "// &
+      to_string(actual(first_bad)), more)
+end subroutine check_int_array
 
 end module MOM_testdrive_utils

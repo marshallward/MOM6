@@ -10,8 +10,8 @@ use, intrinsic :: ieee_arithmetic, only : ieee_quiet_nan, ieee_signaling_nan
 use, intrinsic :: ieee_arithmetic, only : ieee_positive_inf, ieee_negative_inf
 use, intrinsic :: ieee_arithmetic, only : ieee_is_nan
 
-use testdrive, only : check, error_type, new_unittest, skip_test, unittest_type
-use MOM_testdrive_utils, only : collect_error
+use testdrive, only : error_type, new_unittest, skip_test, unittest_type
+use MOM_testdrive_utils, only : check
 use MOM_intrinsic_functions, only : exp_repro, log_repro
 
 implicit none ; private
@@ -63,7 +63,6 @@ contains
 !> Test that log_repro is elemental (works on arrays)
 subroutine test_log_elemental(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: check_err ! The result of a single check
 
   real :: x(4), val(4), ref(4), err
     ! Inputs, results, references, and error [nondim]
@@ -82,8 +81,7 @@ subroutine test_log_elemental(error)
     else
       err = abs(val(i) - ref(i))
     endif
-    call check(check_err, err < tol, "log_repro elemental test failed")
-    call collect_error(error, check_err)
+    call check(error, err < tol, "log_repro elemental test failed")
   enddo
 end subroutine test_log_elemental
 
@@ -91,7 +89,6 @@ end subroutine test_log_elemental
 !> Test that log_repro(1) = 0 exactly
 subroutine test_log_one(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: check_err ! The result of a single check
 
   real :: val
     ! Result [nondim]
@@ -100,15 +97,13 @@ subroutine test_log_one(error)
 
   print '(2x, "log_repro(1) = ", ES22.15)', val
 
-  call check(check_err, val == 0., "log_repro(1) should equal 0 exactly")
-  call collect_error(error, check_err)
+  call check(error, val == 0., "log_repro(1) should equal 0 exactly")
 end subroutine test_log_one
 
 
 !> Test log_repro at a general value (0.33)
 subroutine test_log_general(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: check_err ! The result of a single check
 
   real :: x, val, ref, err
     ! Input, result, reference, and relative error [nondim]
@@ -122,15 +117,13 @@ subroutine test_log_general(error)
 
   print '(2x, "log_repro(0.33) = ", ES22.15, ", rel err = ", ES9.2)', val, err
 
-  call check(check_err, err < tol, "log_repro(0.33) relative error exceeds tolerance")
-  call collect_error(error, check_err)
+  call check(error, err < tol, "log_repro(0.33) relative error exceeds tolerance")
 end subroutine test_log_general
 
 
 !> Test log_repro(2) against ln(2)
 subroutine test_log_two(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: check_err ! The result of a single check
 
   real :: val, err
     ! Result and relative error [nondim]
@@ -142,15 +135,13 @@ subroutine test_log_two(error)
 
   print '(2x, "log_repro(2) = ", ES22.15, ", rel err = ", ES9.2)', val, err
 
-  call check(check_err, err < tol, "log_repro(2) relative error exceeds tolerance")
-  call collect_error(error, check_err)
+  call check(error, err < tol, "log_repro(2) relative error exceeds tolerance")
 end subroutine test_log_two
 
 
 !> Test log_repro at range reduction boundary: 0.5
 subroutine test_log_half(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: check_err ! The result of a single check
 
   real :: val, err
     ! Result and relative error [nondim]
@@ -162,15 +153,13 @@ subroutine test_log_half(error)
 
   print '(2x, "log_repro(0.5) = ", ES22.15, ", rel err = ", ES9.2)', val, err
 
-  call check(check_err, err < tol, "log_repro(0.5) should be close to -ln(2)")
-  call collect_error(error, check_err)
+  call check(error, err < tol, "log_repro(0.5) should be close to -ln(2)")
 end subroutine test_log_half
 
 
 !> Test log_repro at half the range reduction boundary: sqrt(2)
 subroutine test_log_sqrt2(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: check_err ! The result of a single check
 
   real :: val, err
     ! Result and relative error [nondim]
@@ -182,15 +171,13 @@ subroutine test_log_sqrt2(error)
 
   print '(2x, "log_repro(sqrt2) = ", ES22.15, ", rel err = ", ES9.2)', val, err
 
-  call check(check_err, err < tol, "log_repro(sqrt(2)) should be close to ln(2)/2")
-  call collect_error(error, check_err)
+  call check(error, err < tol, "log_repro(sqrt(2)) should be close to ln(2)/2")
 end subroutine test_log_sqrt2
 
 
 !> Test log_repro at half the range reduction boundary: 1 / sqrt(2)
 subroutine test_log_inv_sqrt2(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: check_err ! The result of a single check
 
   real :: val, err
     ! Result and relative error [nondim]
@@ -202,15 +189,13 @@ subroutine test_log_inv_sqrt2(error)
 
   print '(2x, "log_repro(1/sqrt2) = ", ES22.15, ", rel err = ", ES9.2)', val, err
 
-  call check(check_err, err < tol, "log_repro(1/sqrt(2)) should be close to -ln(2)/2")
-  call collect_error(error, check_err)
+  call check(error, err < tol, "log_repro(1/sqrt(2)) should be close to -ln(2)/2")
 end subroutine test_log_inv_sqrt2
 
 
 !> Test log_repro(10) against reference value
 subroutine test_log_ten(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: check_err ! The result of a single check
 
   real :: val, err
     ! Result and relative error [nondim]
@@ -222,15 +207,13 @@ subroutine test_log_ten(error)
 
   print '(2x, "log_repro(10) = ", ES22.15, ", rel err = ", ES9.2)', val, err
 
-  call check(check_err, err < tol, "log_repro(10) relative error exceeds tolerance")
-  call collect_error(error, check_err)
+  call check(error, err < tol, "log_repro(10) relative error exceeds tolerance")
 end subroutine test_log_ten
 
 
 !> Test log_repro(+Inf) = +Inf
 subroutine test_log_pos_inf(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: check_err ! The result of a single check
 
   real :: x, val, ref
     ! Input, result, and reference [nondim]
@@ -241,15 +224,13 @@ subroutine test_log_pos_inf(error)
 
   print '(2x, "log_repro(+Inf) = ", ES22.15)', val
 
-  call check(check_err, val == ref, "log_repro(+Inf) should equal +Inf")
-  call collect_error(error, check_err)
+  call check(error, val == ref, "log_repro(+Inf) should equal +Inf")
 end subroutine test_log_pos_inf
 
 
 !> Test log_repro(0) = -Inf
 subroutine test_log_zero(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: check_err ! The result of a single check
 
   real :: val, ref
     ! Result and reference [nondim]
@@ -259,15 +240,13 @@ subroutine test_log_zero(error)
 
   print '(2x, "log_repro(0) = ", ES22.15)', val
 
-  call check(check_err, val == ref, "log_repro(0) should equal -Inf")
-  call collect_error(error, check_err)
+  call check(error, val == ref, "log_repro(0) should equal -Inf")
 end subroutine test_log_zero
 
 
 !> Test log_repro(-0) = -Inf
 subroutine test_log_neg_zero(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: check_err ! The result of a single check
 
   real :: val, ref
     ! Result and reference [nondim]
@@ -277,15 +256,13 @@ subroutine test_log_neg_zero(error)
 
   print '(2x, "log_repro(-0) = ", ES22.15)', val
 
-  call check(check_err, val == ref, "log_repro(-0) should equal -Inf")
-  call collect_error(error, check_err)
+  call check(error, val == ref, "log_repro(-0) should equal -Inf")
 end subroutine test_log_neg_zero
 
 
 !> Test log_repro(-Inf) = NaN
 subroutine test_log_neg_inf(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: check_err ! The result of a single check
 
   real :: x, val
     ! Input and result [nondim]
@@ -295,15 +272,13 @@ subroutine test_log_neg_inf(error)
 
   print '(2x, "log_repro(-Inf) = ", ES22.15)', val
 
-  call check(check_err, ieee_is_nan(val), "log_repro(-Inf) should be NaN")
-  call collect_error(error, check_err)
+  call check(error, ieee_is_nan(val), "log_repro(-Inf) should be NaN")
 end subroutine test_log_neg_inf
 
 
 !> Test log_repro(negative) = NaN
 subroutine test_log_negative(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: check_err ! The result of a single check
 
   real :: val
     ! Result [nondim]
@@ -312,15 +287,13 @@ subroutine test_log_negative(error)
 
   print '(2x, "log_repro(-1) = ", ES22.15)', val
 
-  call check(check_err, ieee_is_nan(val), "log_repro(-1) should be NaN")
-  call collect_error(error, check_err)
+  call check(error, ieee_is_nan(val), "log_repro(-1) should be NaN")
 end subroutine test_log_negative
 
 
 !> Test log_repro(NaN) = NaN
 subroutine test_log_nan(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: check_err ! The result of a single check
 
   real :: x, val
     ! Input and result [nondim]
@@ -330,15 +303,13 @@ subroutine test_log_nan(error)
 
   print '(2x, "log_repro(NaN) = ", ES22.15)', val
 
-  call check(check_err, ieee_is_nan(val), "log_repro(NaN) should be NaN")
-  call collect_error(error, check_err)
+  call check(error, ieee_is_nan(val), "log_repro(NaN) should be NaN")
 end subroutine test_log_nan
 
 
 !> Test log_repro(-NaN) = NaN
 subroutine test_log_neg_nan(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: check_err ! The result of a single check
 
   real :: x, val
     ! Input and result [nondim]
@@ -348,15 +319,13 @@ subroutine test_log_neg_nan(error)
 
   print '(2x, "log_repro(-NaN) = ", ES22.15)', val
 
-  call check(check_err, ieee_is_nan(val), "log_repro(-NaN) should be NaN")
-  call collect_error(error, check_err)
+  call check(error, ieee_is_nan(val), "log_repro(-NaN) should be NaN")
 end subroutine test_log_neg_nan
 
 
 !> Test log_repro(sNaN) = NaN
 subroutine test_log_signaling_nan(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: check_err ! The result of a single check
 
   real :: x, val
     ! Input and result [nondim]
@@ -366,15 +335,13 @@ subroutine test_log_signaling_nan(error)
 
   print '(2x, "log_repro(sNaN) = ", ES22.15)', val
 
-  call check(check_err, ieee_is_nan(val), "log_repro(sNaN) should be NaN")
-  call collect_error(error, check_err)
+  call check(error, ieee_is_nan(val), "log_repro(sNaN) should be NaN")
 end subroutine test_log_signaling_nan
 
 
 !> Test log_repro(-sNaN) = NaN
 subroutine test_log_neg_signaling_nan(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: check_err ! The result of a single check
 
   real :: x, val
     ! Input and result [nondim]
@@ -384,15 +351,13 @@ subroutine test_log_neg_signaling_nan(error)
 
   print '(2x, "log_repro(-sNaN) = ", ES22.15)', val
 
-  call check(check_err, ieee_is_nan(val), "log_repro(-sNaN) should be NaN")
-  call collect_error(error, check_err)
+  call check(error, ieee_is_nan(val), "log_repro(-sNaN) should be NaN")
 end subroutine test_log_neg_signaling_nan
 
 
 !> Test log_repro at largest representable float boundary
 subroutine test_log_largest_float(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: check_err ! The result of a single check
 
   real :: val, ref, err
     ! Result, reference, and relative error [nondim]
@@ -405,15 +370,13 @@ subroutine test_log_largest_float(error)
 
   print '(2x, "log_repro(huge) = ", ES22.15, ", rel err = ", ES9.2)', val, err
 
-  call check(check_err, err < tol, "log_repro(huge) relative error exceeds tolerance")
-  call collect_error(error, check_err)
+  call check(error, err < tol, "log_repro(huge) relative error exceeds tolerance")
 end subroutine test_log_largest_float
 
 
 !> Test log_repro at smallest normal float boundary
 subroutine test_log_smallest_float(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: check_err ! The result of a single check
 
   real :: val, ref, err
     ! Result, reference, and relative error [nondim]
@@ -426,15 +389,13 @@ subroutine test_log_smallest_float(error)
 
   print '(2x, "log_repro(tiny) = ", ES22.15, ", rel err = ", ES9.2)', val, err
 
-  call check(check_err, err < tol, "log_repro(tiny) relative error exceeds tolerance")
-  call collect_error(error, check_err)
+  call check(error, err < tol, "log_repro(tiny) relative error exceeds tolerance")
 end subroutine test_log_smallest_float
 
 
 !> Test log_repro at smallest positive subnormal float boundary
 subroutine test_log_smallest_subnormal(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: check_err ! The result of a single check
 
   real :: val, ref, err
     ! Result, reference, and relative error [nondim]
@@ -447,15 +408,13 @@ subroutine test_log_smallest_subnormal(error)
 
   print '(2x, "log_repro(nearest(0,1)) = ", ES22.15, ", rel err = ", ES9.2)', val, err
 
-  call check(check_err, err < tol, "log_repro(nearest(0,1)) relative error exceeds tolerance")
-  call collect_error(error, check_err)
+  call check(error, err < tol, "log_repro(nearest(0,1)) relative error exceeds tolerance")
 end subroutine test_log_smallest_subnormal
 
 
 !> Test log_repro near 1 from above
 subroutine test_log_near_one_above(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: check_err ! The result of a single check
 
   real :: x, val, ref, err
     ! Input, result, reference, and absolute error [nondim]
@@ -469,15 +428,13 @@ subroutine test_log_near_one_above(error)
 
   print '(2x, "log_repro(1+eps) = ", ES22.15, ", abs err = ", ES9.2)', val, err
 
-  call check(check_err, err < tol, "log_repro(1+eps) absolute error exceeds tolerance")
-  call collect_error(error, check_err)
+  call check(error, err < tol, "log_repro(1+eps) absolute error exceeds tolerance")
 end subroutine test_log_near_one_above
 
 
 !> Test log_repro near 1 from below
 subroutine test_log_near_one_below(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: check_err ! The result of a single check
 
   real :: x, val, ref, err
     ! Input, result, reference, and absolute error [nondim]
@@ -491,15 +448,13 @@ subroutine test_log_near_one_below(error)
 
   print '(2x, "log_repro(1-eps) = ", ES22.15, ", abs err = ", ES9.2)', val, err
 
-  call check(check_err, err < tol, "log_repro(1-eps) absolute error exceeds tolerance")
-  call collect_error(error, check_err)
+  call check(error, err < tol, "log_repro(1-eps) absolute error exceeds tolerance")
 end subroutine test_log_near_one_below
 
 
 !> Test a near-one input that exposed a one-bit GCC/NVHPC difference.
 subroutine test_log_near_one_sensitive_bit(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: check_err ! The result of a single check
 
   integer(kind=int_kind), parameter :: x_bits = 4607434661109602316_int_kind
     !< Bit pattern Z'3FF0E569BD42980C', a sensitive near-one input.
@@ -523,11 +478,9 @@ subroutine test_log_near_one_sensitive_bit(error)
   print '(2x,"log_repro sensitive near-1 result = ",ES22.15,", bits = ",a,", ULP err = ",f12.10)', &
       val, real_bits_hex(val), ulp_err
 
-  call check(check_err, (val_bits == result_bits_1) .or. (val_bits == result_bits_2), &
+  call check(error, (val_bits == result_bits_1) .or. (val_bits == result_bits_2), &
       "log_repro sensitive near-one result is not one of the observed adjacent bit patterns")
-  call collect_error(error, check_err)
-  call check(check_err, ulp_err <= 1., "log_repro sensitive near-one ULP error exceeds tolerance")
-  call collect_error(error, check_err)
+  call check(error, ulp_err <= 1., "log_repro sensitive near-one ULP error exceeds tolerance")
 end subroutine test_log_near_one_sensitive_bit
 
 
@@ -703,7 +656,6 @@ end subroutine test_log_near_one_boundaries
 !! log_repro should be within a few ULP of the true value.
 subroutine test_log_ulp_accuracy(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: check_err ! The result of a single check
 
   integer, parameter :: npts = 100000
   real, parameter :: xmin = 1.e-10
@@ -769,8 +721,7 @@ subroutine test_log_ulp_accuracy(error)
   call check_log_accuracy_comparison(error, x, val, val_log, val_quad, xmin, xmax, max_ulp_tol=8.)
 
   ! We expect scalar and vector implementations to agree.
-  call check(check_err, all(val == val_vec), 'Scalar and vector log_repro() do not agree')
-  call collect_error(error, check_err)
+  call check(error, all(val == val_vec), 'Scalar and vector log_repro() do not agree')
   print '(1x,a)', '=== vector log_repro() and log() accuracy'
   call check_log_accuracy_comparison(error, x, val_vec, val_log_vec, val_quad_vec, xmin, xmax, max_ulp_tol=8.)
 end subroutine test_log_ulp_accuracy
@@ -782,7 +733,6 @@ end subroutine test_log_ulp_accuracy
 !! comparisons on the host.
 subroutine test_log_do_concurrent_bitwise(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: check_err ! The result of a single check
 
   integer, parameter :: npts = 10000
 
@@ -835,8 +785,7 @@ subroutine test_log_do_concurrent_bitwise(error)
       print '(4x,"x_bits             = ",a)', real_bits_hex(x(i))
       print '(4x,"scalar bits        = ",a)', real_bits_hex(val_scalar(i))
       print '(4x,"do-concurrent bits = ",a)', real_bits_hex(val_concurrent(i))
-      call check(check_err, .false., "do-concurrent log_repro() differs from scalar log_repro()")
-      call collect_error(error, check_err)
+      call check(error, .false., "do-concurrent log_repro() differs from scalar log_repro()")
       exit
     endif
   enddo
@@ -865,7 +814,6 @@ end subroutine eval_log_repro_do_concurrent
 !> Compare scalar log_repro() and intrinsic log() accuracy against a real128 reference.
 subroutine check_log_accuracy_comparison(error, x, val, val_log, ref, xmin, xmax, max_ulp_tol)
   type(error_type), allocatable, intent(inout) :: error !< All failures, if any
-  type(error_type), allocatable :: check_err ! The result of a single check
 
   real, intent(in) :: x(:)
     !< Input grid [nondim]
@@ -979,8 +927,7 @@ subroutine check_log_accuracy_comparison(error, x, val, val_log, ref, xmin, xmax
   print '(2x,"log() points > 0.5 ULP:", t34, i12)', count_half_ulp_log
 
   if (present(max_ulp_tol)) then
-    call check(check_err, max_ulp < max_ulp_tol, "Max ULP error exceeds tolerance")
-    call collect_error(error, check_err)
+    call check(error, max_ulp < max_ulp_tol, "Max ULP error exceeds tolerance")
   endif
 end subroutine check_log_accuracy_comparison
 
@@ -991,7 +938,6 @@ end subroutine check_log_accuracy_comparison
 !! optionally prescribed maximum ULP tolerance.
 subroutine check_ulp_accuracy(error, x, val, ref, max_ulp_tol)
   type(error_type), allocatable, intent(inout) :: error !< All failures, if any
-  type(error_type), allocatable :: check_err ! The result of a single check
 
   real, intent(in) :: x(:)
     !< Input grid [nondim]
@@ -1093,8 +1039,7 @@ subroutine check_ulp_accuracy(error, x, val, ref, max_ulp_tol)
 
   ! exp_repro should be within 2 ULP of the quad-precision reference.
   if (present(max_ulp_tol)) then
-    call check(check_err, max_ulp < max_ulp_tol, "Max ULP error exceeds tolerance")
-    call collect_error(error, check_err)
+    call check(error, max_ulp < max_ulp_tol, "Max ULP error exceeds tolerance")
   endif
 end subroutine check_ulp_accuracy
 
@@ -1106,7 +1051,6 @@ end subroutine check_ulp_accuracy
 !! within floating-point tolerance.
 subroutine test_log_product_property(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: check_err ! The result of a single check
 
   integer, parameter :: npts = 1000
   real, parameter :: tol = 1.e-13
@@ -1183,8 +1127,7 @@ subroutine test_log_product_property(error)
   print '("log() max rel err in log(x1*x2) vs log(x1)+log(x2):", t82, ES12.5)', max_err_std
   print '("  at log(x1) = ", f10.6, ", log(x2) = ", f10.6)', r1_max_std, r2_max_std
 
-  call check(check_err, max_err < tol, "log_repro product property test failed")
-  call collect_error(error, check_err)
+  call check(error, max_err < tol, "log_repro product property test failed")
 end subroutine test_log_product_property
 
 
@@ -1194,7 +1137,6 @@ end subroutine test_log_product_property
 !! log_repro(x), within floating-point tolerance.
 subroutine test_log_reciprocal_property(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: check_err ! The result of a single check
 
   integer, parameter :: npts = 1000
   real, parameter :: tol = 1.e-13
@@ -1264,8 +1206,7 @@ subroutine test_log_reciprocal_property(error)
   print '("log() max rel err in log(1/x) vs -log(x):", t72, ES12.5)', max_err_std
   print '("  at log(x) = ", f10.6)', r_max_std
 
-  call check(check_err, max_err < tol, "log_repro reciprocal property test failed")
-  call collect_error(error, check_err)
+  call check(error, max_err < tol, "log_repro reciprocal property test failed")
 end subroutine test_log_reciprocal_property
 
 
@@ -1387,7 +1328,6 @@ end subroutine dump_log_bit_grid
 !> Check dump inputs on the host before formatting or reference evaluation.
 subroutine check_log_dump_grid(error, x, x_bits, start_bits, end_bits)
   type(error_type), allocatable, intent(inout) :: error !< All failures, if any
-  type(error_type), allocatable :: check_err ! The result of a single check
 
   real, intent(in) :: x(:)
     !< Generated inputs [nondim]
@@ -1414,9 +1354,8 @@ subroutine check_log_dump_grid(error, x, x_bits, start_bits, end_bits)
       print '(4x,"expected bits = ",Z16.16)', expected_bits
       print '(4x,"grid bits     = ",Z16.16)', x_bits(i)
       print '(4x,"x bits        = ",Z16.16)', actual_bits
-      call check(check_err, .false., &
+      call check(error, .false., &
           "MOM_log_repro_tests: check_log_dump_grid: input grid differs from host formula")
-      call collect_error(error, check_err)
       exit
     endif
   enddo

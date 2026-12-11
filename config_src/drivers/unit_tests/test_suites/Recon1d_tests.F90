@@ -24,8 +24,8 @@ use Recon1d_PPM_CW, only : PPM_CW
 use Recon1d_PPM_CWK, only : PPM_CWK
 use Recon1d_EPPM_CWK, only : EPPM_CWK
 use Recon1d_PLM_WLS, only : PLM_WLS, LS_error
-use testdrive, only : check, error_type, new_unittest, to_string, unittest_type
-use MOM_testdrive_utils, only : check_real, check_real_array, collect_error
+use testdrive, only : error_type, new_unittest, to_string, unittest_type
+use MOM_testdrive_utils, only : check, check_real, check_real_array
 
 implicit none ; private
 
@@ -68,10 +68,8 @@ subroutine chk_int(error, actual, expected, label)
   integer,          intent(in) :: expected !< The expected value
   character(len=*), intent(in) :: label    !< Description of the check
   ! Local variables
-  type(error_type), allocatable :: err ! The result of a single check
 
-  call check(err, actual, expected, more=label)
-  call collect_error(error, err)
+  call check(error, actual, expected, more=label)
 end subroutine chk_int
 
 !> Check a real and add any failure to those accumulated in error.  By default the comparison is exact.
@@ -82,13 +80,11 @@ subroutine chk_scalar(error, actual, expected, label, nbits)
   character(len=*), intent(in) :: label    !< Description of the check
   integer, optional, intent(in) :: nbits   !< The number of bits of round-off to allow in the tolerance
   ! Local variables
-  type(error_type), allocatable :: err ! The result of a single check
   real :: tol ! The tolerance for differences [A]
 
   tol = 0.
   if (present(nbits)) tol = abs(expected) * real(nbits) * epsilon(expected)
-  call check_real(err, actual, expected, more=label, thr=tol)
-  call collect_error(error, err)
+  call check_real(error, actual, expected, more=label, thr=tol)
 end subroutine chk_scalar
 
 !> Check a real array and add any failure to those accumulated in error.  By default the comparison
@@ -100,18 +96,15 @@ subroutine chk_arr(error, actual, expected, label, nbits)
   character(len=*), intent(in) :: label       !< Description of the check
   integer, optional, intent(in) :: nbits      !< The number of bits of round-off to allow in the tolerance
   ! Local variables
-  type(error_type), allocatable :: err ! The result of a single check
   integer :: k ! An index
 
   if (present(nbits) .and. (size(actual) == size(expected))) then
     do k = 1, size(actual)
-      call check_real(err, actual(k), expected(k), more=label//", element "//to_string(k), &
+      call check_real(error, actual(k), expected(k), more=label//", element "//to_string(k), &
                       thr=abs(expected(k)) * real(nbits) * epsilon(expected(k)))
-      call collect_error(error, err)
     enddo
   else
-    call check_real_array(err, actual, expected, more=label, thr=0.)
-    call collect_error(error, err)
+    call check_real_array(error, actual, expected, more=label, thr=0.)
   endif
 end subroutine chk_arr
 

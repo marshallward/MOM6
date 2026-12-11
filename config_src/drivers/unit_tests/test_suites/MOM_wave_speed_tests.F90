@@ -6,8 +6,8 @@
 module MOM_wave_speed_tests
 
 use MOM_wave_speed, only : tridiag_det, bracketed_newton_step
-use testdrive, only : check, error_type, new_unittest, unittest_type
-use MOM_testdrive_utils, only : check_real, collect_error
+use testdrive, only : error_type, new_unittest, unittest_type
+use MOM_testdrive_utils, only : check, check_real
 
 implicit none ; private
 
@@ -28,7 +28,6 @@ end subroutine collect_tests
 !> Check the edge cases of a single bracketed Newton-bisection step.
 subroutine test_newton_step_edge_cases(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   real :: lam_n ! Eigenvalue estimate [s2 m-2]
   real :: dlam ! Eigenvalue update increment [s2 m-2]
   real :: xl_b, xr_b ! Active bracket endpoints [s2 m-2]
@@ -40,69 +39,53 @@ subroutine test_newton_step_edge_cases(error)
   ! 1a. ddet == 0.0 (exact local extremum): must bisect cleanly without NaN
   xl_b = 1.0 ; xr_b = 1.5 ; lam_n = 1.0
   call bracketed_newton_step(lam_n, -1.0, 0.0, .false., 1, xl_b, xr_b, dlam)
-  call check_real(err, lam_n, 1.25, more="1a (ddet==0) lam_n", thr=tol_num)
-  call collect_error(error, err)
-  call check_real(err, dlam, 0.25, more="1a (ddet==0) dlam", thr=tol_num)
-  call collect_error(error, err)
+  call check_real(error, lam_n, 1.25, more="1a (ddet==0) lam_n", thr=tol_num)
+  call check_real(error, dlam, 0.25, more="1a (ddet==0) dlam", thr=tol_num)
 
   ! 1b. det == 0.0 (exact root, even with ddet == 0.0): must keep lam_n and return dlam == 0
   xl_b = 1.0 ; xr_b = 1.5 ; lam_n = 1.2
   call bracketed_newton_step(lam_n, 0.0, 0.0, .false., 1, xl_b, xr_b, dlam)
-  call check_real(err, lam_n, 1.2, more="1b (det==0) lam_n", thr=tol_num)
-  call collect_error(error, err)
-  call check_real(err, dlam, 0.0, more="1b (det==0) dlam", thr=0.)
-  call collect_error(error, err)
-  call check_real(err, xl_b, lam_n, more="1b (det==0) xl_b", thr=0.)
-  call collect_error(error, err)
-  call check_real(err, xr_b, lam_n, more="1b (det==0) xr_b", thr=0.)
-  call collect_error(error, err)
+  call check_real(error, lam_n, 1.2, more="1b (det==0) lam_n", thr=tol_num)
+  call check_real(error, dlam, 0.0, more="1b (det==0) dlam", thr=0.)
+  call check_real(error, xl_b, lam_n, more="1b (det==0) xl_b", thr=0.)
+  call check_real(error, xr_b, lam_n, more="1b (det==0) xr_b", thr=0.)
 
   ! 1c. Right overshoot (Newton step +2.0 exceeds xr_b=1.5): must fall back to bisection
   xl_b = 1.0 ; xr_b = 1.5 ; lam_n = 1.0
   call bracketed_newton_step(lam_n, -1.0, 0.5, .false., 1, xl_b, xr_b, dlam)
-  call check_real(err, lam_n, 1.25, more="1c (right overshoot) lam_n", thr=tol_num)
-  call collect_error(error, err)
+  call check_real(error, lam_n, 1.25, more="1c (right overshoot) lam_n", thr=tol_num)
 
   ! 1d. Wrong-sign derivative (Newton step -0.5 exits left of xl_b=1.0): must bisect
   xl_b = 1.0 ; xr_b = 1.5 ; lam_n = 1.0
   call bracketed_newton_step(lam_n, -1.0, -2.0, .false., 1, xl_b, xr_b, dlam)
-  call check_real(err, lam_n, 1.25, more="1d (left exit) lam_n", thr=tol_num)
-  call collect_error(error, err)
+  call check_real(error, lam_n, 1.25, more="1d (left exit) lam_n", thr=tol_num)
 
   ! 1e. Well-behaved interior Newton step: must match exact Newton update lam_n - det/ddet
   xl_b = 1.0 ; xr_b = 1.5 ; lam_n = 1.0
   call bracketed_newton_step(lam_n, -0.2, 1.0, .false., 1, xl_b, xr_b, dlam)
-  call check_real(err, lam_n, 1.2, more="1e (interior Newton) lam_n", thr=tol_num)
-  call collect_error(error, err)
-  call check_real(err, dlam, 0.2, more="1e (interior Newton) dlam", thr=tol_num)
-  call collect_error(error, err)
+  call check_real(error, lam_n, 1.2, more="1e (interior Newton) lam_n", thr=tol_num)
+  call check_real(error, dlam, 0.2, more="1e (interior Newton) dlam", thr=tol_num)
 
   ! 1f. Large rescaled det/ddet where det*ddet would overflow: sign test must not overflow
   big_val = sqrt(huge(1.0))
   xl_b = 1.0 ; xr_b = 1.5 ; lam_n = 1.0
   call bracketed_newton_step(lam_n, -10.0 * big_val, 100.0 * big_val, .false., 1, xl_b, xr_b, dlam)
-  call check_real(err, lam_n, 1.1, more="1f (overflow safety) lam_n", thr=tol_num)
-  call collect_error(error, err)
+  call check_real(error, lam_n, 1.1, more="1f (overflow safety) lam_n", thr=tol_num)
 
   ! 1g. Active bracket shrinking on itt > 1 (both right and left shrink cases)
   xl_b = 1.0 ; xr_b = 1.5 ; lam_n = 1.3
   call bracketed_newton_step(lam_n, 0.1, 1.0, .false., 2, xl_b, xr_b, dlam)
-  call check_real(err, xr_b, 1.3, more="1g-right xr_b", thr=tol_num)
-  call collect_error(error, err)
-  call check_real(err, lam_n, 1.2, more="1g-right lam_n", thr=tol_num)
-  call collect_error(error, err)
+  call check_real(error, xr_b, 1.3, more="1g-right xr_b", thr=tol_num)
+  call check_real(error, lam_n, 1.2, more="1g-right lam_n", thr=tol_num)
   xl_b = 1.0 ; xr_b = 1.5 ; lam_n = 1.2
   call bracketed_newton_step(lam_n, -0.1, 1.0, .false., 2, xl_b, xr_b, dlam)
-  call check_real(err, xl_b, 1.2, more="1g-left xl_b", thr=tol_num)
-  call collect_error(error, err)
-  call check_real(err, lam_n, 1.3, more="1g-left lam_n", thr=tol_num)
-  call collect_error(error, err)
+  call check_real(error, xl_b, 1.2, more="1g-left xl_b", thr=tol_num)
+  call check_real(error, lam_n, 1.3, more="1g-left lam_n", thr=tol_num)
 end subroutine test_newton_step_edge_cases
 
 !> Check that the solver finds the analytical eigenvalues of modes 2 to 4 for uniform stratification.
 subroutine test_uniform_stratification_modes(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   integer, parameter :: kc_unif = 10   ! Number of layers for uniform-stratification test
   integer, parameter :: max_itt = 30   ! Maximum root-finding iterations
   real, parameter :: tol_solve = 0.001 ! Fractional eigenvalue tolerance [nondim]
@@ -140,13 +123,10 @@ subroutine test_uniform_stratification_modes(error)
       call bracketed_newton_step(lam_n, det, ddet, det_bl_pos, itt, xl_b, xr_b, dlam)
       if (abs(dlam) < tol_solve * lam_1) exit
     enddo
-    call check_real(err, lam_n, lam_true, more=trim(mode_label)//" eigenvalue", thr=tol_solve * lam_1)
-    call collect_error(error, err)
-    call check(err, lam_n > lam_prev, more=trim(mode_label)//" eigenvalue exceeds that of the previous mode")
-    call collect_error(error, err)
-    call check(err, (lam_n >= xbl) .and. (lam_n <= xbr), &
+    call check_real(error, lam_n, lam_true, more=trim(mode_label)//" eigenvalue", thr=tol_solve * lam_1)
+    call check(error, lam_n > lam_prev, more=trim(mode_label)//" eigenvalue exceeds that of the previous mode")
+    call check(error, (lam_n >= xbl) .and. (lam_n <= xbr), &
                more=trim(mode_label)//" eigenvalue is within the initial bracket")
-    call collect_error(error, err)
     lam_prev = lam_n
   enddo
 end subroutine test_uniform_stratification_modes
@@ -155,7 +135,6 @@ end subroutine test_uniform_stratification_modes
 !! iteration diverges.
 subroutine test_near_extremum_column(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   integer, parameter :: kc_path = 49   ! Number of layers for near-extremum column test
   integer, parameter :: max_itt = 30   ! Maximum root-finding iterations
   real, parameter :: tol_solve = 0.001 ! Fractional eigenvalue tolerance [nondim]
@@ -250,9 +229,8 @@ subroutine test_near_extremum_column(error)
         lam_old = lam_old + dlam
         if (abs(dlam) < tol_solve * lam_1) exit
       enddo
-      call check(err, .not.((lam_old >= xbl) .and. (lam_old <= xbr)), &
+      call check(error, .not.((lam_old >= xbl) .and. (lam_old <= xbr)), &
                  more="legacy Newton iteration escapes the bracket at "//trim(eps_label))
-      call collect_error(error, err)
     endif
 
     ! Run safeguarded Newton-bisection
@@ -266,15 +244,11 @@ subroutine test_near_extremum_column(error)
     ! Verify convergence, bracket containment, ordering (c2 < c1), and root sign change
     call tridiag_det(Igu_p, Igl_p, 2, kc_path, lam_n - (tol_solve * lam_1), det_l, ddet_l, row_scale=c2_scale)
     call tridiag_det(Igu_p, Igl_p, 2, kc_path, lam_n + (tol_solve * lam_1), det_r, ddet_l, row_scale=c2_scale)
-    call check(err, abs(dlam) < tol_solve * lam_1, more="final step is converged, "//trim(eps_label))
-    call collect_error(error, err)
-    call check(err, (lam_n >= xbl) .and. (lam_n <= xbr), more="eigenvalue is within the bracket, "//trim(eps_label))
-    call collect_error(error, err)
-    call check(err, lam_n > lam_1, more="eigenvalue exceeds the mode-1 eigenvalue, "//trim(eps_label))
-    call collect_error(error, err)
-    call check(err, .not.((det_l /= 0.0) .and. (det_r /= 0.0) .and. ((det_l > 0.0) .eqv. (det_r > 0.0))), &
+    call check(error, abs(dlam) < tol_solve * lam_1, more="final step is converged, "//trim(eps_label))
+    call check(error, (lam_n >= xbl) .and. (lam_n <= xbr), more="eigenvalue is within the bracket, "//trim(eps_label))
+    call check(error, lam_n > lam_1, more="eigenvalue exceeds the mode-1 eigenvalue, "//trim(eps_label))
+    call check(error, .not.((det_l /= 0.0) .and. (det_r /= 0.0) .and. ((det_l > 0.0) .eqv. (det_r > 0.0))), &
                more="determinant changes sign across the root, "//trim(eps_label))
-    call collect_error(error, err)
   enddo
 end subroutine test_near_extremum_column
 

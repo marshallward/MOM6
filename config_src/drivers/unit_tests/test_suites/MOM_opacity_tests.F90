@@ -13,8 +13,8 @@ module MOM_opacity_tests
 
 use MOM_opacity, only : opacity_CS, optics_type, opacity_morel, SW_pen_frac_morel, init_ohlmann_table
 use MOM_opacity, only : lookup_ohlmann_swpen, lookup_ohlmann_opacity, optics_nbands, extract_optics_fields
-use testdrive, only : check, error_type, new_unittest, unittest_type
-use MOM_testdrive_utils, only : check_real, check_real_array, collect_error
+use testdrive, only : error_type, new_unittest, unittest_type
+use MOM_testdrive_utils, only : check, check_real, check_real_array
 
 implicit none ; private
 
@@ -97,7 +97,6 @@ end function horner
 !> The Morel opacity must equal 1/(polynomial in log10 chl), at several chlorophyll values.
 subroutine test_morel_opacity_formula(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(opacity_CS) :: CS ! The control structure
   real :: chl(5) ! Chlorophyll concentrations [mg m-3]
   integer :: n
@@ -106,28 +105,24 @@ subroutine test_morel_opacity_formula(error)
   call set_morel_cs(CS, 1.0)
   do n=1,5
     ! The only difference from the expected value is the order of the floating point arithmetic.
-    call check_real(err, opacity_morel(chl(n), CS), 1.0 / horner(morel_ext, log10(chl(n))), &
+    call check_real(error, opacity_morel(chl(n), CS), 1.0 / horner(morel_ext, log10(chl(n))), &
                     more="opacity_morel [m-1] at chl [mg m-3] = "//real_str(chl(n)), thr=1.0e-12, rel=.true.)
-    call collect_error(error, err)
   enddo
 end subroutine test_morel_opacity_formula
 
 !> At chl = 1 mg m-3, log10(chl) = 0 so only the first coefficient contributes.
 subroutine test_morel_opacity_chl1(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(opacity_CS) :: CS ! The control structure
 
   call set_morel_cs(CS, 1.0)
-  call check_real(err, opacity_morel(1.0, CS), 1.0/7.925, more="opacity_morel(1.0) [m-1]", thr=1.0e-14, rel=.true.)
-  call collect_error(error, err)
+  call check_real(error, opacity_morel(1.0, CS), 1.0/7.925, more="opacity_morel(1.0) [m-1]", thr=1.0e-14, rel=.true.)
 end subroutine test_morel_opacity_chl1
 
 !> The blue opacity increases (e-folding length decreases) with chlorophyll from 0.02 to 20 mg m-3.
 !! (The published fifth-order polynomial turns over at about 30 mg m-3, near the end of its 0.02-60 range.)
 subroutine test_morel_opacity_monotone(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(opacity_CS) :: CS ! The control structure
   real :: chl, op, op_prev ! Chlorophyll [mg m-3] and the current and previous opacities [m-1]
   integer :: n
@@ -137,9 +132,8 @@ subroutine test_morel_opacity_monotone(error)
   do n=0,30
     chl = 0.02 * (20.0/0.02)**(real(n)/30.0)
     op = opacity_morel(chl, CS)
-    call check(err, (op > op_prev) .and. (op > 0.0), "opacity_morel [m-1] = "//real_str(op)// &
+    call check(error, (op > op_prev) .and. (op > 0.0), "opacity_morel [m-1] = "//real_str(op)// &
                " is not larger than the value "//real_str(op_prev)//" at lower chl, chl [mg m-3] = "//real_str(chl))
-    call collect_error(error, err)
     op_prev = op
   enddo
 end subroutine test_morel_opacity_monotone
@@ -147,22 +141,17 @@ end subroutine test_morel_opacity_monotone
 !> Chlorophyll outside 0.02-60 mg m-3 is limited to that range.
 subroutine test_morel_opacity_clamp(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(opacity_CS) :: CS ! The control structure
 
   call set_morel_cs(CS, 1.0)
-  call check_real(err, opacity_morel(0.0, CS), opacity_morel(0.02, CS), more="chl=0 [m-1]", thr=0.0)
-  call collect_error(error, err)
-  call check_real(err, opacity_morel(1.0e-4, CS), opacity_morel(0.02, CS), more="chl=1e-4 [m-1]", thr=0.0)
-  call collect_error(error, err)
-  call check_real(err, opacity_morel(1.0e3, CS), opacity_morel(60.0, CS), more="chl=1e3 [m-1]", thr=0.0)
-  call collect_error(error, err)
+  call check_real(error, opacity_morel(0.0, CS), opacity_morel(0.02, CS), more="chl=0 [m-1]", thr=0.0)
+  call check_real(error, opacity_morel(1.0e-4, CS), opacity_morel(0.02, CS), more="chl=1e-4 [m-1]", thr=0.0)
+  call check_real(error, opacity_morel(1.0e3, CS), opacity_morel(60.0, CS), more="chl=1e3 [m-1]", thr=0.0)
 end subroutine test_morel_opacity_clamp
 
 !> Doubling all extinction length coefficients halves the opacity.
 subroutine test_morel_opacity_scaling(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(opacity_CS) :: CS1, CS2 ! The control structures with coefficients differing by a factor of 2
   real :: chl(4) ! Chlorophyll concentrations [mg m-3]
   integer :: n
@@ -171,16 +160,14 @@ subroutine test_morel_opacity_scaling(error)
   call set_morel_cs(CS1, 1.0) ; call set_morel_cs(CS2, 2.0)
   do n=1,4
     ! Multiplying by 2 is exact in binary floating point, so the results agree to rounding.
-    call check_real(err, opacity_morel(chl(n), CS2), 0.5*opacity_morel(chl(n), CS1), &
+    call check_real(error, opacity_morel(chl(n), CS2), 0.5*opacity_morel(chl(n), CS1), &
                     more="scaled opacity [m-1] at chl [mg m-3] = "//real_str(chl(n)), thr=1.0e-14, rel=.true.)
-    call collect_error(error, err)
   enddo
 end subroutine test_morel_opacity_scaling
 
 !> The penetrating fraction is one minus the published polynomial in log10 chl.
 subroutine test_morel_pen_formula(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(opacity_CS) :: CS ! The control structure
   real :: chl(5) ! Chlorophyll concentrations [mg m-3]
   integer :: n
@@ -188,20 +175,17 @@ subroutine test_morel_pen_formula(error)
   chl = [0.03, 0.1, 1.0, 10.0, 50.0]
   call set_morel_cs(CS, 1.0)
   do n=1,5
-    call check_real(err, SW_pen_frac_morel(chl(n), CS), 1.0 - horner(morel_pen, log10(chl(n))), &
+    call check_real(error, SW_pen_frac_morel(chl(n), CS), 1.0 - horner(morel_pen, log10(chl(n))), &
                     more="SW_pen_frac_morel [nondim] at chl [mg m-3] = "//real_str(chl(n)), thr=1.0e-13)
-    call collect_error(error, err)
   enddo
   ! At chl = 1 mg m-3 the polynomial reduces to its constant term.
-  call check_real(err, SW_pen_frac_morel(1.0, CS), 1.0 - 0.321, more="SW_pen_frac_morel(1.0) [nondim]", thr=1.0e-14)
-  call collect_error(error, err)
+  call check_real(error, SW_pen_frac_morel(1.0, CS), 1.0 - 0.321, more="SW_pen_frac_morel(1.0) [nondim]", thr=1.0e-14)
 end subroutine test_morel_pen_formula
 
 !> The penetrating fraction lies between 0 and 1 over the whole range, and falls as chlorophyll increases
 !! above 1 mg m-3.  (The published polynomial is not monotonic at lower chlorophyll: it peaks near 1 mg m-3.)
 subroutine test_morel_pen_range(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(opacity_CS) :: CS ! The control structure
   real :: chl, f, f_prev ! Chlorophyll [mg m-3] and the current and previous penetrating fractions [nondim]
   integer :: n
@@ -211,13 +195,11 @@ subroutine test_morel_pen_range(error)
   do n=0,30
     chl = 0.02 * (60.0/0.02)**(real(n)/30.0)
     f = SW_pen_frac_morel(chl, CS)
-    call check(err, (f > 0.0) .and. (f < 1.0), "SW_pen_frac_morel [nondim] = "//real_str(f)// &
+    call check(error, (f > 0.0) .and. (f < 1.0), "SW_pen_frac_morel [nondim] = "//real_str(f)// &
                " is outside (0,1) at chl [mg m-3] = "//real_str(chl))
-    call collect_error(error, err)
     if (chl <= 1.0) f_prev = 1.0
-    call check(err, (f <= f_prev), "SW_pen_frac_morel [nondim] = "//real_str(f)// &
+    call check(error, (f <= f_prev), "SW_pen_frac_morel [nondim] = "//real_str(f)// &
                " exceeds the previous value "//real_str(f_prev)//" at chl [mg m-3] = "//real_str(chl))
-    call collect_error(error, err)
     f_prev = f
   enddo
 end subroutine test_morel_pen_range
@@ -225,20 +207,16 @@ end subroutine test_morel_pen_range
 !> Chlorophyll outside 0.02-60 mg m-3 is limited to that range.
 subroutine test_morel_pen_clamp(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(opacity_CS) :: CS ! The control structure
 
   call set_morel_cs(CS, 1.0)
-  call check_real(err, SW_pen_frac_morel(0.0, CS), SW_pen_frac_morel(0.02, CS), more="chl=0 [nondim]", thr=0.0)
-  call collect_error(error, err)
-  call check_real(err, SW_pen_frac_morel(1.0e3, CS), SW_pen_frac_morel(60.0, CS), more="chl=1e3 [nondim]", thr=0.0)
-  call collect_error(error, err)
+  call check_real(error, SW_pen_frac_morel(0.0, CS), SW_pen_frac_morel(0.02, CS), more="chl=0 [nondim]", thr=0.0)
+  call check_real(error, SW_pen_frac_morel(1.0e3, CS), SW_pen_frac_morel(60.0, CS), more="chl=1e3 [nondim]", thr=0.0)
 end subroutine test_morel_pen_clamp
 
 !> At each tabulated chlorophyll value, the lookup returns the Table 1a entry.
 subroutine test_ohlmann_nodes(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(optics_type) :: optics ! The optics type holding the lookup tables
   real :: A(2), B(2) ! Band coefficients [nondim] and decay scales [m-1]
   integer :: n
@@ -251,29 +229,22 @@ subroutine test_ohlmann_nodes(error)
     ! chl from Table 1a.  The nearest table point is within half a table step (0.005 decades, or 1.2% in chl)
     ! of the node, and no coefficient changes by more than about 0.45 times the relative change in chl
     ! (a 0.5% change in the value), so a 2.5% relative tolerance has a safe margin.
-    call check_real(err, A(1), tab_a1(n), more="a1 at chl [mg m-3] = "//real_str(tab_chl(n)), thr=2.5e-2, rel=.true.)
-    call collect_error(error, err)
-    call check_real(err, A(2), tab_a2(n), more="a2 at chl [mg m-3] = "//real_str(tab_chl(n)), thr=2.5e-2, rel=.true.)
-    call collect_error(error, err)
-    call check_real(err, B(1), tab_b1(n), more="b1 at chl [mg m-3] = "//real_str(tab_chl(n)), thr=2.5e-2, rel=.true.)
-    call collect_error(error, err)
-    call check_real(err, B(2), tab_b2(n), more="b2 at chl [mg m-3] = "//real_str(tab_chl(n)), thr=2.5e-2, rel=.true.)
-    call collect_error(error, err)
+    call check_real(error, A(1), tab_a1(n), more="a1 at chl [mg m-3] = "//real_str(tab_chl(n)), thr=2.5e-2, rel=.true.)
+    call check_real(error, A(2), tab_a2(n), more="a2 at chl [mg m-3] = "//real_str(tab_chl(n)), thr=2.5e-2, rel=.true.)
+    call check_real(error, B(1), tab_b1(n), more="b1 at chl [mg m-3] = "//real_str(tab_chl(n)), thr=2.5e-2, rel=.true.)
+    call check_real(error, B(2), tab_b2(n), more="b2 at chl [mg m-3] = "//real_str(tab_chl(n)), thr=2.5e-2, rel=.true.)
   enddo
   ! The end points of the table are exact, as they are on lookup nodes.
   A = lookup_ohlmann_swpen(tab_chl(1), optics)
-  call check_real(err, A(1), tab_a1(1), more="a1 at the lowest table node", thr=1.0e-12)
-  call collect_error(error, err)
+  call check_real(error, A(1), tab_a1(1), more="a1 at the lowest table node", thr=1.0e-12)
   A = lookup_ohlmann_swpen(tab_chl(31), optics)
-  call check_real(err, A(2), tab_a2(31), more="a2 at the highest table node", thr=1.0e-12)
-  call collect_error(error, err)
+  call check_real(error, A(2), tab_a2(31), more="a2 at the highest table node", thr=1.0e-12)
 end subroutine test_ohlmann_nodes
 
 !> Between table nodes the lookup returns a value in the range spanned by the bracketing Table 1a entries,
 !! and at the midpoint of an interval (in chl) is near the linear interpolant.
 subroutine test_ohlmann_between(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(optics_type) :: optics ! The optics type holding the lookup tables
   real :: A(2), B(2) ! Band coefficients [nondim] and decay scales [m-1]
   real :: chl ! Chlorophyll at the middle of a Table 1a interval [mg m-3]
@@ -287,25 +258,20 @@ subroutine test_ohlmann_between(error)
     ! The table is linear in chl between nodes, but the lookup takes the nearest of the table points, which
     ! are within 1.2% in chl of the requested value.  This shifts the result by at most about 0.5%, so the
     ! tolerance of 1.5% is generous.
-    call check_real(err, A(1), 0.5*tab_a1(n) + 0.5*tab_a1(n+1), thr=1.5e-2, rel=.true., &
+    call check_real(error, A(1), 0.5*tab_a1(n) + 0.5*tab_a1(n+1), thr=1.5e-2, rel=.true., &
                     more="a1 at midpoint chl [mg m-3] = "//real_str(chl))
-    call collect_error(error, err)
-    call check_real(err, A(2), 0.5*tab_a2(n) + 0.5*tab_a2(n+1), thr=1.5e-2, rel=.true., &
+    call check_real(error, A(2), 0.5*tab_a2(n) + 0.5*tab_a2(n+1), thr=1.5e-2, rel=.true., &
                     more="a2 at midpoint chl [mg m-3] = "//real_str(chl))
-    call collect_error(error, err)
-    call check_real(err, B(1), 0.5*tab_b1(n) + 0.5*tab_b1(n+1), thr=1.5e-2, rel=.true., &
+    call check_real(error, B(1), 0.5*tab_b1(n) + 0.5*tab_b1(n+1), thr=1.5e-2, rel=.true., &
                     more="b1 at midpoint chl [mg m-3] = "//real_str(chl))
-    call collect_error(error, err)
-    call check_real(err, B(2), 0.5*tab_b2(n) + 0.5*tab_b2(n+1), thr=1.5e-2, rel=.true., &
+    call check_real(error, B(2), 0.5*tab_b2(n) + 0.5*tab_b2(n+1), thr=1.5e-2, rel=.true., &
                     more="b2 at midpoint chl [mg m-3] = "//real_str(chl))
-    call collect_error(error, err)
   enddo
 end subroutine test_ohlmann_between
 
 !> Chlorophyll below 0.001 or above 10 mg m-3 returns the end values of the table.
 subroutine test_ohlmann_clamp(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(optics_type) :: optics ! The optics type holding the lookup tables
   real :: A_lo(2), A_hi(2), B_lo(2), B_hi(2) ! Band coefficients [nondim] and decay scales [m-1] at the ends
 
@@ -313,26 +279,18 @@ subroutine test_ohlmann_clamp(error)
   A_lo = lookup_ohlmann_swpen(0.001, optics) ; B_lo = lookup_ohlmann_opacity(0.001, optics)
   A_hi = lookup_ohlmann_swpen(10.0, optics) ; B_hi = lookup_ohlmann_opacity(10.0, optics)
 
-  call check_real_array(err, lookup_ohlmann_swpen(1.0e-6, optics), A_lo, more="swpen at chl=1e-6", thr=0.0)
-  call collect_error(error, err)
-  call check_real_array(err, lookup_ohlmann_swpen(0.0, optics), A_lo, more="swpen at chl=0", thr=0.0)
-  call collect_error(error, err)
-  call check_real_array(err, lookup_ohlmann_swpen(-1.0, optics), A_lo, more="swpen at chl=-1", thr=0.0)
-  call collect_error(error, err)
-  call check_real_array(err, lookup_ohlmann_opacity(1.0e-6, optics), B_lo, more="opacity at chl=1e-6", thr=0.0)
-  call collect_error(error, err)
-  call check_real_array(err, lookup_ohlmann_swpen(100.0, optics), A_hi, more="swpen at chl=100", thr=0.0)
-  call collect_error(error, err)
-  call check_real_array(err, lookup_ohlmann_opacity(100.0, optics), B_hi, more="opacity at chl=100", thr=0.0)
-  call collect_error(error, err)
-  call check_real_array(err, lookup_ohlmann_opacity(1.0e5, optics), B_hi, more="opacity at chl=1e5", thr=0.0)
-  call collect_error(error, err)
+  call check_real_array(error, lookup_ohlmann_swpen(1.0e-6, optics), A_lo, more="swpen at chl=1e-6", thr=0.0)
+  call check_real_array(error, lookup_ohlmann_swpen(0.0, optics), A_lo, more="swpen at chl=0", thr=0.0)
+  call check_real_array(error, lookup_ohlmann_swpen(-1.0, optics), A_lo, more="swpen at chl=-1", thr=0.0)
+  call check_real_array(error, lookup_ohlmann_opacity(1.0e-6, optics), B_lo, more="opacity at chl=1e-6", thr=0.0)
+  call check_real_array(error, lookup_ohlmann_swpen(100.0, optics), A_hi, more="swpen at chl=100", thr=0.0)
+  call check_real_array(error, lookup_ohlmann_opacity(100.0, optics), B_hi, more="opacity at chl=100", thr=0.0)
+  call check_real_array(error, lookup_ohlmann_opacity(1.0e5, optics), B_hi, more="opacity at chl=1e5", thr=0.0)
 end subroutine test_ohlmann_clamp
 
 !> The decay scales are positive and increase with chlorophyll.
 subroutine test_ohlmann_monotone(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(optics_type) :: optics ! The optics type holding the lookup tables
   real :: B(2), B_prev(2) ! Decay scales [m-1] at this and the previous chlorophyll
   real :: chl ! Chlorophyll [mg m-3]
@@ -343,22 +301,19 @@ subroutine test_ohlmann_monotone(error)
   do n=0,60
     chl = 0.001 * (10.0/0.001)**(real(n)/60.0)
     B = lookup_ohlmann_opacity(chl, optics)
-    call check(err, all(B > B_prev), "Ohlmann opacities [m-1] "//real_str(B(1))//", "//real_str(B(2))// &
+    call check(error, all(B > B_prev), "Ohlmann opacities [m-1] "//real_str(B(1))//", "//real_str(B(2))// &
                " are not positive and increasing from "//real_str(B_prev(1))//", "//real_str(B_prev(2))// &
                " at chl [mg m-3] = "//real_str(chl))
-    call collect_error(error, err)
     B_prev = B
   enddo
   ! The red-band-like second band is always more strongly attenuated than the first.
   B = lookup_ohlmann_opacity(0.3, optics)
-  call check(err, B(2) > B(1), "band 2 decay scale should exceed band 1 at chl = 0.3")
-  call collect_error(error, err)
+  call check(error, B(2) > B(1), "band 2 decay scale should exceed band 1 at chl = 0.3")
 end subroutine test_ohlmann_monotone
 
 !> The two band fractions are positive and their sum is less than 1 (the remainder is absorbed at the surface).
 subroutine test_ohlmann_swpen_range(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(optics_type) :: optics ! The optics type holding the lookup tables
   real :: A(2) ! Band coefficients [nondim]
   real :: chl ! Chlorophyll [mg m-3]
@@ -368,60 +323,46 @@ subroutine test_ohlmann_swpen_range(error)
   do n=0,60
     chl = 0.001 * (10.0/0.001)**(real(n)/60.0)
     A = lookup_ohlmann_swpen(chl, optics)
-    call check(err, all(A > 0.0) .and. (sum(A) < 1.0), "Ohlmann band fractions "//real_str(A(1))//", "// &
+    call check(error, all(A > 0.0) .and. (sum(A) < 1.0), "Ohlmann band fractions "//real_str(A(1))//", "// &
                real_str(A(2))//" [nondim] are not positive with sum below 1 at chl [mg m-3] = "//real_str(chl))
-    call collect_error(error, err)
   enddo
 end subroutine test_ohlmann_swpen_range
 
 !> The table geometry stored by init_ohlmann_table is consistent with the 401 nodes spanning 0.001-10 mg m-3.
 subroutine test_ohlmann_table_params(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(optics_type) :: optics ! The optics type holding the lookup tables
 
   call init_ohlmann_table(optics)
-  call check_real(err, optics%chl_min, 0.001, more="chl_min [mg m-3]", thr=1.0e-15)
-  call collect_error(error, err)
-  call check_real(err, optics%log10chl_min, -3.0, more="log10chl_min", thr=1.0e-14)
-  call collect_error(error, err)
-  call check_real(err, optics%log10chl_max, 1.0, more="log10chl_max", thr=1.0e-14)
-  call collect_error(error, err)
-  call check_real(err, optics%dlog10chl, 4.0/400.0, more="dlog10chl", thr=1.0e-14)
-  call collect_error(error, err)
-  call check(err, size(optics%a1_lut) == 401, "a1_lut size")
-  call collect_error(error, err)
-  call check(err, (size(optics%a2_lut) == 401) .and. (size(optics%b1_lut) == 401) .and. &
+  call check_real(error, optics%chl_min, 0.001, more="chl_min [mg m-3]", thr=1.0e-15)
+  call check_real(error, optics%log10chl_min, -3.0, more="log10chl_min", thr=1.0e-14)
+  call check_real(error, optics%log10chl_max, 1.0, more="log10chl_max", thr=1.0e-14)
+  call check_real(error, optics%dlog10chl, 4.0/400.0, more="dlog10chl", thr=1.0e-14)
+  call check(error, size(optics%a1_lut) == 401, "a1_lut size")
+  call check(error, (size(optics%a2_lut) == 401) .and. (size(optics%b1_lut) == 401) .and. &
              (size(optics%b2_lut) == 401), "a2/b1/b2 table sizes")
-  call collect_error(error, err)
 end subroutine test_ohlmann_table_params
 
 !> optics_nbands and extract_optics_fields return the number of bands that was set.
 subroutine test_optics_nbands(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(optics_type), pointer :: optics => NULL() ! An optics structure
   type(optics_type), target :: optics_t ! The target of the optics pointer
   integer :: nb ! The number of bands returned
 
-  call check(err, optics_nbands(optics) == 0, "optics_nbands of an unassociated pointer should be 0")
-  call collect_error(error, err)
+  call check(error, optics_nbands(optics) == 0, "optics_nbands of an unassociated pointer should be 0")
   optics_t%nbands = 3
   optics => optics_t
-  call check(err, optics_nbands(optics) == 3, "optics_nbands should be 3")
-  call collect_error(error, err)
+  call check(error, optics_nbands(optics) == 3, "optics_nbands should be 3")
   nb = -1
   call extract_optics_fields(optics_t, nbands=nb)
-  call check(err, nb == 3, "extract_optics_fields nbands should be 3")
-  call collect_error(error, err)
+  call check(error, nb == 3, "extract_optics_fields nbands should be 3")
   optics_t%nbands = 0
   call extract_optics_fields(optics_t, nbands=nb)
-  call check(err, nb == 0, "extract_optics_fields nbands should be 0")
-  call collect_error(error, err)
+  call check(error, nb == 0, "extract_optics_fields nbands should be 0")
   nb = 7
   call extract_optics_fields(optics_t)
-  call check(err, nb == 7, "extract_optics_fields without nbands must not modify anything")
-  call collect_error(error, err)
+  call check(error, nb == 7, "extract_optics_fields without nbands must not modify anything")
 end subroutine test_optics_nbands
 
 !> A short text representation of a real number for failure messages.

@@ -20,8 +20,8 @@ use MOM_TFreeze, only : calculate_TFreeze_linear, calculate_TFreeze_Millero
 use MOM_TFreeze, only : calculate_TFreeze_teos10, calculate_TFreeze_TEOS_poly
 use gsw_mod_toolbox, only : gsw_ct_freezing_exact, gsw_ct_freezing_poly, gsw_t_freezing_exact
 use gsw_mod_toolbox, only : gsw_ct_from_t, gsw_pt_from_t, gsw_sr_from_sp, gsw_sp_from_sr, gsw_ct_from_pt
-use testdrive, only : check, error_type, new_unittest, unittest_type
-use MOM_testdrive_utils, only : check_real, check_real_array, collect_error
+use testdrive, only : error_type, new_unittest, unittest_type
+use MOM_testdrive_utils, only : check, check_real, check_real_array
 
 implicit none ; private
 
@@ -149,7 +149,6 @@ end subroutine init_EOS
 subroutine test_linear_exact(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
 
-  type(error_type), allocatable :: err ! The result of a single check
   real :: S(nG), p(nG) ! The salinity [ppt] and pressure [Pa] of the grid
   real :: T(nG)        ! The freezing point [degC]
   real :: Ts           ! The scalar freezing point [degC]
@@ -161,27 +160,23 @@ subroutine test_linear_exact(error)
   call fill_grid(S, p)
   call calculate_TFreeze_linear(S, p, T, 1, nG, lin_T0, lin_dS, lin_dp)
   do n=1,nG
-    call check_real(err, T(n), lin_T0 + (lin_dS*S(n) + lin_dp*p(n)), thr=tol, &
+    call check_real(error, T(n), lin_T0 + (lin_dS*S(n) + lin_dp*p(n)), thr=tol, &
                     more=pt_label("LINEAR", "array", S(n), p(n)))
-    call collect_error(error, err)
   enddo
 
   ! A hand-evaluated value: 0.0125 - 0.0575*30 - 7.5e-8*2e7 = 0.0125 - 1.725 - 1.5
   call calculate_TFreeze_linear(30.0, 2.0e7, Ts, lin_T0, lin_dS, lin_dp)
-  call check_real(err, Ts, -3.2125, thr=tol, more="LINEAR scalar at S=30, p=2e7")
-  call collect_error(error, err)
+  call check_real(error, Ts, -3.2125, thr=tol, more="LINEAR scalar at S=30, p=2e7")
 
   ! At S=0 and p=0 the result is the constant term.
   call calculate_TFreeze_linear(0.0, 0.0, Ts, lin_T0, lin_dS, lin_dp)
-  call check_real(err, Ts, lin_T0, thr=0.0, more="LINEAR scalar at S=0, p=0")
-  call collect_error(error, err)
+  call check_real(error, Ts, lin_T0, thr=0.0, more="LINEAR scalar at S=0, p=0")
 end subroutine test_linear_exact
 
 !> A change of salinity or pressure changes the linear expression by exactly the coefficient times the change.
 subroutine test_linear_increments(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
 
-  type(error_type), allocatable :: err ! The result of a single check
   real :: T0, T1 ! Freezing points [degC]
   ! The differences of values of magnitude up to ~5 degC are exact to a few ulp of 5 degC.
   real, parameter :: tol = 8.0 * 5.0 * epsilon(1.0)
@@ -190,14 +185,12 @@ subroutine test_linear_increments(error)
   do i=1,nS-1
     call calculate_TFreeze_linear(S_vals(i), 1.0e7, T0, lin_T0, lin_dS, lin_dp)
     call calculate_TFreeze_linear(S_vals(i+1), 1.0e7, T1, lin_T0, lin_dS, lin_dp)
-    call check_real(err, T1 - T0, lin_dS * (S_vals(i+1) - S_vals(i)), thr=tol, more="LINEAR salinity increment")
-    call collect_error(error, err)
+    call check_real(error, T1 - T0, lin_dS * (S_vals(i+1) - S_vals(i)), thr=tol, more="LINEAR salinity increment")
   enddo
   do i=1,nP-1
     call calculate_TFreeze_linear(20.0, p_vals(i), T0, lin_T0, lin_dS, lin_dp)
     call calculate_TFreeze_linear(20.0, p_vals(i+1), T1, lin_T0, lin_dS, lin_dp)
-    call check_real(err, T1 - T0, lin_dp * (p_vals(i+1) - p_vals(i)), thr=tol, more="LINEAR pressure increment")
-    call collect_error(error, err)
+    call check_real(error, T1 - T0, lin_dp * (p_vals(i+1) - p_vals(i)), thr=tol, more="LINEAR pressure increment")
   enddo
 end subroutine test_linear_increments
 
@@ -211,7 +204,6 @@ end subroutine test_linear_increments
 subroutine test_millero_published(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
 
-  type(error_type), allocatable :: err ! The result of a single check
   real :: T ! The freezing point [degC]
   ! The published values are given to 1e-6 degC (the UNESCO value) and to 1e-3 degC (-1.922), and the
   ! UNESCO value was computed from the same coefficients, so the first has an uncertainty of 1e-5
@@ -220,13 +212,11 @@ subroutine test_millero_published(error)
   real, parameter :: tol_round3 = 5.0e-4
 
   call calculate_TFreeze_Millero(40.0, 5.0e6, T)
-  call check_real(err, T, -2.588567 + (7.53e-8 - 7.75e-8)*5.0e6, thr=tol_unesco, &
+  call check_real(error, T, -2.588567 + (7.53e-8 - 7.75e-8)*5.0e6, thr=tol_unesco, &
                   more="MILLERO_78 at S=40, p=500 dbar (UNESCO check value, adjusted to potential temperature)")
-  call collect_error(error, err)
 
   call calculate_TFreeze_Millero(35.0, 0.0, T)
-  call check_real(err, T, -1.922, thr=tol_round3, more="MILLERO_78 at S=35, p=0 (published -1.922)")
-  call collect_error(error, err)
+  call check_real(error, T, -1.922, thr=tol_round3, more="MILLERO_78 at S=35, p=0 (published -1.922)")
 end subroutine test_millero_published
 
 !> The Millero expression equals its terms evaluated with powers instead of a Horner form, and its pressure
@@ -234,7 +224,6 @@ end subroutine test_millero_published
 subroutine test_millero_terms(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
 
-  type(error_type), allocatable :: err ! The result of a single check
   real :: S(nG), p(nG) ! The salinity [ppt] and pressure [Pa] of the grid
   real :: T(nG), T0(nG) ! The freezing point at the grid pressure and at p=0 [degC]
   real :: Ts ! The scalar freezing point [degC]
@@ -249,18 +238,15 @@ subroutine test_millero_terms(error)
   call calculate_TFreeze_Millero(S, 0.0*p, T0, 1, nG)
   do n=1,nG
     expected = (-0.0575 * S(n) + 1.710523e-3 * S(n)**1.5) - 2.154996e-4 * S(n)**2 - 7.75e-8 * p(n)
-    call check_real(err, T(n), expected, thr=tol, more=pt_label("MILLERO_78", "terms", S(n), p(n)))
-    call collect_error(error, err)
+    call check_real(error, T(n), expected, thr=tol, more=pt_label("MILLERO_78", "terms", S(n), p(n)))
     ! The change due to pressure is exactly the pressure coefficient times the pressure.
-    call check_real(err, T(n) - T0(n), -7.75e-8 * p(n), thr=tol, &
+    call check_real(error, T(n) - T0(n), -7.75e-8 * p(n), thr=tol, &
                     more=pt_label("MILLERO_78", "pressure term", S(n), p(n)))
-    call collect_error(error, err)
   enddo
 
   ! The sqrt(S) term is not evaluated for negative salinities, so they give a finite value: S*(cS1 + cS2*S).
   call calculate_TFreeze_Millero(-1.0, 0.0, Ts)
-  call check_real(err, Ts, -1.0 * (-0.0575 - 2.154996e-4 * (-1.0)), thr=tol, more="MILLERO_78 at S=-1, p=0")
-  call collect_error(error, err)
+  call check_real(error, Ts, -1.0 * (-0.0575 - 2.154996e-4 * (-1.0)), thr=tol, more="MILLERO_78 at S=-1, p=0")
 end subroutine test_millero_terms
 
 !> The potential temperature pressure coefficient of the Millero expression is correct at 35 PSU and 500 dbar.
@@ -272,7 +258,6 @@ end subroutine test_millero_terms
 subroutine test_millero_potential_vs_gsw(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
 
-  type(error_type), allocatable :: err ! The result of a single check
   real :: SA ! The absolute salinity of 35 PSU [g kg-1]
   real :: t_fr ! The in-situ freezing temperature [degC]
   real :: pt_fr ! The potential temperature at the freezing point [degC]
@@ -287,15 +272,13 @@ subroutine test_millero_potential_vs_gsw(error)
   t_fr = gsw_t_freezing_exact(SA, 500.0, 0.0)
   pt_fr = gsw_pt_from_t(SA, t_fr, 500.0, 0.0)
   call calculate_TFreeze_Millero(35.0, 5.0e6, T)
-  call check_real(err, T, pt_fr, thr=tol, more="MILLERO_78 against GSW potential temperature at S=35, p=500 dbar")
-  call collect_error(error, err)
+  call check_real(error, T, pt_fr, thr=tol, more="MILLERO_78 against GSW potential temperature at S=35, p=500 dbar")
 end subroutine test_millero_potential_vs_gsw
 
 !> The TEOS10 expression is the conservative temperature of the exact GSW freezing point.
 subroutine test_teos10_vs_gsw(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
 
-  type(error_type), allocatable :: err ! The result of a single check
   real :: S(nG), p(nG) ! The salinity [ppt] and pressure [Pa] of the grid
   real :: T(nG) ! The freezing point [degC]
   real :: Ts ! The scalar freezing point [degC]
@@ -311,48 +294,40 @@ subroutine test_teos10_vs_gsw(error)
   call fill_grid(S, p)
   call calculate_TFreeze_teos10(S, p, T, 1, nG)
   do n=1,nG
-    call check_real(err, T(n), gsw_ct_freezing_exact(S(n), p(n)*1.0e-4, 0.0), thr=tol_same, &
+    call check_real(error, T(n), gsw_ct_freezing_exact(S(n), p(n)*1.0e-4, 0.0), thr=tol_same, &
                     more=pt_label("TEOS10", "against gsw_ct_freezing_exact", S(n), p(n)))
-    call collect_error(error, err)
     ! The result is a conservative temperature: converting the exact in-situ freezing temperature to
     ! conservative temperature gives the same value.
     t_fr = gsw_t_freezing_exact(S(n), p(n)*1.0e-4, 0.0)
-    call check_real(err, T(n), gsw_ct_from_t(S(n), t_fr, p(n)*1.0e-4), thr=tol_iter, &
+    call check_real(error, T(n), gsw_ct_from_t(S(n), t_fr, p(n)*1.0e-4), thr=tol_iter, &
                     more=pt_label("TEOS10", "against gsw_ct_from_t of the in-situ freezing point", S(n), p(n)))
-    call collect_error(error, err)
   enddo
 
   ! The scalar form with a hand-picked point: absolute salinity of 35 g kg-1 at 1000 dbar.
   call calculate_TFreeze_teos10(35.0, 1.0e7, Ts)
-  call check_real(err, Ts, gsw_ct_freezing_exact(35.0, 1000.0, 0.0), thr=tol_same, &
+  call check_real(error, Ts, gsw_ct_freezing_exact(35.0, 1000.0, 0.0), thr=tol_same, &
                   more="TEOS10 scalar at S=35, p=1000 dbar")
-  call collect_error(error, err)
 end subroutine test_teos10_vs_gsw
 
 !> A negative salinity (below -1e-10) is treated as a missing value and leaves the output unchanged.
 subroutine test_teos10_missing(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
 
-  type(error_type), allocatable :: err ! The result of a single check
   real :: S(3), p(3), T(3) ! The salinity [ppt], pressure [Pa] and freezing point [degC]
 
   S = (/ 35.0, -1.0, 0.0 /) ; p = (/ 1.0e6, 1.0e6, 1.0e6 /) ; T = sentinel
   call calculate_TFreeze_teos10(S, p, T, 1, 3)
-  call check_real(err, T(2), sentinel, thr=0.0, more="TEOS10 freezing point at S=-1 should be unchanged")
-  call collect_error(error, err)
-  call check_real(err, T(1), gsw_ct_freezing_exact(35.0, 100.0, 0.0), thr=1.0e-13, &
+  call check_real(error, T(2), sentinel, thr=0.0, more="TEOS10 freezing point at S=-1 should be unchanged")
+  call check_real(error, T(1), gsw_ct_freezing_exact(35.0, 100.0, 0.0), thr=1.0e-13, &
                   more="TEOS10 at S=35 beside a missing value")
-  call collect_error(error, err)
-  call check_real(err, T(3), gsw_ct_freezing_exact(0.0, 100.0, 0.0), thr=1.0e-13, &
+  call check_real(error, T(3), gsw_ct_freezing_exact(0.0, 100.0, 0.0), thr=1.0e-13, &
                   more="TEOS10 at S=0 beside a missing value")
-  call collect_error(error, err)
 end subroutine test_teos10_missing
 
 !> The TEOS_POLY expression is a rescaled and refactored version of the GSW polynomial.
 subroutine test_poly_vs_gsw_poly(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
 
-  type(error_type), allocatable :: err ! The result of a single check
   real :: S(nG), p(nG) ! The salinity [ppt] and pressure [Pa] of the grid
   real :: T(nG) ! The freezing point [degC]
   ! The polynomials have the same coefficients (to within the rounding of the rescaled constants) but
@@ -363,9 +338,8 @@ subroutine test_poly_vs_gsw_poly(error)
   call fill_grid(S, p)
   call calculate_TFreeze_TEOS_poly(S, p, T, 1, nG)
   do n=1,nG
-    call check_real(err, T(n), gsw_ct_freezing_poly(S(n), p(n)*1.0e-4, 0.0), thr=tol, &
+    call check_real(error, T(n), gsw_ct_freezing_poly(S(n), p(n)*1.0e-4, 0.0), thr=tol, &
                     more=pt_label("TEOS_POLY", "against gsw_ct_freezing_poly", S(n), p(n)))
-    call collect_error(error, err)
   enddo
 end subroutine test_poly_vs_gsw_poly
 
@@ -379,7 +353,6 @@ end subroutine test_poly_vs_gsw_poly
 subroutine test_poly_fit_accuracy(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
 
-  type(error_type), allocatable :: err ! The result of a single check
   real :: S(nG), p(nG) ! The salinity [ppt] and pressure [Pa] of the grid
   real :: Tpoly(nG), Texact(nG) ! The freezing points of the two forms [degC]
   real :: diff ! The polynomial minus the exact freezing point [degC]
@@ -394,13 +367,12 @@ subroutine test_poly_fit_accuracy(error)
   do n=1,nG
     diff = Tpoly(n) - Texact(n)
     if (p(n) < 0.9e8) then
-      call check(err, (diff >= err_lo - margin) .and. (diff <= err_hi + margin), &
+      call check(error, (diff >= err_lo - margin) .and. (diff <= err_hi + margin), &
                  more=pt_label("TEOS_POLY", "minus TEOS10 outside [-5e-4, 6e-4]", S(n), p(n)))
     else
-      call check(err, abs(diff) <= err_deep, &
+      call check(error, abs(diff) <= err_deep, &
                  more=pt_label("TEOS_POLY", "minus TEOS10 greater than 1e-3", S(n), p(n)))
     endif
-    call collect_error(error, err)
   enddo
 end subroutine test_poly_fit_accuracy
 
@@ -408,36 +380,29 @@ end subroutine test_poly_fit_accuracy
 subroutine test_zero_point(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
 
-  type(error_type), allocatable :: err ! The result of a single check
   real :: T ! The freezing point [degC]
   ! The freezing point of pure water at the sea surface is ~0 degC; for conservative temperature the
   ! value is ~0.018 degC, because the conservative temperature of pure water at 0 degC is ~0.018 degC.
   real, parameter :: TF00 = 0.017947064327968736 ! The constant term of the polynomial (c0 of GSW) [degC]
 
   T = tf_scalar(TFREEZE_LINEAR, 0.0, 0.0)
-  call check_real(err, T, lin_T0, thr=0.0, more="LINEAR at S=0, p=0")
-  call collect_error(error, err)
+  call check_real(error, T, lin_T0, thr=0.0, more="LINEAR at S=0, p=0")
 
   T = tf_scalar(TFREEZE_MILLERO, 0.0, 0.0)
-  call check_real(err, T, 0.0, thr=0.0, more="MILLERO_78 at S=0, p=0")
-  call collect_error(error, err)
+  call check_real(error, T, 0.0, thr=0.0, more="MILLERO_78 at S=0, p=0")
 
   T = tf_scalar(TFREEZE_TEOSPOLY, 0.0, 0.0)
-  call check_real(err, T, TF00, thr=0.0, more="TEOS_POLY at S=0, p=0")
-  call collect_error(error, err)
+  call check_real(error, T, TF00, thr=0.0, more="TEOS_POLY at S=0, p=0")
 
   T = tf_scalar(TFREEZE_TEOS10, 0.0, 0.0)
-  call check_real(err, T, TF00, thr=6.0e-4 + 1.0e-9, more="TEOS10 at S=0, p=0 within the fit error of TEOS_POLY")
-  call collect_error(error, err)
-  call check_real(err, T, gsw_ct_freezing_exact(0.0, 0.0, 0.0), thr=1.0e-13, more="TEOS10 at S=0, p=0 against GSW")
-  call collect_error(error, err)
+  call check_real(error, T, TF00, thr=6.0e-4 + 1.0e-9, more="TEOS10 at S=0, p=0 within the fit error of TEOS_POLY")
+  call check_real(error, T, gsw_ct_freezing_exact(0.0, 0.0, 0.0), thr=1.0e-13, more="TEOS10 at S=0, p=0 against GSW")
 end subroutine test_zero_point
 
 !> Every form decreases with increasing salinity and with increasing pressure.
 subroutine test_monotonic(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
 
-  type(error_type), allocatable :: err ! The result of a single check
   real :: T(nG) ! The freezing point on the grid [degC]
   real :: S(nG), p(nG) ! The salinity [ppt] and pressure [Pa] of the grid
   integer :: f, i, k, n ! Indices of the form, salinity and pressure, and a grid point
@@ -447,13 +412,11 @@ subroutine test_monotonic(error)
     call tf_array(form_id(f), S, p, T, 1, nG)
     do k=1,nP ; do i=1,nS-1
       n = i + (k-1)*nS
-      call check(err, T(n+1) < T(n), more=pt_label(form_names(f), "does not decrease with salinity", S(n), p(n)))
-      call collect_error(error, err)
+      call check(error, T(n+1) < T(n), more=pt_label(form_names(f), "does not decrease with salinity", S(n), p(n)))
     enddo ; enddo
     do k=1,nP-1 ; do i=1,nS
       n = i + (k-1)*nS
-      call check(err, T(n+nS) < T(n), more=pt_label(form_names(f), "does not decrease with pressure", S(n), p(n)))
-      call collect_error(error, err)
+      call check(error, T(n+nS) < T(n), more=pt_label(form_names(f), "does not decrease with pressure", S(n), p(n)))
     enddo ; enddo
   enddo
 end subroutine test_monotonic
@@ -463,7 +426,6 @@ end subroutine test_monotonic
 subroutine test_interfaces(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
 
-  type(error_type), allocatable :: err ! The result of a single check
   real :: S(nG), p(nG) ! The salinity [ppt] and pressure [Pa] of the grid
   real :: Tfull(nG), Tsub(nG) ! The freezing points for the full array and for a sub-range [degC]
   real :: expected(nG) ! The expected freezing points [degC]
@@ -477,21 +439,18 @@ subroutine test_interfaces(error)
     do n=1,nG
       expected(n) = tf_scalar(form_id(f), S(n), p(n))
     enddo
-    call check_real_array(err, Tfull, expected, thr=0.0, more=trim(form_names(f))//" array against scalar")
-    call collect_error(error, err)
+    call check_real_array(error, Tfull, expected, thr=0.0, more=trim(form_names(f))//" array against scalar")
 
     Tsub(:) = sentinel
     call tf_array(form_id(f), S, p, Tsub, i0, np)
     expected(:) = sentinel ; expected(i0:i0+np-1) = Tfull(i0:i0+np-1)
-    call check_real_array(err, Tsub, expected, thr=0.0, &
+    call check_real_array(error, Tsub, expected, thr=0.0, &
                           more=trim(form_names(f))//" sub-range 10:29 (elements outside must be unchanged)")
-    call collect_error(error, err)
 
     ! A zero-length range changes nothing.
     Tsub(:) = sentinel
     call tf_array(form_id(f), S, p, Tsub, 5, 0)
-    call check_real_array(err, Tsub, 0.0*Tsub + sentinel, thr=0.0, more=trim(form_names(f))//" zero-length range")
-    call collect_error(error, err)
+    call check_real_array(error, Tsub, 0.0*Tsub + sentinel, thr=0.0, more=trim(form_names(f))//" zero-length range")
   enddo
 end subroutine test_interfaces
 
@@ -499,7 +458,6 @@ end subroutine test_interfaces
 subroutine test_eos_interfaces(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
 
-  type(error_type), allocatable :: err ! The result of a single check
   type(EOS_type) :: EOS ! The equation of state structure
   real :: S(nG), p(nG) ! The salinity [ppt] and pressure [Pa] of the grid
   real :: expected(nG) ! The expected freezing points [degC]
@@ -517,12 +475,9 @@ subroutine test_eos_interfaces(error)
     do n=1,nG
       call calculate_TFreeze(S(n), p(n), Ts(n), EOS)
     enddo
-    call check_real_array(err, T1, expected, thr=0.0, more=trim(form_names(f))//" calculate_TFreeze 1-d")
-    call collect_error(error, err)
-    call check_real_array(err, Ta, expected, thr=0.0, more=trim(form_names(f))//" calculate_TFreeze array")
-    call collect_error(error, err)
-    call check_real_array(err, Ts, expected, thr=0.0, more=trim(form_names(f))//" calculate_TFreeze scalar")
-    call collect_error(error, err)
+    call check_real_array(error, T1, expected, thr=0.0, more=trim(form_names(f))//" calculate_TFreeze 1-d")
+    call check_real_array(error, Ta, expected, thr=0.0, more=trim(form_names(f))//" calculate_TFreeze array")
+    call check_real_array(error, Ts, expected, thr=0.0, more=trim(form_names(f))//" calculate_TFreeze scalar")
   enddo
 end subroutine test_eos_interfaces
 
@@ -530,7 +485,6 @@ end subroutine test_eos_interfaces
 subroutine test_eos_range(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
 
-  type(error_type), allocatable :: err ! The result of a single check
   type(EOS_type) :: EOS ! The equation of state structure
   real :: S(nG), p(nG) ! The salinity [ppt] and pressure [Pa] of the grid
   real :: Tfull(nG), T1(nG), Ta(nG) ! The freezing points [degC]
@@ -546,11 +500,9 @@ subroutine test_eos_range(error)
     T1(:) = sentinel ; Ta(:) = sentinel
     call calculate_TFreeze(S, p, T1, EOS, dom=(/ i0, i1 /))
     call calculate_TFreeze(S, p, Ta, i0, i1-i0+1, EOS)
-    call check_real_array(err, T1, expected, thr=0.0, more=trim(form_names(f))//" calculate_TFreeze 1-d with dom")
-    call collect_error(error, err)
-    call check_real_array(err, Ta, expected, thr=0.0, &
+    call check_real_array(error, T1, expected, thr=0.0, more=trim(form_names(f))//" calculate_TFreeze 1-d with dom")
+    call check_real_array(error, Ta, expected, thr=0.0, &
                           more=trim(form_names(f))//" calculate_TFreeze array with start, npts")
-    call collect_error(error, err)
   enddo
 end subroutine test_eos_range
 
@@ -561,7 +513,6 @@ end subroutine test_eos_range
 subroutine test_eos_rescaling(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
 
-  type(error_type), allocatable :: err ! The result of a single check
   type(EOS_type) :: EOS ! The equation of state structure
   real :: S(nG), p(nG) ! The salinity [ppt] and pressure [Pa] of the grid
   real :: S_model(nG), p_model(nG) ! The salinity [S ~> ppt] and pressure [R L2 T-2 ~> Pa] of the grid
@@ -580,25 +531,21 @@ subroutine test_eos_rescaling(error)
 
     T1(:) = sentinel
     call calculate_TFreeze(S_model, p_model, T1, EOS)
-    call check_real_array(err, T1, expected_model, thr=0.0, more=trim(form_names(f))//" rescaled 1-d interface")
-    call collect_error(error, err)
+    call check_real_array(error, T1, expected_model, thr=0.0, more=trim(form_names(f))//" rescaled 1-d interface")
 
     do n=1,nG
       call calculate_TFreeze(S_model(n), p_model(n), Ts(n), EOS, scale_from_EOS=.true.)
       ! With only the pressure scale given, salinity and temperature are in ppt and degC.
       call calculate_TFreeze(S(n), p_model(n), Tp(n), EOS, pres_scale=4.0)
     enddo
-    call check_real_array(err, Ts, expected_model, thr=0.0, &
+    call check_real_array(error, Ts, expected_model, thr=0.0, &
                           more=trim(form_names(f))//" rescaled scalar, scale_from_EOS")
-    call collect_error(error, err)
-    call check_real_array(err, Tp, expected, thr=0.0, more=trim(form_names(f))//" scalar with pres_scale")
-    call collect_error(error, err)
+    call check_real_array(error, Tp, expected, thr=0.0, more=trim(form_names(f))//" scalar with pres_scale")
 
     ! The array interface takes salinity in ppt and returns degC, with only the pressure rescaled.
     Ta(:) = sentinel
     call calculate_TFreeze(S, p_model, Ta, 1, nG, EOS, pres_scale=4.0)
-    call check_real_array(err, Ta, expected, thr=0.0, more=trim(form_names(f))//" array with pres_scale")
-    call collect_error(error, err)
+    call check_real_array(error, Ta, expected, thr=0.0, more=trim(form_names(f))//" array with pres_scale")
   enddo
 end subroutine test_eos_rescaling
 
@@ -607,7 +554,6 @@ end subroutine test_eos_rescaling
 subroutine test_eos_conT_absS(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
 
-  type(error_type), allocatable :: err ! The result of a single check
   type(EOS_type) :: EOS ! The equation of state structure
   real :: S(nG), p(nG) ! The absolute salinity [ppt] and pressure [Pa] of the grid
   real :: SP(nG) ! The practical salinity [ppt]
@@ -628,12 +574,9 @@ subroutine test_eos_conT_absS(error)
     call calculate_TFreeze(S, p, T1, EOS)
     call calculate_TFreeze(S, p, Ta, 1, nG, EOS)
     do n=1,nG ; call calculate_TFreeze(S(n), p(n), Ts(n), EOS) ; enddo
-    call check_real_array(err, T1, expected, thr=0.0, more=trim(form_names(f))//" conT_absS 1-d")
-    call collect_error(error, err)
-    call check_real_array(err, Ta, expected, thr=0.0, more=trim(form_names(f))//" conT_absS array")
-    call collect_error(error, err)
-    call check_real_array(err, Ts, expected, thr=0.0, more=trim(form_names(f))//" conT_absS scalar")
-    call collect_error(error, err)
+    call check_real_array(error, T1, expected, thr=0.0, more=trim(form_names(f))//" conT_absS 1-d")
+    call check_real_array(error, Ta, expected, thr=0.0, more=trim(form_names(f))//" conT_absS array")
+    call check_real_array(error, Ts, expected, thr=0.0, more=trim(form_names(f))//" conT_absS scalar")
   enddo
 end subroutine test_eos_conT_absS
 
@@ -642,7 +585,6 @@ end subroutine test_eos_conT_absS
 subroutine test_eos_conversion_flags(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
 
-  type(error_type), allocatable :: err ! The result of a single check
   type(EOS_type) :: EOS ! The equation of state structure
   real :: S(nG), p(nG) ! The absolute salinity [ppt] and pressure [Pa] of the grid
   real :: expected(nG) ! The expected freezing points [degC]
@@ -658,10 +600,9 @@ subroutine test_eos_conversion_flags(error)
   do n=1,nG ; expected(n) = gsw_ct_freezing_exact(S(n), p(n)*1.0e-4, 0.0) ; enddo
   call calculate_TFreeze(S, p, T1, EOS)
   do n=1,nG ; call calculate_TFreeze(S(n), p(n), Ts(n), EOS) ; enddo
-  call check_real_array(err, T1, expected, thr=1.0e-13, more="TEOS10 with absolute salinity and conservative T, 1-d")
-  call collect_error(error, err)
-  call check_real_array(err, Ts, expected, thr=1.0e-13, more="TEOS10 with absolute salinity and conservative T, scalar")
-  call collect_error(error, err)
+  call check_real_array(error, T1, expected, thr=1.0e-13, more="TEOS10 with absolute salinity and conservative T, 1-d")
+  call check_real_array(error, Ts, expected, thr=1.0e-13, &
+                        more="TEOS10 with absolute salinity and conservative T, scalar")
 
   ! The linear expression with the salinity conversion but not the temperature conversion.
   call init_EOS(EOS, TFREEZE_LINEAR)
@@ -669,20 +610,16 @@ subroutine test_eos_conversion_flags(error)
   do n=1,nG ; expected(n) = tf_scalar(TFREEZE_LINEAR, gsw_sp_from_sr(S(n)), p(n)) ; enddo
   call calculate_TFreeze(S, p, T1, EOS)
   do n=1,nG ; call calculate_TFreeze(S(n), p(n), Ts(n), EOS) ; enddo
-  call check_real_array(err, T1, expected, thr=0.0, more="LINEAR with salinity conversion only, 1-d")
-  call collect_error(error, err)
-  call check_real_array(err, Ts, expected, thr=0.0, more="LINEAR with salinity conversion only, scalar")
-  call collect_error(error, err)
+  call check_real_array(error, T1, expected, thr=0.0, more="LINEAR with salinity conversion only, 1-d")
+  call check_real_array(error, Ts, expected, thr=0.0, more="LINEAR with salinity conversion only, scalar")
 
   ! The linear expression with the temperature conversion but not the salinity conversion.
   call EOS_set_test_options(EOS, TFreeze_S_is_pracS=.false., TFreeze_T_is_potT=.true.)
   do n=1,nG ; expected(n) = gsw_ct_from_pt(S(n), tf_scalar(TFREEZE_LINEAR, S(n), p(n))) ; enddo
   call calculate_TFreeze(S, p, T1, EOS)
   do n=1,nG ; call calculate_TFreeze(S(n), p(n), Ts(n), EOS) ; enddo
-  call check_real_array(err, T1, expected, thr=0.0, more="LINEAR with temperature conversion only, 1-d")
-  call collect_error(error, err)
-  call check_real_array(err, Ts, expected, thr=0.0, more="LINEAR with temperature conversion only, scalar")
-  call collect_error(error, err)
+  call check_real_array(error, T1, expected, thr=0.0, more="LINEAR with temperature conversion only, 1-d")
+  call check_real_array(error, Ts, expected, thr=0.0, more="LINEAR with temperature conversion only, scalar")
 end subroutine test_eos_conversion_flags
 
 end module MOM_TFreeze_tests

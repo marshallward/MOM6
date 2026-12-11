@@ -11,8 +11,8 @@ use MOM_neutral_diffusion, only : fv_diff, fvlsq_slope, interface_scalar, interp
 use MOM_neutral_diffusion, only : find_neutral_surface_positions_continuous, absolute_positions, neutral_surface_flux
 use MOM_neutral_diffusion, only : find_neutral_surface_positions_discontinuous, mark_unstable_cells
 use MOM_neutral_diffusion, only : find_neutral_pos_linear
-use testdrive, only : error_type, new_unittest, test_failed, to_string, unittest_type
-use MOM_testdrive_utils, only : check_real, check_real_array, collect_error
+use testdrive, only : error_type, new_unittest, to_string, unittest_type
+use MOM_testdrive_utils, only : check_int_array, check_real, check_real_array
 
 implicit none ; private
 
@@ -57,101 +57,67 @@ end subroutine collect_tests
 !> Check fv_diff, the finite-volume estimate of a normalized gradient, on a variety of grids.
 subroutine test_fv_diff(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
 
-  call check_real(err, fv_diff(1.,1.,1., 0.,1.,2.), 1., more="FV: Straight line on uniform grid", thr=0.)
-  call collect_error(error, err)
-  call check_real(err, fv_diff(1.,1.,0., 0.,4.,8.), 7., more="FV: Vanished right cell", thr=0.)
-  call collect_error(error, err)
-  call check_real(err, fv_diff(0.,1.,1., 0.,4.,8.), 7., more="FV: Vanished left cell", thr=0.)
-  call collect_error(error, err)
-  call check_real(err, fv_diff(1.,2.,4., 0.,3.,9.), 4., more="FV: Stretched grid", thr=0.)
-  call collect_error(error, err)
-  call check_real(err, fv_diff(2.,0.,2., 0.,1.,2.), 0., more="FV: Vanished middle cell", thr=0.)
-  call collect_error(error, err)
-  call check_real(err, fv_diff(0.,1.,0., 0.,1.,2.), 2., more="FV: Vanished on both sides", thr=0.)
-  call collect_error(error, err)
-  call check_real(err, fv_diff(1.,0.,0., 0.,1.,2.), 0., more="FV: Two vanished cell sides", thr=0.)
-  call collect_error(error, err)
-  call check_real(err, fv_diff(0.,0.,0., 0.,1.,2.), 0., more="FV: All vanished cells", thr=0.)
-  call collect_error(error, err)
+  call check_real(error, fv_diff(1.,1.,1., 0.,1.,2.), 1., more="FV: Straight line on uniform grid", thr=0.)
+  call check_real(error, fv_diff(1.,1.,0., 0.,4.,8.), 7., more="FV: Vanished right cell", thr=0.)
+  call check_real(error, fv_diff(0.,1.,1., 0.,4.,8.), 7., more="FV: Vanished left cell", thr=0.)
+  call check_real(error, fv_diff(1.,2.,4., 0.,3.,9.), 4., more="FV: Stretched grid", thr=0.)
+  call check_real(error, fv_diff(2.,0.,2., 0.,1.,2.), 0., more="FV: Vanished middle cell", thr=0.)
+  call check_real(error, fv_diff(0.,1.,0., 0.,1.,2.), 2., more="FV: Vanished on both sides", thr=0.)
+  call check_real(error, fv_diff(1.,0.,0., 0.,1.,2.), 0., more="FV: Two vanished cell sides", thr=0.)
+  call check_real(error, fv_diff(0.,0.,0., 0.,1.,2.), 0., more="FV: All vanished cells", thr=0.)
 end subroutine test_fv_diff
 
 !> Check fvlsq_slope, the least-squares slope estimate, on a variety of grids.
 subroutine test_fvlsq_slope(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
 
-  call check_real(err, fvlsq_slope(1.,1.,1., 0.,1.,2.), 1., more="LSQ: Straight line on uniform grid", thr=0.)
-  call collect_error(error, err)
-  call check_real(err, fvlsq_slope(1.,1.,0., 0.,1.,2.), 1., more="LSQ: Vanished right cell", thr=0.)
-  call collect_error(error, err)
-  call check_real(err, fvlsq_slope(0.,1.,1., 0.,1.,2.), 1., more="LSQ: Vanished left cell", thr=0.)
-  call collect_error(error, err)
-  call check_real(err, fvlsq_slope(1.,2.,4., 0.,3.,9.), 2., more="LSQ: Stretched grid", thr=0.)
-  call collect_error(error, err)
-  call check_real(err, fvlsq_slope(1.,0.,1., 0.,1.,2.), 2., more="LSQ: Vanished middle cell", thr=0.)
-  call collect_error(error, err)
-  call check_real(err, fvlsq_slope(0.,1.,0., 0.,1.,2.), 0., more="LSQ: Vanished on both sides", thr=0.)
-  call collect_error(error, err)
-  call check_real(err, fvlsq_slope(1.,0.,0., 0.,1.,2.), 0., more="LSQ: Two vanished cell sides", thr=0.)
-  call collect_error(error, err)
-  call check_real(err, fvlsq_slope(0.,0.,0., 0.,1.,2.), 0., more="LSQ: All vanished cells", thr=0.)
-  call collect_error(error, err)
+  call check_real(error, fvlsq_slope(1.,1.,1., 0.,1.,2.), 1., more="LSQ: Straight line on uniform grid", thr=0.)
+  call check_real(error, fvlsq_slope(1.,1.,0., 0.,1.,2.), 1., more="LSQ: Vanished right cell", thr=0.)
+  call check_real(error, fvlsq_slope(0.,1.,1., 0.,1.,2.), 1., more="LSQ: Vanished left cell", thr=0.)
+  call check_real(error, fvlsq_slope(1.,2.,4., 0.,3.,9.), 2., more="LSQ: Stretched grid", thr=0.)
+  call check_real(error, fvlsq_slope(1.,0.,1., 0.,1.,2.), 2., more="LSQ: Vanished middle cell", thr=0.)
+  call check_real(error, fvlsq_slope(0.,1.,0., 0.,1.,2.), 0., more="LSQ: Vanished on both sides", thr=0.)
+  call check_real(error, fvlsq_slope(1.,0.,0., 0.,1.,2.), 0., more="LSQ: Two vanished cell sides", thr=0.)
+  call check_real(error, fvlsq_slope(0.,0.,0., 0.,1.,2.), 0., more="LSQ: All vanished cells", thr=0.)
 end subroutine test_fvlsq_slope
 
 !> Check the interface values of a scalar calculated by interface_scalar.
 subroutine test_interface_scalar(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   real :: Tio(5)      ! Test interface temperatures [degC]
   real :: h_neglect   ! A negligible thickness in arbitrary units [arbitrary]
 
   h_neglect = 1.0e-30
 
   call interface_scalar(4, (/10.,10.,10.,10./), (/24.,18.,12.,6./), Tio, 1, h_neglect)
-  call check_real_array(err, Tio, (/24.,22.5,15.,7.5,6./), &
+  call check_real_array(error, Tio, (/24.,22.5,15.,7.5,6./), &
                         more="Linear profile, linear interface temperatures", thr=0.)
-  call collect_error(error, err)
   call interface_scalar(4, (/10.,10.,10.,10./), (/24.,18.,12.,6./), Tio, 2, h_neglect)
-  call check_real_array(err, Tio, (/24.,22.,15.,8.,6./), &
+  call check_real_array(error, Tio, (/24.,22.,15.,8.,6./), &
                         more="Linear profile, PPM interface temperatures", thr=0.)
-  call collect_error(error, err)
 end subroutine test_interface_scalar
 
 !> Check interpolate_for_nondim_position, which finds the position of a zero crossing in a layer.
 subroutine test_ifndp(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
 
-  call check_real(err, interpolate_for_nondim_position(-1.0, 0.,  1.0, 1.0), 0.5, more="Check mid-point", thr=0.)
-  call collect_error(error, err)
-  call check_real(err, interpolate_for_nondim_position(0.0, 0.,  1.0, 1.0), 0.0, more="Check bottom", thr=0.)
-  call collect_error(error, err)
-  call check_real(err, interpolate_for_nondim_position(0.1, 0.,  1.1, 1.0), 0.0, more="Check below", thr=0.)
-  call collect_error(error, err)
-  call check_real(err, interpolate_for_nondim_position(-1.0, 0.,  0.0, 1.0), 1.0, more="Check top", thr=0.)
-  call collect_error(error, err)
-  call check_real(err, interpolate_for_nondim_position(-1.0, 0., -0.1, 1.0), 1.0, more="Check above", thr=0.)
-  call collect_error(error, err)
-  call check_real(err, interpolate_for_nondim_position(-1.0, 0.,  3.0, 1.0), 0.25, more="Check 1/4", thr=0.)
-  call collect_error(error, err)
-  call check_real(err, interpolate_for_nondim_position(-3.0, 0.,  1.0, 1.0), 0.75, more="Check 3/4", thr=0.)
-  call collect_error(error, err)
-  call check_real(err, interpolate_for_nondim_position(1.0, 0.,  1.0, 1.0), 0.0, more="Check dRho=0 below", thr=0.)
-  call collect_error(error, err)
-  call check_real(err, interpolate_for_nondim_position(-1.0, 0., -1.0, 1.0), 1.0, more="Check dRho=0 above", thr=0.)
-  call collect_error(error, err)
-  call check_real(err, interpolate_for_nondim_position(0.0, 0.,  0.0, 1.0), 0.5, more="Check dRho=0 mid", thr=0.)
-  call collect_error(error, err)
-  call check_real(err, interpolate_for_nondim_position(-2.0, .5,  5.0, 0.5), 0.5, more="Check dP=0", thr=0.)
-  call collect_error(error, err)
+  call check_real(error, interpolate_for_nondim_position(-1.0, 0.,  1.0, 1.0), 0.5, more="Check mid-point", thr=0.)
+  call check_real(error, interpolate_for_nondim_position(0.0, 0.,  1.0, 1.0), 0.0, more="Check bottom", thr=0.)
+  call check_real(error, interpolate_for_nondim_position(0.1, 0.,  1.1, 1.0), 0.0, more="Check below", thr=0.)
+  call check_real(error, interpolate_for_nondim_position(-1.0, 0.,  0.0, 1.0), 1.0, more="Check top", thr=0.)
+  call check_real(error, interpolate_for_nondim_position(-1.0, 0., -0.1, 1.0), 1.0, more="Check above", thr=0.)
+  call check_real(error, interpolate_for_nondim_position(-1.0, 0.,  3.0, 1.0), 0.25, more="Check 1/4", thr=0.)
+  call check_real(error, interpolate_for_nondim_position(-3.0, 0.,  1.0, 1.0), 0.75, more="Check 3/4", thr=0.)
+  call check_real(error, interpolate_for_nondim_position(1.0, 0.,  1.0, 1.0), 0.0, more="Check dRho=0 below", thr=0.)
+  call check_real(error, interpolate_for_nondim_position(-1.0, 0., -1.0, 1.0), 1.0, more="Check dRho=0 above", thr=0.)
+  call check_real(error, interpolate_for_nondim_position(0.0, 0.,  0.0, 1.0), 0.5, more="Check dRho=0 mid", thr=0.)
+  call check_real(error, interpolate_for_nondim_position(-2.0, .5,  5.0, 0.5), 0.5, more="Check dP=0", thr=0.)
 end subroutine test_ifndp
 
 !> Check the continuous neutral surface positions: identical columns.
 subroutine test_cont_1(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   real, parameter :: Pint(4) = (/0.,10.,20.,30./) ! Interface positions in both columns [arbitrary]
   real :: PiL(8) ! Fractional positions of the neutral surfaces in the left column [nondim]
   real :: PiR(8) ! Fractional positions of the neutral surfaces in the right column [nondim]
@@ -173,30 +139,25 @@ subroutine test_cont_1(error)
                  (/0.,0.,0.,0.,0.,0.,1.,1./), &
                  (/0.,0.,0.,0.,0.,0.,1.,1./), &
                  (/0.,10.,0.,10.,0.,10.,0./), "Identical columns")
-  call check_real_array(err, absolute_positions(3, 8, Pint, KoL, PiL), &
+  call check_real_array(error, absolute_positions(3, 8, Pint, KoL, PiL), &
                         (/0.,0.,10.,10.,20.,20.,30.,30./), more="Identical columns: left positions", thr=0.)
-  call collect_error(error, err)
-  call check_real_array(err, absolute_positions(3, 8, Pint, KoR, PiR), &
+  call check_real_array(error, absolute_positions(3, 8, Pint, KoR, PiR), &
                         (/0.,0.,10.,10.,20.,20.,30.,30./), more="Identical columns: right positions", thr=0.)
-  call collect_error(error, err)
 
   call neutral_surface_flux(3, 2*3+2, 2, (/10.,10.,10./), (/10.,10.,10./), & ! nk, hL, hR
                             (/20.,16.,12./), (/20.,16.,12./), & ! Tl, Tr
                             PiL, PiR, KoL, KoR, hEff, Flx, .true., h_neglect)
-  call check_real_array(err, Flx, (/0.,0.,0.,0.,0.,0.,0./), &
+  call check_real_array(error, Flx, (/0.,0.,0.,0.,0.,0.,0./), &
                         more="Identical columns, rho flux (=0)", thr=0.)
-  call collect_error(error, err)
   call neutral_surface_flux(3, 2*3+2, 2, (/10.,10.,10./), (/10.,10.,10./), & ! nk, hL, hR
                             (/-1.,-1.,-1./), (/1.,1.,1./), & ! Sl, Sr
                             PiL, PiR, KoL, KoR, hEff, Flx, .true., h_neglect)
-  call check_real_array(err, Flx, (/0.,20.,0.,20.,0.,20.,0./), more="Identical columns, S flux", thr=0.)
-  call collect_error(error, err)
+  call check_real_array(error, Flx, (/0.,20.,0.,20.,0.,20.,0./), more="Identical columns, S flux", thr=0.)
 end subroutine test_cont_1
 
 !> Check the continuous neutral surface positions: right column slightly cooler.
 subroutine test_cont_2(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   real, parameter :: Pint(4) = (/0.,10.,20.,30./) ! Interface positions in both columns [arbitrary]
   real :: PiL(8) ! Fractional positions of the neutral surfaces in the left column [nondim]
   real :: PiR(8) ! Fractional positions of the neutral surfaces in the right column [nondim]
@@ -214,18 +175,15 @@ subroutine test_cont_2(error)
                  (/0.,0.5,0.,0.5,0.,0.5,1.,1./), &
                  (/0.,0.,0.5,0.,0.5,0.,0.5,1./), &
                  (/0.,5.,5.,5.,5.,5.,0./), "Right column slightly cooler")
-  call check_real_array(err, absolute_positions(3, 8, Pint, KoL, PiL), &
+  call check_real_array(error, absolute_positions(3, 8, Pint, KoL, PiL), &
                         (/0.,5.,10.,15.,20.,25.,30.,30./), more="Right column slightly cooler: left positions", thr=0.)
-  call collect_error(error, err)
-  call check_real_array(err, absolute_positions(3, 8, Pint, KoR, PiR), &
+  call check_real_array(error, absolute_positions(3, 8, Pint, KoR, PiR), &
                         (/0.,0.,5.,10.,15.,20.,25.,30./), more="Right column slightly cooler: right positions", thr=0.)
-  call collect_error(error, err)
 end subroutine test_cont_2
 
 !> Check the continuous neutral surface positions: right column slightly warmer.
 subroutine test_cont_3(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   real, parameter :: Pint(4) = (/0.,10.,20.,30./) ! Interface positions in both columns [arbitrary]
   real :: PiL(8) ! Fractional positions of the neutral surfaces in the left column [nondim]
   real :: PiR(8) ! Fractional positions of the neutral surfaces in the right column [nondim]
@@ -248,7 +206,6 @@ end subroutine test_cont_3
 !> Check the continuous neutral surface positions: right column somewhat cooler.
 subroutine test_cont_4(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   real, parameter :: Pint(4) = (/0.,10.,20.,30./) ! Interface positions in both columns [arbitrary]
   real :: PiL(8) ! Fractional positions of the neutral surfaces in the left column [nondim]
   real :: PiR(8) ! Fractional positions of the neutral surfaces in the right column [nondim]
@@ -271,7 +228,6 @@ end subroutine test_cont_4
 !> Check the continuous neutral surface positions: right column much cooler.
 subroutine test_cont_5(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   real, parameter :: Pint(4) = (/0.,10.,20.,30./) ! Interface positions in both columns [arbitrary]
   real :: PiL(8) ! Fractional positions of the neutral surfaces in the left column [nondim]
   real :: PiR(8) ! Fractional positions of the neutral surfaces in the right column [nondim]
@@ -294,7 +250,6 @@ end subroutine test_cont_5
 !> Check the continuous neutral surface positions: right column with mixed layer.
 subroutine test_cont_6(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   real, parameter :: Pint(4) = (/0.,10.,20.,30./) ! Interface positions in both columns [arbitrary]
   real :: PiL(8) ! Fractional positions of the neutral surfaces in the left column [nondim]
   real :: PiR(8) ! Fractional positions of the neutral surfaces in the right column [nondim]
@@ -317,7 +272,6 @@ end subroutine test_cont_6
 !> Check the continuous neutral surface positions: identical columns with mixed layer.
 subroutine test_cont_7(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   real, parameter :: Pint(4) = (/0.,10.,20.,30./) ! Interface positions in both columns [arbitrary]
   real :: PiL(8) ! Fractional positions of the neutral surfaces in the left column [nondim]
   real :: PiR(8) ! Fractional positions of the neutral surfaces in the right column [nondim]
@@ -340,7 +294,6 @@ end subroutine test_cont_7
 !> Check the continuous neutral surface positions: right column with unstable mixed layer.
 subroutine test_cont_8(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   real, parameter :: Pint(4) = (/0.,10.,20.,30./) ! Interface positions in both columns [arbitrary]
   real :: PiL(8) ! Fractional positions of the neutral surfaces in the left column [nondim]
   real :: PiR(8) ! Fractional positions of the neutral surfaces in the right column [nondim]
@@ -363,7 +316,6 @@ end subroutine test_cont_8
 !> Check the continuous neutral surface positions: left column with unstable mixed layer.
 subroutine test_cont_9(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   real, parameter :: Pint(4) = (/0.,10.,20.,30./) ! Interface positions in both columns [arbitrary]
   real :: PiL(8) ! Fractional positions of the neutral surfaces in the left column [nondim]
   real :: PiR(8) ! Fractional positions of the neutral surfaces in the right column [nondim]
@@ -386,7 +338,6 @@ end subroutine test_cont_9
 !> Check the continuous neutral surface positions: two unstable mixed layers.
 subroutine test_cont_10(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   real, parameter :: Pint(4) = (/0.,10.,20.,30./) ! Interface positions in both columns [arbitrary]
   real :: PiL(8) ! Fractional positions of the neutral surfaces in the left column [nondim]
   real :: PiR(8) ! Fractional positions of the neutral surfaces in the right column [nondim]
@@ -661,7 +612,6 @@ end subroutine test_disc_12
 !> Check find_neutral_pos_linear for a variety of linearized equations of state.
 subroutine test_linear_pos(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(neutral_diffusion_CS) :: CS ! Neutral diffusion control structure
 
   allocate(CS%EOS)
@@ -676,30 +626,25 @@ subroutine test_linear_pos(error)
   CS%x_tol = 0.
 
   ! EOS linear in T, uniform alpha
-  call check_real(err, find_neutral_pos_linear(CS, 0., 10., 35., -0.2, 0., -0.2, 0., -0.2, 0., &
+  call check_real(error, find_neutral_pos_linear(CS, 0., 10., 35., -0.2, 0., -0.2, 0., -0.2, 0., &
                                                (/12.,-4./), (/34.,0./)), 0.5, &
                   more="Temp Uniform Linearized Alpha/Beta", thr=2.*epsilon(1.))
-  call collect_error(error, err)
   ! EOS linear in S, uniform beta
-  call check_real(err, find_neutral_pos_linear(CS, 0., 10., 35., 0., 0.8, 0., 0.8, 0., 0.8, &
+  call check_real(error, find_neutral_pos_linear(CS, 0., 10., 35., 0., 0.8, 0., 0.8, 0., 0.8, &
                                                (/12.,0./), (/34.,2./)), 0.5, &
                   more="Salt Uniform Linearized Alpha/Beta", thr=2.*epsilon(1.))
-  call collect_error(error, err)
   ! EOS linear in T/S, uniform alpha/beta
-  call check_real(err, find_neutral_pos_linear(CS, 0., 10., 35., -0.5, 0.5, -0.5, 0.5, -0.5, 0.5, &
+  call check_real(error, find_neutral_pos_linear(CS, 0., 10., 35., -0.5, 0.5, -0.5, 0.5, -0.5, 0.5, &
                                                (/12.,-4./), (/34.,2./)), 0.5, &
                   more="Temp/salt Uniform Linearized Alpha/Beta", thr=2.*epsilon(1.))
-  call collect_error(error, err)
   ! EOS linear in T, insensitive to So
-  call check_real(err, find_neutral_pos_linear(CS, 0., 10., 35., -0.2, 0., -0.4, 0., -0.6, 0., &
+  call check_real(error, find_neutral_pos_linear(CS, 0., 10., 35., -0.2, 0., -0.4, 0., -0.6, 0., &
                                                (/12.,-4./), (/34.,0./)), 0.5, &
                   more="Temp stratified Linearized Alpha/Beta", thr=2.*epsilon(1.))
-  call collect_error(error, err)
   ! EOS linear in S, insensitive to T
-  call check_real(err, find_neutral_pos_linear(CS, 0., 10., 35., 0., 0.8, 0., 1.0, 0., 0.5, &
+  call check_real(error, find_neutral_pos_linear(CS, 0., 10., 35., 0., 0.8, 0., 1.0, 0., 0.5, &
                                                (/12.,0./), (/34.,2./)), 0.5, &
                   more="Salt stratified Linearized Alpha/Beta", thr=2.*epsilon(1.))
-  call collect_error(error, err)
 
   deallocate(CS%EOS)
 end subroutine test_linear_pos
@@ -779,41 +724,12 @@ subroutine check_nsp(error, KoL, KoR, pL, pR, hEff, KoL0, KoR0, pL0, pR0, hEff0,
   real,             intent(in) :: hEff0(:) !< Correct value for hEff [arbitrary]
   character(len=*), intent(in) :: title    !< A label for this set of checks
   ! Local variables
-  type(error_type), allocatable :: err ! The result of a single check
 
-  call check_int_array(err, KoL, KoL0, trim(title)//": KoL")
-  call collect_error(error, err)
-  call check_int_array(err, KoR, KoR0, trim(title)//": KoR")
-  call collect_error(error, err)
-  call check_real_array(err, pL, pL0, more=trim(title)//": pL", thr=0.)
-  call collect_error(error, err)
-  call check_real_array(err, pR, pR0, more=trim(title)//": pR", thr=0.)
-  call collect_error(error, err)
-  call check_real_array(err, hEff, hEff0, more=trim(title)//": hEff", thr=0.)
-  call collect_error(error, err)
+  call check_int_array(error, KoL, KoL0, trim(title)//": KoL")
+  call check_int_array(error, KoR, KoR0, trim(title)//": KoR")
+  call check_real_array(error, pL, pL0, more=trim(title)//": pL", thr=0.)
+  call check_real_array(error, pR, pR0, more=trim(title)//": pR", thr=0.)
+  call check_real_array(error, hEff, hEff0, more=trim(title)//": hEff", thr=0.)
 end subroutine check_nsp
-
-!> Check that an integer array matches the expected values, reporting the first element that differs.
-subroutine check_int_array(error, actual, expected, more)
-  type(error_type), allocatable, intent(out) :: error !< Failure, if any
-  integer,          intent(in) :: actual(:)   !< The values being tested
-  integer,          intent(in) :: expected(:) !< The expected values
-  character(len=*), intent(in) :: more        !< Context added to any failure message
-  ! Local variables
-  integer :: n ! An index
-
-  if (size(actual) /= size(expected)) then
-    call test_failed(error, "Integer array size mismatch", "expected "//to_string(size(expected))// &
-                     " elements but got "//to_string(size(actual)), more)
-    return
-  endif
-  do n = 1, size(actual)
-    if (actual(n) /= expected(n)) then
-      call test_failed(error, "Integer array mismatch", "element "//to_string(n)//", expected "// &
-                       to_string(expected(n))//" but got "//to_string(actual(n)), more)
-      return
-    endif
-  enddo
-end subroutine check_int_array
 
 end module MOM_neutral_diffusion_tests

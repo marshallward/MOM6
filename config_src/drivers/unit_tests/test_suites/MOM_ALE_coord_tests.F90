@@ -16,8 +16,8 @@ use coord_rho,      only : rho_CS, init_coord_rho, set_rho_params, build_rho_col
 use coord_rho,      only : old_inflate_layers_1d, copy_finite_thicknesses
 use regrid_interp,  only : interp_CS_type, set_interp_scheme, set_interp_extrap, set_interp_answer_date
 use MOM_EOS,        only : EOS_type, EOS_manual_init, EOS_LINEAR
-use testdrive,      only : check, error_type, new_unittest, unittest_type
-use MOM_testdrive_utils, only : check_real, check_real_array, collect_error
+use testdrive,      only : error_type, new_unittest, unittest_type
+use MOM_testdrive_utils, only : check, check_real, check_real_array
 
 implicit none ; private
 
@@ -56,27 +56,22 @@ end subroutine collect_tests
 !> Check that the zlike control structure can be initialized and deallocated.
 subroutine test_zlike_lifecycle(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(zlike_CS), pointer :: CS => null() ! The z-like coordinate control structure
   real :: zi(3) ! Interface positions [m]
 
   call init_coord_zlike(CS, 2, [10., 20.])
-  call check(err, associated(CS), .true., more="associated after init")
-  call collect_error(error, err)
+  call check(error, associated(CS), .true., more="associated after init")
   call set_zlike_params(CS, min_thickness=0.5)
   ! The minimum thickness of 0.5 does not bind for the 10 m and 20 m layers of a 30 m column.
   call build_zstar_column(CS, 30., 30., zi)
-  call check_real_array(err, zi, [0., -10., -30.], more="column built from initialized CS", thr=0.)
-  call collect_error(error, err)
+  call check_real_array(error, zi, [0., -10., -30.], more="column built from initialized CS", thr=0.)
   call end_coord_zlike(CS)
-  call check(err, associated(CS), .false., more="associated after end")
-  call collect_error(error, err)
+  call check(error, associated(CS), .false., more="associated after end")
 end subroutine test_zlike_lifecycle
 
 !> With a flat free surface (eta=0) a z* column reproduces the target resolution exactly.
 subroutine test_zstar_flat(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(zlike_CS), pointer :: CS => null() ! The z-like coordinate control structure
   real :: zi(5) ! Interface positions [m]
 
@@ -84,16 +79,14 @@ subroutine test_zstar_flat(error)
   call set_zlike_params(CS, min_thickness=0.1)
   ! The depth equals the total thickness, so eta=0 and the stretching is exactly 1.
   call build_zstar_column(CS, 100., 100., zi)
-  call check_real_array(err, zi, [0., -10., -30., -60., -100.], &
+  call check_real_array(error, zi, [0., -10., -30., -60., -100.], &
                         more="interfaces equal the cumulative resolution", thr=0.)
-  call collect_error(error, err)
   call end_coord_zlike(CS)
 end subroutine test_zstar_flat
 
 !> A column with the surface raised by eta is stretched by (H+eta)/H.
 subroutine test_zstar_stretch_up(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(zlike_CS), pointer :: CS => null() ! The z-like coordinate control structure
   real :: zi(5) ! Interface positions [m]
   real :: s     ! The stretching factor [nondim]
@@ -104,20 +97,16 @@ subroutine test_zstar_stretch_up(error)
   ! eta = +10 m, so layer thicknesses are s*[10,20,30,40] and the top is at eta=10.  The tolerance
   ! allows for a few roundoff errors on values of order 100.
   call build_zstar_column(CS, 100., 110., zi)
-  call check_real_array(err, zi, [10., 10. - 10.*s, 10. - 30.*s, 10. - 60.*s, -100.], &
+  call check_real_array(error, zi, [10., 10. - 10.*s, 10. - 30.*s, 10. - 60.*s, -100.], &
                         more="stretched interfaces", thr=1.e-12)
-  call collect_error(error, err)
-  call check_real(err, zi(1), 10., more="top is at eta", thr=0.)
-  call collect_error(error, err)
-  call check_real(err, zi(5), -100., more="bottom is at -depth", thr=0.)
-  call collect_error(error, err)
+  call check_real(error, zi(1), 10., more="top is at eta", thr=0.)
+  call check_real(error, zi(5), -100., more="bottom is at -depth", thr=0.)
   call end_coord_zlike(CS)
 end subroutine test_zstar_stretch_up
 
 !> A column with the surface lowered by eta is compressed by (H+eta)/H.
 subroutine test_zstar_stretch_down(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(zlike_CS), pointer :: CS => null() ! The z-like coordinate control structure
   real :: zi(5) ! Interface positions [m]
   real :: s     ! The stretching factor [nondim]
@@ -126,16 +115,14 @@ subroutine test_zstar_stretch_down(error)
   call set_zlike_params(CS, min_thickness=0.1)
   s = 80. / 100.
   call build_zstar_column(CS, 100., 80., zi)
-  call check_real_array(err, zi, [-20., -20. - 10.*s, -20. - 30.*s, -20. - 60.*s, -100.], &
+  call check_real_array(error, zi, [-20., -20. - 10.*s, -20. - 30.*s, -20. - 60.*s, -100.], &
                         more="compressed interfaces for eta=-20", thr=1.e-12)
-  call collect_error(error, err)
   call end_coord_zlike(CS)
 end subroutine test_zstar_stretch_down
 
 !> The interfaces span exactly [-depth, eta] and are monotonic for a range of free surface heights.
 subroutine test_zstar_conserved(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(zlike_CS), pointer :: CS => null() ! The z-like coordinate control structure
   real :: zi(6)     ! Interface positions [m]
   real :: eta(4)    ! Free surface heights [m]
@@ -147,14 +134,11 @@ subroutine test_zstar_conserved(error)
   eta = [-30., -1., 0., 40.]
   do n = 1, size(eta)
     call build_zstar_column(CS, 75., 75. + eta(n), zi)
-    call check_real(err, zi(1), eta(n), more="top is at eta", thr=0.)
-    call collect_error(error, err)
-    call check_real(err, zi(6), -75., more="bottom is at -depth", thr=0.)
-    call collect_error(error, err)
+    call check_real(error, zi(1), eta(n), more="top is at eta", thr=0.)
+    call check_real(error, zi(6), -75., more="bottom is at -depth", thr=0.)
     h_min = huge(h_min)
     do k = 1, 5 ; h_min = min(h_min, zi(k) - zi(k+1)) ; enddo
-    call check(err, h_min >= 0.01, .true., more="all layers at least min_thickness")
-    call collect_error(error, err)
+    call check(error, h_min >= 0.01, .true., more="all layers at least min_thickness")
   enddo
   call end_coord_zlike(CS)
 end subroutine test_zstar_conserved
@@ -163,7 +147,6 @@ end subroutine test_zstar_conserved
 !! the minimum thickness and the layers above are not disturbed.
 subroutine test_zstar_shallow(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(zlike_CS), pointer :: CS => null() ! The z-like coordinate control structure
   real :: zi(5) ! Interface positions [m]
 
@@ -172,15 +155,13 @@ subroutine test_zstar_shallow(error)
   ! The notional bottom of layer 4 is at -100 but the sea floor is at -50, so layer 4 is squeezed to
   ! 0.5 m, while the interfaces above it are undisturbed.
   call build_zstar_column(CS, 50., 50., zi)
-  call check_real_array(err, zi, [0., -10., -30., -49.5, -50.], more="shallow column", thr=0.)
-  call collect_error(error, err)
+  call check_real_array(error, zi, [0., -10., -30., -49.5, -50.], more="shallow column", thr=0.)
   call end_coord_zlike(CS)
 end subroutine test_zstar_shallow
 
 !> The minimum thickness is limited to the mean layer thickness, so that all layers can fit.
 subroutine test_zstar_min_cap(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(zlike_CS), pointer :: CS => null() ! The z-like coordinate control structure
   real :: zi(5) ! Interface positions [m]
 
@@ -188,8 +169,7 @@ subroutine test_zstar_min_cap(error)
   call set_zlike_params(CS, min_thickness=100.)
   ! With a 40 m column the effective minimum thickness is 40/4 = 10 m, giving uniform layers.
   call build_zstar_column(CS, 40., 40., zi)
-  call check_real_array(err, zi, [0., -10., -20., -30., -40.], more="uniform layers", thr=0.)
-  call collect_error(error, err)
+  call check_real_array(error, zi, [0., -10., -20., -30., -40.], more="uniform layers", thr=0.)
   call end_coord_zlike(CS)
 end subroutine test_zstar_min_cap
 
@@ -197,7 +177,6 @@ end subroutine test_zstar_min_cap
 !! the position of the top interface.
 subroutine test_zstar_zscale_eta(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(zlike_CS), pointer :: CS => null() ! The z-like coordinate control structure
   real :: zi(3) ! Interface positions [m]
 
@@ -205,19 +184,16 @@ subroutine test_zstar_zscale_eta(error)
   call set_zlike_params(CS, min_thickness=0.1)
   ! The resolution is scaled by 2, giving 10 m layers in a 20 m column.
   call build_zstar_column(CS, 20., 20., zi, zScale=2.)
-  call check_real_array(err, zi, [0., -10., -20.], more="zScale=2", thr=0.)
-  call collect_error(error, err)
+  call check_real_array(error, zi, [0., -10., -20.], more="zScale=2", thr=0.)
   ! The stretching is still based on the total thickness, but the top is placed at eta_orig.
   call build_zstar_column(CS, 20., 20., zi, eta_orig=3.)
-  call check_real_array(err, zi, [3., -2., -20.], more="eta_orig=3", thr=0.)
-  call collect_error(error, err)
+  call check_real_array(error, zi, [3., -2., -20.], more="eta_orig=3", thr=0.)
   call end_coord_zlike(CS)
 end subroutine test_zstar_zscale_eta
 
 !> With a rigid top at z=0 the new z* definition gives the same column as the default.
 subroutine test_zstar_rigid_zero(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(zlike_CS), pointer :: CS => null() ! The z-like coordinate control structure
   real :: zi(5), zi_rigid(5) ! Interface positions [m]
   real :: eta(3) ! Free surface heights [m]
@@ -231,8 +207,7 @@ subroutine test_zstar_rigid_zero(error)
     call build_zstar_column(CS, 100., 100. + eta(n), zi)
     call build_zstar_column(CS, 100., 100. + eta(n), zi_rigid, z_rigid_top=0., eta_orig=eta(n))
     ! The expressions are algebraically identical, but the order of operations differs slightly.
-    call check_real_array(err, zi_rigid(2:5), zi(2:5), more="rigid top at 0 matches default", thr=1.e-12)
-    call collect_error(error, err)
+    call check_real_array(error, zi_rigid(2:5), zi(2:5), more="rigid top at 0 matches default", thr=1.e-12)
   enddo
   call end_coord_zlike(CS)
 end subroutine test_zstar_rigid_zero
@@ -241,7 +216,6 @@ end subroutine test_zstar_rigid_zero
 !! the minimum thickness and the notional z* levels are measured from the rigid top.
 subroutine test_zstar_rigid_below(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(zlike_CS), pointer :: CS => null() ! The z-like coordinate control structure
   real :: zi(5) ! Interface positions [m]
 
@@ -251,34 +225,28 @@ subroutine test_zstar_rigid_below(error)
   ! stretching is 90/(100-10)=1.  The notional level z*=-10 is at the rigid top, so the first layer
   ! has only the minimum thickness, while the next levels at z*=-20 and -30 are at -20 and -30.
   call build_zstar_column(CS, 100., 90., zi, z_rigid_top=-10., eta_orig=-10.)
-  call check_real_array(err, zi, [-10., -10.1, -20., -30., -100.], more="rigid top at -10", thr=1.e-12)
-  call collect_error(error, err)
+  call check_real_array(error, zi, [-10., -10.1, -20., -30., -100.], more="rigid top at -10", thr=1.e-12)
   call end_coord_zlike(CS)
 end subroutine test_zstar_rigid_below
 
 !> Check that the sigma control structure can be initialized and deallocated.
 subroutine test_sigma_lifecycle(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(sigma_CS), pointer :: CS => null() ! The sigma coordinate control structure
   real :: zi(3) ! Interface positions [m]
 
   call init_coord_sigma(CS, 2, [0.25, 0.75])
-  call check(err, associated(CS), .true., more="associated after init")
-  call collect_error(error, err)
+  call check(error, associated(CS), .true., more="associated after init")
   call set_sigma_params(CS, min_thickness=0.)
   call build_sigma_column(CS, 8., 8., zi)
-  call check_real_array(err, zi, [0., -2., -8.], more="column built from initialized CS", thr=0.)
-  call collect_error(error, err)
+  call check_real_array(error, zi, [0., -2., -8.], more="column built from initialized CS", thr=0.)
   call end_coord_sigma(CS)
-  call check(err, associated(CS), .false., more="associated after end")
-  call collect_error(error, err)
+  call check(error, associated(CS), .false., more="associated after end")
 end subroutine test_sigma_lifecycle
 
 !> Sigma layers are the given fractions of the total thickness, with the bottom at -depth.
 subroutine test_sigma_fractions(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(sigma_CS), pointer :: CS => null() ! The sigma coordinate control structure
   real :: zi(5) ! Interface positions [m]
 
@@ -287,17 +255,14 @@ subroutine test_sigma_fractions(error)
   ! The surface is 20 m above the flat-surface level, so the layers are 12, 24, 36 and 48 m thick.
   ! The expected values are exact apart from the rounding of the fractions, e.g. 0.1*120.
   call build_sigma_column(CS, 100., 120., zi)
-  call check_real_array(err, zi, [20., 8., -16., -52., -100.], more="eta=20", thr=1.e-12)
-  call collect_error(error, err)
-  call check_real(err, zi(1), 20., more="top is at eta", thr=1.e-12)
-  call collect_error(error, err)
+  call check_real_array(error, zi, [20., 8., -16., -52., -100.], more="eta=20", thr=1.e-12)
+  call check_real(error, zi(1), 20., more="top is at eta", thr=1.e-12)
   call end_coord_sigma(CS)
 end subroutine test_sigma_fractions
 
 !> With equal fractions the sigma layers are uniform and the top is at the surface.
 subroutine test_sigma_uniform(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(sigma_CS), pointer :: CS => null() ! The sigma coordinate control structure
   real :: zi(6) ! Interface positions [m]
 
@@ -305,8 +270,7 @@ subroutine test_sigma_uniform(error)
   call set_sigma_params(CS, min_thickness=1.e-3)
   ! Fractions of 0.2 of 100 m give 20 m layers.
   call build_sigma_column(CS, 100., 100., zi)
-  call check_real_array(err, zi, [0., -20., -40., -60., -80., -100.], more="flat surface", thr=1.e-12)
-  call collect_error(error, err)
+  call check_real_array(error, zi, [0., -20., -40., -60., -80., -100.], more="flat surface", thr=1.e-12)
   call end_coord_sigma(CS)
 end subroutine test_sigma_uniform
 
@@ -314,7 +278,6 @@ end subroutine test_sigma_uniform
 !! interface above each inflated layer moves and the layers below it are unchanged.
 subroutine test_sigma_inflate(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(sigma_CS), pointer :: CS => null() ! The sigma coordinate control structure
   real :: zi(5) ! Interface positions [m]
   integer :: k
@@ -324,11 +287,9 @@ subroutine test_sigma_inflate(error)
   ! The two 10 m bottom layers are inflated to 15 m, so the 40 m layers above them are not
   ! affected but sit 10 m higher than for a column that conserves the total thickness.
   call build_sigma_column(CS, 100., 100., zi)
-  call check_real_array(err, zi, [10., -30., -70., -85., -100.], more="inflated bottom layers", thr=1.e-12)
-  call collect_error(error, err)
+  call check_real_array(error, zi, [10., -30., -70., -85., -100.], more="inflated bottom layers", thr=1.e-12)
   do k = 1, 4
-    call check(err, (zi(k) - zi(k+1)) >= 15. - 1.e-12, .true., more="layer at least min_thickness")
-    call collect_error(error, err)
+    call check(error, (zi(k) - zi(k+1)) >= 15. - 1.e-12, .true., more="layer at least min_thickness")
   enddo
   call end_coord_sigma(CS)
 end subroutine test_sigma_inflate
@@ -336,18 +297,15 @@ end subroutine test_sigma_inflate
 !> Check that the rho control structure can be initialized and deallocated.
 subroutine test_rho_lifecycle(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(rho_CS), pointer :: CS => null() ! The rho coordinate control structure
   type(interp_CS_type) :: interp_CS ! Interpolation controls
 
   call set_interp_scheme(interp_CS, "PLM")
   call init_coord_rho(CS, 3, 0., [1020., 1025., 1030., 1035.], interp_CS)
-  call check(err, associated(CS), .true., more="associated after init")
-  call collect_error(error, err)
+  call check(error, associated(CS), .true., more="associated after init")
   call set_rho_params(CS, min_thickness=0.1, integrate_downward_for_e=.true., ref_pressure=0.)
   call end_coord_rho(CS)
-  call check(err, associated(CS), .false., more="associated after end")
-  call collect_error(error, err)
+  call check(error, associated(CS), .false., more="associated after end")
 end subroutine test_rho_lifecycle
 
 !> Set up a linear equation of state and a source column of four 10 m layers whose density increases
@@ -375,7 +333,6 @@ end subroutine linear_column
 !> In a linearly stratified column the interfaces are found at the heights of the target densities.
 subroutine test_rho_linear(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(rho_CS), pointer :: CS => null() ! The rho coordinate control structure
   type(EOS_type) :: EOS ! Linear equation of state
   type(interp_CS_type) :: interp_CS ! Interpolation controls
@@ -394,25 +351,21 @@ subroutine test_rho_linear(error)
   ! The interface heights are linear in density, so they are found to roughly the Newton-Raphson
   ! tolerance of 1e-12 of a layer thickness, with some roundoff on the densities near 1000.
   tol = 1.e-8
-  call check_real_array(err, zi, [0., -5., -20., -35., -40.], more="interfaces at target densities", thr=tol)
-  call collect_error(error, err)
-  call check_real(err, zi(5), -40., more="bottom is at -depth", thr=0.)
-  call collect_error(error, err)
+  call check_real_array(error, zi, [0., -5., -20., -35., -40.], more="interfaces at target densities", thr=tol)
+  call check_real(error, zi(5), -40., more="bottom is at -depth", thr=0.)
   call end_coord_rho(CS)
 
   ! Targets that reproduce the source layers give back the source grid.
   call init_coord_rho(CS, 4, 0., [995., 996.2, 996.4, 996.6, 997.], interp_CS)
   call set_rho_params(CS, min_thickness=1.e-3)
   call build_rho_column(CS, 4, 40., h, T, S, EOS, zi, h_neglect=1.e-30)
-  call check_real_array(err, zi, [0., -10., -20., -30., -40.], more="targets at source interfaces", thr=tol)
-  call collect_error(error, err)
+  call check_real_array(error, zi, [0., -10., -20., -30., -40.], more="targets at source interfaces", thr=tol)
   call end_coord_rho(CS)
 end subroutine test_rho_linear
 
 !> When integrating downward the interface positions start from zero at the top.
 subroutine test_rho_downward(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(rho_CS), pointer :: CS => null() ! The rho coordinate control structure
   type(EOS_type) :: EOS ! Linear equation of state
   type(interp_CS_type) :: interp_CS ! Interpolation controls
@@ -426,8 +379,7 @@ subroutine test_rho_downward(error)
   call set_rho_params(CS, min_thickness=1.e-3, integrate_downward_for_e=.true.)
   ! The depth is not used in this case, so the bottom is at -(sum of the layer thicknesses), not at -depth.
   call build_rho_column(CS, 4, 1000., h, T, S, EOS, zi, h_neglect=1.e-30)
-  call check_real_array(err, zi, [0., -5., -20., -35., -40.], more="downward integration", thr=1.e-8)
-  call collect_error(error, err)
+  call check_real_array(error, zi, [0., -5., -20., -35., -40.], more="downward integration", thr=1.e-8)
   call end_coord_rho(CS)
 end subroutine test_rho_downward
 
@@ -435,7 +387,6 @@ end subroutine test_rho_downward
 !! the minimum thickness, taking the volume from the thickest layer.
 subroutine test_rho_out_of_range(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(rho_CS), pointer :: CS => null() ! The rho coordinate control structure
   type(EOS_type) :: EOS ! Linear equation of state
   type(interp_CS_type) :: interp_CS ! Interpolation controls
@@ -450,15 +401,13 @@ subroutine test_rho_out_of_range(error)
   call build_rho_column(CS, 4, 40., h, T, S, EOS, zi, h_neglect=1.e-30)
   ! The interfaces for the two lightest targets are at the top, giving layers of 0, 0, 20 and 20 m.
   ! Inflating the two empty layers to 1 m takes 2 m from layer 3, the first of the thickest layers.
-  call check_real_array(err, zi, [0., -1., -2., -20., -40.], more="inflated layers", thr=1.e-8)
-  call collect_error(error, err)
+  call check_real_array(error, zi, [0., -1., -2., -20., -40.], more="inflated layers", thr=1.e-8)
   call end_coord_rho(CS)
 end subroutine test_rho_out_of_range
 
 !> If only one layer of the source column is massive, the layer thicknesses are copied.
 subroutine test_rho_single_layer(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(rho_CS), pointer :: CS => null() ! The rho coordinate control structure
   type(EOS_type) :: EOS ! Linear equation of state
   type(interp_CS_type) :: interp_CS ! Interpolation controls
@@ -471,65 +420,51 @@ subroutine test_rho_single_layer(error)
   call init_coord_rho(CS, 4, 0., [995., 996.1, 996.4, 996.7, 997.], interp_CS)
   call set_rho_params(CS, min_thickness=1.e-3)
   call build_rho_column(CS, 4, 40., h, T, S, EOS, zi, h_neglect=1.e-30)
-  call check_real_array(err, zi, [0., -40., -40., -40., -40.], more="one massive layer", thr=0.)
-  call collect_error(error, err)
+  call check_real_array(error, zi, [0., -40., -40., -40., -40.], more="one massive layer", thr=0.)
   call end_coord_rho(CS)
 end subroutine test_rho_single_layer
 
 !> Vanished layers are removed from a column and their thickness is added to the thickest layer.
 subroutine test_copy_finite_thicknesses(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   real :: h_out(6)  ! The thicknesses of the non-vanished layers [m]
   integer :: mapping(6) ! The source index of each output layer
   integer :: nout   ! The number of non-vanished layers
 
   ! Layers 2, 4 and 5 are at or below the threshold of 1 m.  Their 0.5+1.0+0.25 m are added to layer 3.
   call copy_finite_thicknesses(6, [5., 0.5, 8., 1., 0.25, 2.], 1., nout, h_out, mapping)
-  call check(err, nout, 3, more="number of massive layers")
-  call collect_error(error, err)
-  call check_real_array(err, h_out, [5., 8. + 1.75, 2., 0., 0., 0.], more="output thicknesses", thr=0.)
-  call collect_error(error, err)
-  call check(err, mapping(1), 1, more="mapping of output layer 1")
-  call collect_error(error, err)
-  call check(err, mapping(2), 3, more="mapping of output layer 2")
-  call collect_error(error, err)
-  call check(err, mapping(3), 6, more="mapping of output layer 3")
-  call collect_error(error, err)
+  call check(error, nout, 3, more="number of massive layers")
+  call check_real_array(error, h_out, [5., 8. + 1.75, 2., 0., 0., 0.], more="output thicknesses", thr=0.)
+  call check(error, mapping(1), 1, more="mapping of output layer 1")
+  call check(error, mapping(2), 3, more="mapping of output layer 2")
+  call check(error, mapping(3), 6, more="mapping of output layer 3")
 
   ! With no vanished layers the column is returned unchanged.
   call copy_finite_thicknesses(3, [2., 3., 4.], 1., nout, h_out(1:3), mapping(1:3))
-  call check(err, nout, 3, more="no vanished layers")
-  call collect_error(error, err)
-  call check_real_array(err, h_out(1:3), [2., 3., 4.], more="unchanged thicknesses", thr=0.)
-  call collect_error(error, err)
+  call check(error, nout, 3, more="no vanished layers")
+  call check_real_array(error, h_out(1:3), [2., 3., 4.], more="unchanged thicknesses", thr=0.)
 end subroutine test_copy_finite_thicknesses
 
 !> Vanished layers are inflated to the minimum thickness, with the volume taken from the thickest layer.
 subroutine test_old_inflate_layers(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   real :: h(4) ! Layer thicknesses [m]
 
   ! All layers are thicker than the minimum, so nothing changes.
   h = [2., 3., 4., 5.]
   call old_inflate_layers_1d(1., 4, h)
-  call check_real_array(err, h, [2., 3., 4., 5.], more="no thin layers", thr=0.)
-  call collect_error(error, err)
+  call check_real_array(error, h, [2., 3., 4., 5.], more="no thin layers", thr=0.)
 
   ! All layers are empty, so they all become the minimum thickness.
   h = 0.
   call old_inflate_layers_1d(0.5, 4, h)
-  call check_real_array(err, h, [0.5, 0.5, 0.5, 0.5], more="all empty", thr=0.)
-  call collect_error(error, err)
+  call check_real_array(error, h, [0.5, 0.5, 0.5, 0.5], more="all empty", thr=0.)
 
   ! Layers 1 and 3 are inflated by 1 and 0.5 m, which are removed from layer 4, the thickest.
   h = [0., 3., 0.5, 5.]
   call old_inflate_layers_1d(1., 4, h)
-  call check_real_array(err, h, [1., 3., 1., 5. - 1.5], more="thin layers inflated", thr=0.)
-  call collect_error(error, err)
-  call check_real(err, sum(h), 8.5, more="total thickness conserved", thr=0.)
-  call collect_error(error, err)
+  call check_real_array(error, h, [1., 3., 1., 5. - 1.5], more="thin layers inflated", thr=0.)
+  call check_real(error, sum(h), 8.5, more="total thickness conserved", thr=0.)
 end subroutine test_old_inflate_layers
 
 end module MOM_ALE_coord_tests

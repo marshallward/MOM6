@@ -16,8 +16,8 @@ use MOM_harmonic_analysis, only : HA_accum, HA_register, HA_solver, harmonic_ana
 use MOM_time_manager, only : time_type, set_time
 use MOM_tidal_forcing, only : tidal_frequency
 use MOM_unit_scaling, only : unit_scale_type, unit_no_scaling_init, unit_scaling_end
-use MOM_testdrive_utils, only : check_real, check_real_array, collect_error
-use testdrive, only : check, error_type, new_unittest, unittest_type
+use MOM_testdrive_utils, only : check, check_real, check_real_array
+use testdrive, only : error_type, new_unittest, unittest_type
 
 implicit none ; private
 
@@ -169,19 +169,15 @@ subroutine check_coeffs(error, x, ref, m, a, b, tol, label)
   real, intent(in) :: tol !< The tolerance [A]
   character(len=*), intent(in) :: label !< A label for failure messages
   ! Local variables
-  type(error_type), allocatable :: err ! The result of a single check
   integer :: i, j, k
   character(len=40) :: pt
 
   do j=1,nj ; do i=1,ni
     write(pt,'(a,i0,a,i0)') " point ", i, ",", j
-    call check_real(err, x(i,j,1) + ref(i,j), pat(i,j) * m, more=label//pt//" mean", thr=tol)
-    call collect_error(error, err)
+    call check_real(error, x(i,j,1) + ref(i,j), pat(i,j) * m, more=label//pt//" mean", thr=tol)
     do k=1,size(a)
-      call check_real(err, x(i,j,2*k), pat(i,j) * a(k), more=label//pt//" cos coefficient", thr=tol)
-      call collect_error(error, err)
-      call check_real(err, x(i,j,(2*k)+1), pat(i,j) * b(k), more=label//pt//" sin coefficient", thr=tol)
-      call collect_error(error, err)
+      call check_real(error, x(i,j,2*k), pat(i,j) * a(k), more=label//pt//" cos coefficient", thr=tol)
+      call check_real(error, x(i,j,(2*k)+1), pat(i,j) * b(k), more=label//pt//" sin coefficient", thr=tol)
     enddo
   enddo ; enddo
 end subroutine check_coeffs
@@ -198,7 +194,6 @@ end subroutine four_constituents
 !> Cholesky solution of FtF x = FtSSH for an FtF = M'M built from a known matrix, with a known solution.
 subroutine test_solver_spd(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(HA_type), pointer :: ha1 ! A field with the bounds and right hand side
   real :: M(7,5), FtF(5,5) ! A matrix of full column rank and F'F [nondim]
   real :: xt(5), x(2,2,5) ! The true solution and the solved one [A]
@@ -219,8 +214,7 @@ subroutine test_solver_spd(error)
   do j=1,2 ; do i=1,2
     do k=1,5 ; xt(k) = real(k) * (1.0 + (0.1 * i) - (0.2 * j)) ; enddo
     ! The condition number of FtF is of order 1e2, and the round-off of the solve is ~1e-15 of the values (~10).
-    call check_real_array(err, x(i,j,:), xt, more="SPD solution", thr=1.0e-11)
-    call collect_error(error, err)
+    call check_real_array(error, x(i,j,:), xt, more="SPD solution", thr=1.0e-11)
   enddo ; enddo
   deallocate(ha1%FtSSH) ; deallocate(ha1)
 end subroutine test_solver_spd
@@ -228,7 +222,6 @@ end subroutine test_solver_spd
 !> Only the diagonal and the entries below it of FtF are read, as documented for HA_accum.
 subroutine test_solver_lower_only(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(HA_type), pointer :: ha1 ! A field with the bounds and right hand side
   real :: FtF(3,3), FtFg(3,3) ! A symmetric positive definite matrix and a copy with a garbage upper triangle
   real :: xt(3), x(1,1,3) ! The true and solved solutions [A]
@@ -244,15 +237,13 @@ subroutine test_solver_lower_only(error)
   do k=1,3 ; ha1%FtSSH(1,1,k) = sum(FtF(k,:) * xt(:)) ; enddo
   call HA_solver(ha1, 1, FtFg, x)
   ! Exact arithmetic is only perturbed by round-off of a few times 1e-16 for this well conditioned matrix.
-  call check_real_array(err, x(1,1,:), xt, more="solution with garbage in the upper triangle", thr=1.0e-13)
-  call collect_error(error, err)
+  call check_real_array(error, x(1,1,:), xt, more="solution with garbage in the upper triangle", thr=1.0e-13)
   deallocate(ha1%FtSSH) ; deallocate(ha1)
 end subroutine test_solver_lower_only
 
 !> The identity matrix returns the right hand side and a diagonal one divides by the diagonal.
 subroutine test_solver_diagonal(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(HA_type), pointer :: ha1 ! A field with the bounds and right hand side
   real :: FtF(5,5), x(2,1,5) ! The matrix and the solution [A]
   integer :: k
@@ -263,19 +254,15 @@ subroutine test_solver_diagonal(error)
   do k=1,5 ; ha1%FtSSH(1,1,k) = real(k) - 3.0 ; ha1%FtSSH(2,1,k) = 0.1 * k ; enddo
   FtF = 0.0 ; do k=1,5 ; FtF(k,k) = 1.0 ; enddo
   call HA_solver(ha1, 2, FtF, x)
-  call check_real_array(err, x(1,1,:), ha1%FtSSH(1,1,:), more="identity, point 1", thr=0.0)
-  call collect_error(error, err)
-  call check_real_array(err, x(2,1,:), ha1%FtSSH(2,1,:), more="identity, point 2", thr=0.0)
-  call collect_error(error, err)
+  call check_real_array(error, x(1,1,:), ha1%FtSSH(1,1,:), more="identity, point 1", thr=0.0)
+  call check_real_array(error, x(2,1,:), ha1%FtSSH(2,1,:), more="identity, point 2", thr=0.0)
 
   do k=1,5 ; FtF(k,k) = real(k * k) ; enddo
   call HA_solver(ha1, 2, FtF, x)
   do k=1,5
     ! sqrt(k^2)^2 differs from k^2 by at most a couple of ulp, so the quotient is accurate to ~1e-15 relative.
-    call check_real(err, x(1,1,k), (real(k) - 3.0) / real(k * k), more="diagonal system, point 1", thr=1.0e-14)
-    call collect_error(error, err)
-    call check_real(err, x(2,1,k), (0.1 * k) / real(k * k), more="diagonal system, point 2", thr=1.0e-14)
-    call collect_error(error, err)
+    call check_real(error, x(1,1,k), (real(k) - 3.0) / real(k * k), more="diagonal system, point 1", thr=1.0e-14)
+    call check_real(error, x(2,1,k), (0.1 * k) / real(k * k), more="diagonal system, point 2", thr=1.0e-14)
   enddo
   deallocate(ha1%FtSSH) ; deallocate(ha1)
 end subroutine test_solver_diagonal
@@ -283,22 +270,21 @@ end subroutine test_solver_diagonal
 !> Registering a field makes it the head of the list and increments the field count.
 subroutine test_register(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(harmonic_analysis_CS) :: CS ! The control structure
   type(unit_scale_type), pointer :: US => NULL() ! A dimensional unit scaling type
 
   call unit_no_scaling_init(US)
   call setup_cs(CS, (/1.0e-4/), (/0.0/), (/1.0/), (/0.0/), US)
-  call check(err, CS%length, 1) ; call collect_error(error, err)
-  call check(err, trim(CS%list%this%key) == "ssh") ; call collect_error(error, err)
-  call check(err, CS%list%this%grid == "h") ; call collect_error(error, err)
+  call check(error, CS%length, 1)
+  call check(error, trim(CS%list%this%key) == "ssh")
+  call check(error, CS%list%this%grid == "h")
   call HA_register("ubt", "u", CS)
-  call check(err, CS%length, 2) ; call collect_error(error, err)
-  call check(err, trim(CS%list%this%key) == "ubt") ; call collect_error(error, err)
-  call check(err, trim(CS%list%next%this%key) == "ssh") ; call collect_error(error, err)
+  call check(error, CS%length, 2)
+  call check(error, trim(CS%list%this%key) == "ubt")
+  call check(error, trim(CS%list%next%this%key) == "ssh")
   CS%HAready = .false.
   call HA_register("vbt", "v", CS)
-  call check(err, CS%length, 2) ; call collect_error(error, err) ! No registration if the analysis is not ready
+  call check(error, CS%length, 2) ! No registration if the analysis is not ready
   call unit_scaling_end(US)
 end subroutine test_register
 
@@ -306,7 +292,6 @@ end subroutine test_register
 !! the squared norms of cos and sin are N/2.
 subroutine test_ftf_orthogonal(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(harmonic_analysis_CS) :: CS ! The control structure
   type(ocean_grid_type) :: G ! The unused grid
   type(unit_scale_type), pointer :: US => NULL() ! A dimensional unit scaling type
@@ -319,16 +304,12 @@ subroutine test_ftf_orthogonal(error)
   nt = 96
   call accumulate(CS, G, 0.0, hour, nt, 1.0, (/1.0/), (/1.0/), x, ref)
   ! The sums of sines and cosines over whole periods vanish to ~1e-15 per term.
-  call check_real(err, CS%list%this%FtF(1,1), real(nt), more="FtF(1,1) = N", thr=0.0)
-  call collect_error(error, err)
-  call check_real(err, CS%list%this%FtF(2,1), 0.0, more="sum cos", thr=1.0e-12) ; call collect_error(error, err)
-  call check_real(err, CS%list%this%FtF(3,1), 0.0, more="sum sin", thr=1.0e-12) ; call collect_error(error, err)
-  call check_real(err, CS%list%this%FtF(2,2), real(nt) / 2.0, more="sum cos^2", thr=1.0e-12)
-  call collect_error(error, err)
-  call check_real(err, CS%list%this%FtF(3,3), real(nt) / 2.0, more="sum sin^2", thr=1.0e-12)
-  call collect_error(error, err)
-  call check_real(err, CS%list%this%FtF(3,2), 0.0, more="sum sin*cos", thr=1.0e-12)
-  call collect_error(error, err)
+  call check_real(error, CS%list%this%FtF(1,1), real(nt), more="FtF(1,1) = N", thr=0.0)
+  call check_real(error, CS%list%this%FtF(2,1), 0.0, more="sum cos", thr=1.0e-12)
+  call check_real(error, CS%list%this%FtF(3,1), 0.0, more="sum sin", thr=1.0e-12)
+  call check_real(error, CS%list%this%FtF(2,2), real(nt) / 2.0, more="sum cos^2", thr=1.0e-12)
+  call check_real(error, CS%list%this%FtF(3,3), real(nt) / 2.0, more="sum sin^2", thr=1.0e-12)
+  call check_real(error, CS%list%this%FtF(3,2), 0.0, more="sum sin*cos", thr=1.0e-12)
   call unit_scaling_end(US)
 end subroutine test_ftf_orthogonal
 
@@ -337,7 +318,6 @@ end subroutine test_ftf_orthogonal
 !! as well as below it, so only the lower triangle is checked.)
 subroutine test_ftf_direct(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(harmonic_analysis_CS) :: CS ! The control structure
   type(ocean_grid_type) :: G ! The unused grid
   type(unit_scale_type), pointer :: US => NULL() ! A dimensional unit scaling type
@@ -365,8 +345,7 @@ subroutine test_ftf_direct(error)
   do r=1,5 ; do c=1,r
     write(lbl,'(a,i0,a,i0,a)') "FtF(", r, ",", c, ")"
     ! The same products are summed, so the difference is only the rounding of the sum (~1e-14 of 200).
-    call check_real(err, CS%list%this%FtF(r,c), expected(r,c), more=trim(lbl), thr=1.0e-11)
-    call collect_error(error, err)
+    call check_real(error, CS%list%this%FtF(r,c), expected(r,c), more=trim(lbl), thr=1.0e-11)
   enddo ; enddo
   call unit_scaling_end(US)
 end subroutine test_ftf_direct
@@ -455,7 +434,6 @@ end subroutine test_window_independent
 !> A signal delayed by tau has the same amplitude and the coefficients of each constituent are rotated by w*tau.
 subroutine test_time_shift(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(harmonic_analysis_CS) :: CS ! The control structure
   type(ocean_grid_type) :: G ! The unused grid
   type(unit_scale_type), pointer :: US => NULL() ! A dimensional unit scaling type
@@ -476,9 +454,8 @@ subroutine test_time_shift(error)
   call accumulate(CS, G, 0.0, hour, 1440, 0.0, a, b, x, ref, tshift=tau)
   call check_coeffs(error, x, ref, 0.0, a2, b2, fit_tol, "rotated coefficients")
   do k=1,4
-    call check_real(err, hypot(x(1,1,2*k), x(1,1,(2*k)+1)) / pat(1,1), hypot(a(k), b(k)), &
+    call check_real(error, hypot(x(1,1,2*k), x(1,1,(2*k)+1)) / pat(1,1), hypot(a(k), b(k)), &
                     more="amplitude is unchanged by a delay", thr=fit_tol)
-    call collect_error(error, err)
   enddo
   call unit_scaling_end(US)
 end subroutine test_time_shift
@@ -486,7 +463,6 @@ end subroutine test_time_shift
 !> Fitting a linear combination of two signals gives the same combination of the fits.
 subroutine test_linearity(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(harmonic_analysis_CS) :: CS1, CS2, CS3 ! The control structures
   type(ocean_grid_type) :: G ! The unused grid
   type(unit_scale_type), pointer :: US => NULL() ! A dimensional unit scaling type
@@ -509,9 +485,8 @@ subroutine test_linearity(error)
   ! The mean is x(:,:,1) + ref, and the reference is also linear in the data, so compare x(:,:,1) directly.
   do k=1,9
     ! Round-off of the accumulation and solve, amplified by the condition number (see fit_tol).
-    call check_real_array(err, reshape(x3(:,:,k) - ((2.5 * x1(:,:,k)) - (1.5 * x2(:,:,k))), (/ni*nj/)), &
+    call check_real_array(error, reshape(x3(:,:,k) - ((2.5 * x1(:,:,k)) - (1.5 * x2(:,:,k))), (/ni*nj/)), &
                           (/(0.0, k=1,ni*nj)/), more="linear combination of fits", thr=fit_tol)
-    call collect_error(error, err)
   enddo
   call unit_scaling_end(US)
 end subroutine test_linearity
@@ -519,7 +494,6 @@ end subroutine test_linearity
 !> An unfitted constituent far in frequency from all fitted ones has only a small effect on the fit.
 subroutine test_unfitted_far(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(harmonic_analysis_CS) :: CS ! The control structure
   type(ocean_grid_type) :: G ! The unused grid
   type(unit_scale_type), pointer :: US => NULL() ! A dimensional unit scaling type
@@ -541,15 +515,15 @@ subroutine test_unfitted_far(error)
     errmax = max(errmax, abs(x(i,j,k) - (pat(i,j) * merge(a(k/2), b(k/2), mod(k,2) == 0))) / pat(i,j))
   enddo ; enddo ; enddo
   write(*,'(a,es10.3)') "  [far unfitted] max coefficient error / amplitude = ", errmax / amp
-  call check(err, errmax < 0.005 * amp, "far unfitted constituent changed a coefficient by more than 0.5% of its " // &
-             "amplitude") ; call collect_error(error, err)
+  call check(error, errmax < 0.005 * amp, &
+             "far unfitted constituent changed a coefficient by more than 0.5% of its " // &
+             "amplitude")
   call unit_scaling_end(US)
 end subroutine test_unfitted_far
 
 !> An unfitted constituent close to a fitted one (N2 near M2) leaks far more than a distant one.
 subroutine test_unfitted_near(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(harmonic_analysis_CS) :: CS ! The control structure
   type(ocean_grid_type) :: G ! The unused grid
   type(unit_scale_type), pointer :: US => NULL() ! A dimensional unit scaling type
@@ -567,15 +541,14 @@ subroutine test_unfitted_near(error)
   call accumulate(CS, G, 0.0, hour, 1440, 0.0, a, b, x, ref, xom=2.0 * tidal_frequency("M2"), xamp=amp)
   errfar = hypot(x(1,1,2) - (pat(1,1) * a(1)), x(1,1,3) - (pat(1,1) * b(1))) / pat(1,1)
   write(*,'(a,2es10.3)') "  [N2 vs M4 unfitted] M2 error / amplitude = ", errnear / amp, errfar / amp
-  call check(err, errnear > 10.0 * errfar, "N2 (unfitted, near M2) should perturb M2 more than 10 times as much as M4")
-  call collect_error(error, err)
+  call check(error, errnear > 10.0 * errfar, &
+             "N2 (unfitted, near M2) should perturb M2 more than 10 times as much as M4")
   call unit_scaling_end(US)
 end subroutine test_unfitted_near
 
 !> Samples before the start or after the end of the window, and when analysis is disabled, change nothing.
 subroutine test_window_ignored(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(harmonic_analysis_CS) :: CS ! The control structure
   type(ocean_grid_type) :: G ! The unused grid
   type(unit_scale_type), pointer :: US => NULL() ! A dimensional unit scaling type
@@ -587,26 +560,23 @@ subroutine test_window_ignored(error)
   CS%time_start = set_time(10 * 3600) ; CS%time_end = set_time(20 * 3600)
   data = 1.0
   call HA_accum("ssh", data, set_time(5 * 3600), G, CS)
-  call check(err, .not.allocated(CS%list%this%FtF), "accumulated a sample before the window start")
-  call collect_error(error, err)
+  call check(error, .not.allocated(CS%list%this%FtF), "accumulated a sample before the window start")
   call HA_accum("ssh", data, set_time(10 * 3600), G, CS)
   call HA_accum("ssh", data, set_time(12 * 3600), G, CS)
   call HA_accum("ssh", data, set_time(14 * 3600), G, CS)
   ftf11 = CS%list%this%FtF(1,1)
-  call check_real(err, ftf11, 3.0, more="three samples in the window", thr=0.0) ; call collect_error(error, err)
+  call check_real(error, ftf11, 3.0, more="three samples in the window", thr=0.0)
   call HA_accum("ssh", data, set_time(21 * 3600), G, CS) ! After the end
-  call check_real(err, CS%list%this%FtF(1,1), 3.0, more="sample after the window", thr=0.0)
-  call collect_error(error, err)
+  call check_real(error, CS%list%this%FtF(1,1), 3.0, more="sample after the window", thr=0.0)
   CS%HAready = .false.
   call HA_accum("ssh", data, set_time(15 * 3600), G, CS)
-  call check_real(err, CS%list%this%FtF(1,1), 3.0, more="analysis disabled", thr=0.0) ; call collect_error(error, err)
+  call check_real(error, CS%list%this%FtF(1,1), 3.0, more="analysis disabled", thr=0.0)
   call unit_scaling_end(US)
 end subroutine test_window_ignored
 
 !> A field whose key was not registered is not accumulated and does not disturb registered fields.
 subroutine test_unregistered_key(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(harmonic_analysis_CS) :: CS ! The control structure
   type(ocean_grid_type) :: G ! The unused grid
   type(unit_scale_type), pointer :: US => NULL() ! A dimensional unit scaling type
@@ -616,12 +586,10 @@ subroutine test_unregistered_key(error)
   call four_constituents(CS, US)
   data = 1.0
   call HA_accum("bsl", data, set_time(3600), G, CS)
-  call check(err, .not.allocated(CS%list%this%FtF), "accumulated an unregistered key")
-  call collect_error(error, err)
+  call check(error, .not.allocated(CS%list%this%FtF), "accumulated an unregistered key")
   call HA_accum("ssh", data, set_time(3600), G, CS)
   call HA_accum("bsl", data, set_time(7200), G, CS)
-  call check_real(err, CS%list%this%FtF(1,1), 1.0, more="only the registered field is accumulated", thr=0.0)
-  call collect_error(error, err)
+  call check_real(error, CS%list%this%FtF(1,1), 1.0, more="only the registered field is accumulated", thr=0.0)
   call unit_scaling_end(US)
 end subroutine test_unregistered_key
 

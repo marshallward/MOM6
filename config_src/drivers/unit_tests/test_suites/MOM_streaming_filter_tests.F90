@@ -20,8 +20,8 @@ module MOM_streaming_filter_tests
 use MOM_streaming_filter, only : Filt_accum, Filter_CS
 use MOM_time_manager, only : time_type, set_time
 use MOM_unit_scaling, only : unit_scale_type, unit_no_scaling_init, unit_scaling_end
-use MOM_testdrive_utils, only : check_real, check_real_array, collect_error
-use testdrive, only : check, error_type, new_unittest, unittest_type
+use MOM_testdrive_utils, only : check, check_real, check_real_array
+use testdrive, only : error_type, new_unittest, unittest_type
 
 implicit none ; private
 
@@ -168,7 +168,6 @@ end subroutine h_disc
 !> From zero state the first call only records the time; then each step follows the hand-derived recurrence.
 subroutine test_first_steps(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(Filter_CS), target :: CS ! The filter
   type(unit_scale_type), pointer :: US => NULL() ! A dimensional unit scaling type
   real, dimension(:,:,:), pointer :: u1 => NULL() ! The output [A]
@@ -180,36 +179,34 @@ subroutine test_first_steps(error)
   call setup_filter(CS, (/w, 3.0 * w/), (/al, 0.2/))
   u = 4.0
   call Filt_accum(u, u1, set_time(10), US, CS)
-  call check_real(err, maxval(abs(CS%u1)) + maxval(abs(CS%s1)), 0.0, more="first call must not step", thr=0.0)
-  call collect_error(error, err)
+  call check_real(error, maxval(abs(CS%u1)) + maxval(abs(CS%s1)), 0.0, more="first call must not step", thr=0.0)
   ! Step 1 of filter 1, dt = 5 s: s = 0, u1 = -c1 (0 - al u) = al c1 u
   call Filt_accum(u, u1, set_time(15), US, CS)
   c1 = w * 5.0 ; c2 = 1.0 - (al * c1)
   s_1 = 0.0 ; u_1 = al * c1 * 4.0
-  call check_real(err, CS%s1(1,1,1), s_1, more="s1 after step 1", thr=0.0) ; call collect_error(error, err)
-  call check_real(err, u1(2,3,1), u_1, more="u1 after step 1", thr=1.0e-15) ; call collect_error(error, err)
+  call check_real(error, CS%s1(1,1,1), s_1, more="s1 after step 1", thr=0.0)
+  call check_real(error, u1(2,3,1), u_1, more="u1 after step 1", thr=1.0e-15)
   ! Step 2, dt = 2 s, with a different input
   u = -1.0
   call Filt_accum(u, u1, set_time(17), US, CS)
   c1 = w * 2.0 ; c2 = 1.0 - (al * c1)
   s_2 = (c1 * u_1) + s_1
   u_2 = (-c1 * (s_2 - (al * -1.0))) + (c2 * u_1)
-  call check_real(err, CS%s1(1,2,1), s_2, more="s1 after step 2", thr=1.0e-15) ; call collect_error(error, err)
-  call check_real(err, u1(1,2,1), u_2, more="u1 after step 2", thr=1.0e-15) ; call collect_error(error, err)
+  call check_real(error, CS%s1(1,2,1), s_2, more="s1 after step 2", thr=1.0e-15)
+  call check_real(error, u1(1,2,1), u_2, more="u1 after step 2", thr=1.0e-15)
   ! The second filter used its own frequency and bandwidth
   c1 = 3.0 * w * 5.0 ; u_1 = 0.2 * c1 * 4.0 ! Filter 2 after step 1
   c1 = 3.0 * w * 2.0 ; c2 = 1.0 - (0.2 * c1)
   s_2 = c1 * u_1
   u_2 = (-c1 * (s_2 - (0.2 * -1.0))) + (c2 * u_1)
-  call check_real(err, CS%s1(1,1,2), s_2, more="filter 2 s1 after step 2", thr=1.0e-15) ; call collect_error(error, err)
-  call check_real(err, u1(1,1,2), u_2, more="filter 2 u1 after step 2", thr=1.0e-15) ; call collect_error(error, err)
+  call check_real(error, CS%s1(1,1,2), s_2, more="filter 2 s1 after step 2", thr=1.0e-15)
+  call check_real(error, u1(1,1,2), u_2, more="filter 2 u1 after step 2", thr=1.0e-15)
   call unit_scaling_end(US)
 end subroutine test_first_steps
 
 !> Calling again with the same time does not advance the state, even if the input changes.
 subroutine test_same_time(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(Filter_CS), target :: CS ! The filter
   type(unit_scale_type), pointer :: US => NULL() ! A dimensional unit scaling type
   real, dimension(:,:,:), pointer :: u1 => NULL() ! The output [A]
@@ -224,41 +221,36 @@ subroutine test_same_time(error)
   before = CS%u1
   u = 17.0
   call Filt_accum(u, u1, set_time(2), US, CS)
-  call check_real_array(err, reshape(CS%u1, (/ni*nj/)), reshape(before, (/ni*nj/)), more="u1 at the same time", &
+  call check_real_array(error, reshape(CS%u1, (/ni*nj/)), reshape(before, (/ni*nj/)), more="u1 at the same time", &
                         thr=0.0)
-  call collect_error(error, err)
   call unit_scaling_end(US)
 end subroutine test_same_time
 
 !> At the target frequency the steady-state gain is 1 with no phase shift, to within the O(w*dt) error of the scheme.
 subroutine test_target_gain(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   complex(kind=kind(1.0)) :: hu, hs ! The measured amplitudes [nondim]
 
   call measure(1000.0, alpha0, hu, hs)
   ! The first-order scheme with c1 = w*dt = 6.3e-3 changes the gain and phase by a few times c1.
-  call check_real(err, abs(hu), 1.0, more="gain at the target", thr=2.0e-2) ; call collect_error(error, err)
-  call check_real(err, aimag(log(hu)), 0.0, more="phase at the target [rad]", thr=2.0e-2)
-  call collect_error(error, err)
+  call check_real(error, abs(hu), 1.0, more="gain at the target", thr=2.0e-2)
+  call check_real(error, aimag(log(hu)), 0.0, more="phase at the target [rad]", thr=2.0e-2)
 end subroutine test_target_gain
 
 !> s1 is the imaginary complement of u1: at the target it is the integral of w*u1, i.e. sin if u1 is cos.
 subroutine test_quadrature(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   complex(kind=kind(1.0)) :: hu, hs ! The measured amplitudes [nondim]
 
   call measure(1000.0, alpha0, hu, hs)
   ! sin(theta n) has the lock-in amplitude -i relative to cos; the tolerance is the scheme error (see above).
-  call check_real(err, real(hs), 0.0, more="in-phase part of s1", thr=2.0e-2) ; call collect_error(error, err)
-  call check_real(err, aimag(hs), -1.0, more="quadrature part of s1", thr=2.0e-2) ; call collect_error(error, err)
+  call check_real(error, real(hs), 0.0, more="in-phase part of s1", thr=2.0e-2)
+  call check_real(error, aimag(hs), -1.0, more="quadrature part of s1", thr=2.0e-2)
 end subroutine test_quadrature
 
 !> A constant input gives zero filtered output, and s1 tends to alpha times the constant.
 subroutine test_constant(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(Filter_CS), target :: CS ! The filter
   type(unit_scale_type), pointer :: US => NULL() ! A dimensional unit scaling type
   real, allocatable :: u(:,:,:), y(:,:), ys(:,:)
@@ -269,16 +261,14 @@ subroutine test_constant(error)
   u = 3.0
   call run_filter(CS, US, u, 1, y, ys)
   ! The e-folding time of the transient is 2/(alpha w) = 640 s, and e^-90 is far below round-off.
-  call check_real(err, y(n_spin,1), 0.0, more="u1 for a constant input", thr=1.0e-12) ; call collect_error(error, err)
-  call check_real(err, ys(n_spin,1), alpha0 * 3.0, more="s1 for a constant input of 3", thr=1.0e-12)
-  call collect_error(error, err)
+  call check_real(error, y(n_spin,1), 0.0, more="u1 for a constant input", thr=1.0e-12)
+  call check_real(error, ys(n_spin,1), alpha0 * 3.0, more="s1 for a constant input of 3", thr=1.0e-12)
   call unit_scaling_end(US)
 end subroutine test_constant
 
 !> The steady-state responses at several frequencies agree with the exact discrete expressions.
 subroutine test_discrete_transfer(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   complex(kind=kind(1.0)) :: hu, hs, eu, es ! The measured and expected amplitudes [nondim]
   real :: periods(4) ! The test periods [steps]
   integer :: p
@@ -289,17 +279,16 @@ subroutine test_discrete_transfer(error)
     call measure(periods(p), alpha0, hu, hs)
     call h_disc(2.0 * pi / periods(p), w_f, alpha0, eu, es)
     write(lbl,'(a,f6.0)') "period ", periods(p)
-    call check_real(err, real(hu), real(eu), more=trim(lbl)//" Re u1", thr=eps) ; call collect_error(error, err)
-    call check_real(err, aimag(hu), aimag(eu), more=trim(lbl)//" Im u1", thr=eps) ; call collect_error(error, err)
-    call check_real(err, real(hs), real(es), more=trim(lbl)//" Re s1", thr=eps) ; call collect_error(error, err)
-    call check_real(err, aimag(hs), aimag(es), more=trim(lbl)//" Im s1", thr=eps) ; call collect_error(error, err)
+    call check_real(error, real(hu), real(eu), more=trim(lbl)//" Re u1", thr=eps)
+    call check_real(error, aimag(hu), aimag(eu), more=trim(lbl)//" Im u1", thr=eps)
+    call check_real(error, real(hs), real(es), more=trim(lbl)//" Re s1", thr=eps)
+    call check_real(error, aimag(hs), aimag(es), more=trim(lbl)//" Im s1", thr=eps)
   enddo
 end subroutine test_discrete_transfer
 
 !> The steady-state responses approximate the continuous transfer function for w*dt << 1.
 subroutine test_continuous_transfer(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   complex(kind=kind(1.0)) :: hu, hs, hc ! The measured and continuous amplitudes [nondim]
   real :: periods(4) ! The test periods [steps]
   integer :: p
@@ -312,15 +301,13 @@ subroutine test_continuous_transfer(error)
     write(lbl,'(a,f6.0)') "period ", periods(p)
     ! The scheme is first order in w*dt = 6.3e-3 for a drive at up to 4 times the filter frequency, so the
     ! error is bounded by about 4 * (4 w dt), taken here as 0.1 for a generous margin.
-    call check_real(err, abs(hu - hc), 0.0, more=trim(lbl)//" |H_disc - H_cont|", thr=0.1)
-  call collect_error(error, err)
+    call check_real(error, abs(hu - hc), 0.0, more=trim(lbl)//" |H_disc - H_cont|", thr=0.1)
   enddo
 end subroutine test_continuous_transfer
 
 !> Frequencies well away from the target are attenuated.
 subroutine test_attenuation(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   complex(kind=kind(1.0)) :: hu, hs ! The measured amplitudes [nondim]
   real :: g4, g2, g05 ! The gains at 4, 2 and 0.5 times the target frequency [nondim]
 
@@ -328,48 +315,42 @@ subroutine test_attenuation(error)
   call measure(500.0, alpha0, hu, hs) ; g2 = abs(hu)
   call measure(2000.0, alpha0, hu, hs) ; g05 = abs(hu)
   ! With alpha = 0.5 the continuous gains are 0.132 (4w), 0.316 (2w) and 0.316 (w/2), the bounds leave 15% margin.
-  call check(err, g4 < 0.15, "gain at 4 w is not below 0.15") ; call collect_error(error, err)
-  call check(err, g2 < 0.37, "gain at 2 w is not below 0.37") ; call collect_error(error, err)
-  call check(err, g05 < 0.37, "gain at w/2 is not below 0.37") ; call collect_error(error, err)
-  call check(err, g4 < g2, "gain should fall further from the target") ; call collect_error(error, err)
+  call check(error, g4 < 0.15, "gain at 4 w is not below 0.15")
+  call check(error, g2 < 0.37, "gain at 2 w is not below 0.37")
+  call check(error, g05 < 0.37, "gain at w/2 is not below 0.37")
+  call check(error, g4 < g2, "gain should fall further from the target")
 end subroutine test_attenuation
 
 !> The continuous gain obeys |H(Omega)| = |H(w^2 / Omega)|; the discrete scheme obeys it approximately.
 subroutine test_gain_symmetry(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   complex(kind=kind(1.0)) :: hu, hs ! The measured amplitudes [nondim]
   real :: g2, g05 ! The gains at 2 and 0.5 times the target frequency [nondim]
 
   call measure(500.0, alpha0, hu, hs) ; g2 = abs(hu)
   call measure(2000.0, alpha0, hu, hs) ; g05 = abs(hu)
   ! The two differ by the O(w*dt) error of the scheme at these frequencies, ~1e-2 of the gain.
-  call check_real(err, g2, g05, more="gain at 2w vs w/2", thr=2.0e-2) ; call collect_error(error, err)
+  call check_real(error, g2, g05, more="gain at 2w vs w/2", thr=2.0e-2)
 end subroutine test_gain_symmetry
 
 !> A larger alpha widens the band, so the gain away from the target is larger.
 subroutine test_bandwidth(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   complex(kind=kind(1.0)) :: hu, hs ! The measured amplitudes [nondim]
   real :: g(3) ! The gains for alpha = 0.25, 0.5 and 1 [nondim]
 
   call measure(500.0, 0.25, hu, hs) ; g(1) = abs(hu)
   call measure(500.0, 0.5, hu, hs) ; g(2) = abs(hu)
   call measure(500.0, 1.0, hu, hs) ; g(3) = abs(hu)
-  call check(err, (g(1) < g(2)) .and. (g(2) < g(3)), "gain at 2w should increase with alpha")
-  call collect_error(error, err)
+  call check(error, (g(1) < g(2)) .and. (g(2) < g(3)), "gain at 2w should increase with alpha")
   ! The continuous gains are alpha*2/sqrt(9 + 4 alpha^2) for Omega = 2 w.
-  call check_real(err, g(3), 2.0 / sqrt(13.0), more="gain at 2w for alpha = 1", thr=0.05)
-  call collect_error(error, err)
-  call check_real(err, g(1), 0.5 / sqrt(9.25), more="gain at 2w for alpha = 0.25", thr=0.05)
-  call collect_error(error, err)
+  call check_real(error, g(3), 2.0 / sqrt(13.0), more="gain at 2w for alpha = 1", thr=0.05)
+  call check_real(error, g(1), 0.5 / sqrt(9.25), more="gain at 2w for alpha = 0.25", thr=0.05)
 end subroutine test_bandwidth
 
 !> The response to a sum of inputs is the sum of the responses.
 subroutine test_superposition(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(Filter_CS) :: CS1, CS2, CS3 ! The filters
   type(unit_scale_type), pointer :: US => NULL() ! A dimensional unit scaling type
   real, allocatable :: u1(:,:,:), u2(:,:,:), u3(:,:,:), y1(:,:), y2(:,:), y3(:,:)
@@ -387,17 +368,15 @@ subroutine test_superposition(error)
   call setup_filter(CS3, (/w_f/), (/alpha0/))
   call run_filter(CS1, US, u1, 1, y1) ; call run_filter(CS2, US, u2, 1, y2) ; call run_filter(CS3, US, u3, 1, y3)
   ! The recurrence is linear, so the two sides differ only by round-off (~1e-16 per step, bounded growth).
-  call check_real(err, maxval(abs(y3 - ((2.0 * y1) - (3.0 * y2)))), 0.0, more="max |u1(sum) - sum of u1|", thr=1.0e-13)
-  call collect_error(error, err)
-  call check(err, maxval(abs(y3)) > 0.05, "the test signal should produce a non-trivial output")
-  call collect_error(error, err)
+  call check_real(error, maxval(abs(y3 - ((2.0 * y1) - (3.0 * y2)))), 0.0, more="max |u1(sum) - sum of u1|", &
+                  thr=1.0e-13)
+  call check(error, maxval(abs(y3)) > 0.05, "the test signal should produce a non-trivial output")
   call unit_scaling_end(US)
 end subroutine test_superposition
 
 !> Delaying the input by m steps delays the output by m steps.
 subroutine test_time_invariance(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(Filter_CS) :: CS1, CS2 ! The filters
   type(unit_scale_type), pointer :: US => NULL() ! A dimensional unit scaling type
   real, allocatable :: u1(:,:,:), u2(:,:,:), y1(:,:), y2(:,:)
@@ -413,17 +392,14 @@ subroutine test_time_invariance(error)
   call setup_filter(CS1, (/w_f/), (/alpha0/)) ; call setup_filter(CS2, (/w_f/), (/alpha0/))
   call run_filter(CS1, US, u1, 1, y1) ; call run_filter(CS2, US, u2, 1, y2)
   ! Zero input from zero state leaves the state exactly zero, after which the operations are identical.
-  call check_real(err, maxval(abs(y2(0:m,:))), 0.0, more="output before the delayed input starts", thr=0.0)
-  call collect_error(error, err)
-  call check_real(err, maxval(abs(y2(m+1:nn,:) - y1(1:nn-m,:))), 0.0, more="max |delayed - original|", thr=1.0e-14)
-  call collect_error(error, err)
+  call check_real(error, maxval(abs(y2(0:m,:))), 0.0, more="output before the delayed input starts", thr=0.0)
+  call check_real(error, maxval(abs(y2(m+1:nn,:) - y1(1:nn-m,:))), 0.0, more="max |delayed - original|", thr=1.0e-14)
   call unit_scaling_end(US)
 end subroutine test_time_invariance
 
 !> The filter acts independently at each point, and scaling a point's input scales its output.
 subroutine test_pointwise_linear(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(Filter_CS) :: CS ! The filter
   type(unit_scale_type), pointer :: US => NULL() ! A dimensional unit scaling type
   real, allocatable :: u(:,:,:), y(:,:), yref(:,:)
@@ -441,17 +417,14 @@ subroutine test_pointwise_linear(error)
   do n=0,nn ; u(n,:,:) = cos(2.0 * pi * n / 700.0) + 0.5 ; enddo
   call setup_filter(CS, (/w_f/), (/alpha0/))
   call run_filter(CS, US, u, 1, yref)
-  call check_real(err, maxval(abs(y(:,1) - (pat(1,1) * yref(:,1)))), 0.0, more="point (1,1)", thr=1.0e-14)
-  call collect_error(error, err)
-  call check_real(err, maxval(abs(y(:,2) - (pat(ni,nj) * yref(:,2)))), 0.0, more="point (ni,nj)", thr=1.0e-14)
-  call collect_error(error, err)
+  call check_real(error, maxval(abs(y(:,1) - (pat(1,1) * yref(:,1)))), 0.0, more="point (1,1)", thr=1.0e-14)
+  call check_real(error, maxval(abs(y(:,2) - (pat(ni,nj) * yref(:,2)))), 0.0, more="point (ni,nj)", thr=1.0e-14)
   call unit_scaling_end(US)
 end subroutine test_pointwise_linear
 
 !> Each filter in a structure with several filters evolves exactly as it would on its own.
 subroutine test_filters_independent(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(Filter_CS) :: CS2, CSa, CSb ! The filters
   type(unit_scale_type), pointer :: US => NULL() ! A dimensional unit scaling type
   real, allocatable :: u(:,:,:), y2a(:,:), y2b(:,:), ya(:,:), yb(:,:)
@@ -467,19 +440,15 @@ subroutine test_filters_independent(error)
   call run_filter(CS2, US, u, 2, y2b)
   call setup_filter(CSa, (/w_f/), (/alpha0/)) ; call run_filter(CSa, US, u, 1, ya)
   call setup_filter(CSb, (/2.5 * w_f/), (/0.9/)) ; call run_filter(CSb, US, u, 1, yb)
-  call check_real(err, maxval(abs(y2a - ya)), 0.0, more="filter 1 alone vs together", thr=0.0)
-  call collect_error(error, err)
-  call check_real(err, maxval(abs(y2b - yb)), 0.0, more="filter 2 alone vs together", thr=0.0)
-  call collect_error(error, err)
-  call check(err, maxval(abs(y2a - y2b)) > 1.0e-3, "the two filters should give different outputs")
-  call collect_error(error, err)
+  call check_real(error, maxval(abs(y2a - ya)), 0.0, more="filter 1 alone vs together", thr=0.0)
+  call check_real(error, maxval(abs(y2b - yb)), 0.0, more="filter 2 alone vs together", thr=0.0)
+  call check(error, maxval(abs(y2a - y2b)) > 1.0e-3, "the two filters should give different outputs")
   call unit_scaling_end(US)
 end subroutine test_filters_independent
 
 !> Filt_accum returns a pointer to the filter output held in the control structure.
 subroutine test_pointer(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(Filter_CS), target :: CS ! The filter
   type(unit_scale_type), pointer :: US => NULL() ! A dimensional unit scaling type
   real, dimension(:,:,:), pointer :: u1 => NULL() ! The output [A]
@@ -490,8 +459,8 @@ subroutine test_pointer(error)
   u = 1.0
   call Filt_accum(u, u1, set_time(0), US, CS)
   call Filt_accum(u, u1, set_time(3), US, CS)
-  call check(err, associated(u1, CS%u1), "u1 is not associated with the filter state") ; call collect_error(error, err)
-  call check_real(err, u1(1,1,1), CS%u1(1,1,1), more="values", thr=0.0) ; call collect_error(error, err)
+  call check(error, associated(u1, CS%u1), "u1 is not associated with the filter state")
+  call check_real(error, u1(1,1,1), CS%u1(1,1,1), more="values", thr=0.0)
   call unit_scaling_end(US)
 end subroutine test_pointer
 

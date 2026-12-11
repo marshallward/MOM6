@@ -14,8 +14,8 @@ use MOM_EOS, only : cons_temp_to_pot_temp, pot_temp_to_cons_temp
 use MOM_EOS, only : average_specific_vol, calculate_compress, calculate_density, calculate_density_derivs
 use MOM_EOS, only : calculate_density_second_derivs, calculate_spec_vol, calculate_specific_vol_derivs
 use MOM_EOS, only : calculate_TFreeze
-use testdrive, only : check, error_type, new_unittest, unittest_type
-use MOM_testdrive_utils, only : check_real, collect_error
+use testdrive, only : error_type, new_unittest, unittest_type
+use MOM_testdrive_utils, only : check, check_real
 
 implicit none ; private
 
@@ -53,7 +53,6 @@ end subroutine collect_tests
 !! potential temperature.
 subroutine test_TS_conversion(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(EOS_type) :: EOS ! The equation of state structure
   real :: Sabs(1)  ! Absolute or reference salinity [g kg-1]
   real :: Sprac(1) ! Practical salinity [PSU]
@@ -71,20 +70,16 @@ subroutine test_TS_conversion(error)
   Stol = 35.0 * 400.0*epsilon(Stol)
 
   call abs_saln_to_prac_saln(Sabs, Stest, EOS)
-  call check_real(err, Stest(1), Sprac(1), more="MOM6 Sprac", thr=Stol)
-  call collect_error(error, err)
+  call check_real(error, Stest(1), Sprac(1), more="MOM6 Sprac", thr=Stol)
 
   call prac_saln_to_abs_saln(Sprac, Stest, EOS)
-  call check_real(err, Stest(1), Sabs(1), more="MOM6 Sabs", thr=Stol)
-  call collect_error(error, err)
+  call check_real(error, Stest(1), Sabs(1), more="MOM6 Sabs", thr=Stol)
 
   call cons_temp_to_pot_temp(Tcons, Sabs, Ttest, EOS)
-  call check_real(err, Ttest(1), Tpot(1), more="MOM6 Tpot", thr=Ttol)
-  call collect_error(error, err)
+  call check_real(error, Ttest(1), Tpot(1), more="MOM6 Tpot", thr=Ttol)
 
   call pot_temp_to_cons_temp(Tpot, Sabs, Ttest, EOS)
-  call check_real(err, Ttest(1), Tcons(1), more="MOM6 Tcons", thr=Ttol)
-  call collect_error(error, err)
+  call check_real(error, Ttest(1), Tcons(1), more="MOM6 Tcons", thr=Ttol)
 end subroutine test_TS_conversion
 
 !> Check the UNESCO equation of state.
@@ -251,7 +246,6 @@ subroutine check_TFr_consistency(error, S_test, p_test, EOS, EOS_name, TFr_check
   real,             intent(in) :: TFr_check  !< A check value for the freezing point [degC]
 
   ! Local variables
-  type(error_type), allocatable :: err ! The result of a single check
   real :: S(1)      ! The salinity at the test point [ppt]
   real :: p(1)      ! The pressure at the test point [Pa]
   real :: TFr(1)    ! The freezing point at the test point [degC]
@@ -263,8 +257,7 @@ subroutine check_TFr_consistency(error, S_test, p_test, EOS, EOS_name, TFr_check
   TFr_tol = 2.0 * 400.0*epsilon(TFr_tol)
 
   call calculate_TFreeze(S, p, TFr, EOS)
-  call check_real(err, TFr(1), TFr_check, more=trim(EOS_name)//" TFr", thr=TFr_tol)
-  call collect_error(error, err)
+  call check_real(error, TFr(1), TFr_check, more=trim(EOS_name)//" TFr", thr=TFr_tol)
 end subroutine check_TFr_consistency
 
 !> Test an equation of state for self-consistency and consistency with check values.
@@ -285,7 +278,6 @@ subroutine check_EOS_consistency(error, T_test, S_test, p_test, EOS, EOS_name, &
                                               !! quadrature estimates of the layer-averaged specific volume.
 
   ! Local variables
-  type(error_type), allocatable :: err ! The result of a single check
   real, dimension(-3:3,-3:3,-3:3) :: T ! Temperatures at the test value and perturbed points [degC]
   real, dimension(-3:3,-3:3,-3:3) :: S ! Salinities at the test value and perturbed points [ppt]
   real, dimension(-3:3,-3:3,-3:3) :: P ! Pressures at the test value and perturbed points [Pa]
@@ -419,8 +411,7 @@ subroutine check_EOS_consistency(error, T_test, S_test, p_test, EOS, EOS_name, &
     test_OK = (abs(rho_check - (rho_ref + rho(0,0,0,1))) < tol*(rho_ref + rho(0,0,0,1)))
     write(mesg, '(a," rho: ",ES24.16," vs. ",ES24.16,", diff=",ES12.4,", tol=",ES12.4)') trim(EOS_name), &
           rho_ref+rho(0,0,0,1), rho_check, rho_ref+rho(0,0,0,1)-rho_check, tol*rho(0,0,0,1)
-    call check(err, test_OK, "Density disagrees with its check value", more=trim(mesg))
-    call collect_error(error, err)
+    call check(error, test_OK, "Density disagrees with its check value", more=trim(mesg))
   endif
 
   ! Check that the specific volume agrees with the provided check value or the inverse of density
@@ -428,15 +419,13 @@ subroutine check_EOS_consistency(error, T_test, S_test, p_test, EOS, EOS_name, &
     test_OK = (abs(spv_check - (spv_ref + spv(0,0,0,1))) < tol*abs(spv_ref + spv(0,0,0,1)))
     write(mesg, '(a," spv: ",ES24.16," vs. ",ES24.16,", diff=",ES12.4,", tol=",ES12.4)') trim(EOS_name), &
           spv_ref+spv(0,0,0,1), spv_check, spv_ref+spv(0,0,0,1)-spv_check, tol*spv(0,0,0,1)
-    call check(err, test_OK, "Specific volume disagrees with its check value", more=trim(mesg))
-    call collect_error(error, err)
+    call check(error, test_OK, "Specific volume disagrees with its check value", more=trim(mesg))
   else
     test_OK = (abs((rho_ref+rho(0,0,0,1)) * (spv_ref + spv(0,0,0,1)) - 1.0) < tol)
     write(mesg, '(a," rho and 1/spv: ",ES16.8," and ",ES16.8,", ratio - 1 = ",ES16.8)') trim(EOS_name), &
           rho_ref+rho(0,0,0,1), 1.0/(spv_ref + spv(0,0,0,1)), &
           (rho_ref+rho(0,0,0,1)) * (spv_ref + spv(0,0,0,1)) - 1.0
-    call check(err, test_OK, "Density and the inverse of specific volume disagree", more=trim(mesg))
-    call collect_error(error, err)
+    call check(error, test_OK, "Density and the inverse of specific volume disagree", more=trim(mesg))
   endif
 
   ! Check that the densities are consistent when the reference value is extracted
@@ -444,8 +433,7 @@ subroutine check_EOS_consistency(error, T_test, S_test, p_test, EOS, EOS_name, &
   test_OK = (abs(rho_nooff - (rho_ref + rho(0,0,0,1))) < tol*rho_nooff)
   write(mesg, '(a," rho with and without a reference value: ",ES24.16," vs. ",ES24.16,", tol=",ES12.4)') &
         trim(EOS_name), rho_ref+rho(0,0,0,1), rho_nooff, tol*rho_nooff
-  call check(err, test_OK, "Density with and without a reference value disagree", more=trim(mesg))
-  call collect_error(error, err)
+  call check(error, test_OK, "Density with and without a reference value disagree", more=trim(mesg))
 
   ! Check that the specific volumes are consistent when the reference value is extracted.
   ! The tolerance here is scaled by the density, as it was in the legacy test.
@@ -453,8 +441,7 @@ subroutine check_EOS_consistency(error, T_test, S_test, p_test, EOS, EOS_name, &
   test_OK = (abs(spv_nooff - (spv_ref + spv(0,0,0,1))) < tol*rho_nooff)
   write(mesg, '(a," spv with and without a reference value: ",ES24.16," vs. ",ES24.16,", tol=",ES12.4)') &
         trim(EOS_name), spv_ref+spv(0,0,0,1), spv_nooff, tol*rho_nooff
-  call check(err, test_OK, "Specific volume with and without a reference value disagree", more=trim(mesg))
-  call collect_error(error, err)
+  call check(error, test_OK, "Specific volume with and without a reference value disagree", more=trim(mesg))
 
   ! Account for the factors of terms in the numerator and denominator when estimating roundoff
   if (order == 6) then
@@ -498,8 +485,7 @@ subroutine check_EOS_consistency(error, T_test, S_test, p_test, EOS, EOS_name, &
       trim(EOS_name), SpV_avg_a(1), SpV_avg_q(1), SpV_avg_a(1) - SpV_avg_q(1), &
       2.0*(SpV_avg_a(1) - SpV_avg_q(1)) / (abs(SpV_avg_a(1)) + abs(SpV_avg_q(1)) + tiny(SpV_avg_a(1))), &
       tol_here
-    call check(err, test_OK, "Analytic and quadrature layer-averaged specific volumes disagree", more=trim(mesg))
-    call collect_error(error, err)
+    call check(error, test_OK, "Analytic and quadrature layer-averaged specific volumes disagree", more=trim(mesg))
   endif
 
 end subroutine check_EOS_consistency
@@ -518,7 +504,6 @@ subroutine check_FD(error, val, val_fd, tol, field_name, order)
   integer, intent(in) :: order  !< The order of accuracy of the centered finite difference estimates (2, 4 or 6)
 
   ! Local variables
-  type(error_type), allocatable :: err ! The result of a single check
   character(len=300) :: mesg ! A message describing the result of the check
   logical :: test_OK ! True if the finite difference estimate is consistent with val
 
@@ -528,9 +513,8 @@ subroutine check_FD(error, val, val_fd, tol, field_name, order)
         trim(field_name), val, val_fd(1), val - val_fd(1), &
         2.0*(val - val_fd(1)) / (abs(val) + abs(val_fd(1)) + tiny(val)), &
         (1.2*abs(val_fd(2) - val)/2**order + abs(tol))
-  call check(err, test_OK, "Finite difference estimate is inconsistent with the calculated value", &
+  call check(error, test_OK, "Finite difference estimate is inconsistent with the calculated value", &
              more=trim(mesg))
-  call collect_error(error, err)
 end subroutine check_FD
 
 !> Return a finite difference estimate of the first derivative of a field in arbitrary units [A B-1]

@@ -19,7 +19,7 @@ use Recon1d_PLM_hybgen, only : PLM_hybgen
 use Recon1d_PPM_hybgen, only : PPM_hybgen
 use MOM_remapping, only : remapping_CS, initialize_remapping, remapping_core_h, end_remapping
 use testdrive, only : error_type, new_unittest, unittest_type
-use MOM_testdrive_utils, only : check_real, check_real_array, collect_error
+use MOM_testdrive_utils, only : check_real, check_real_array
 
 implicit none ; private
 
@@ -113,12 +113,9 @@ subroutine check_pcm_edges(error, edges, s, label)
   real,             intent(in) :: edges(nk,2) !< The edge values [A]
   real,             intent(in) :: s(nk) !< The cell averages [A]
   character(len=*), intent(in) :: label !< A description of the case
-  type(error_type), allocatable :: err ! The result of a single check
 
-  call check_real_array(err, edges(:,1), s, more=label//" left edges", thr=0.0)
-  call collect_error(error, err)
-  call check_real_array(err, edges(:,2), s, more=label//" right edges", thr=0.0)
-  call collect_error(error, err)
+  call check_real_array(error, edges(:,1), s, more=label//" left edges", thr=0.0)
+  call check_real_array(error, edges(:,2), s, more=label//" right edges", thr=0.0)
 end subroutine check_pcm_edges
 
 !> Check that the parabolas implied by a set of edge values are monotonic and lie between the edge values
@@ -127,7 +124,6 @@ subroutine check_parabolas(error, edges, s, label)
   real,             intent(in) :: edges(nk,2) !< The edge values [A]
   real,             intent(in) :: s(nk) !< The cell averages [A]
   character(len=*), intent(in) :: label !< A description of the case
-  type(error_type), allocatable :: err ! The result of a single check
   real :: da, a6 ! The edge difference and the parabola curvature measure [A]
   integer :: k
 
@@ -136,13 +132,11 @@ subroutine check_parabolas(error, edges, s, label)
     a6 = 6.0*s(k) - 3.0*(edges(k,1) + edges(k,2))
     ! The bound |a6| <= |da| is met with equality in the limited cells, so a relative tolerance of a
     ! few round-off errors in terms of size 10 is needed.
-    call check_real(err, max(abs(a6) - abs(da), 0.0), 0.0, thr=tol, &
+    call check_real(error, max(abs(a6) - abs(da), 0.0), 0.0, thr=tol, &
                     more=label//" |a6| > |da| in layer "//trim(int_str(k)))
-    call collect_error(error, err)
     ! The cell mean must lie between the edge values for a monotonic parabola.
-    call check_real(err, max(-(s(k) - edges(k,1))*(edges(k,2) - s(k)), 0.0), 0.0, thr=tol, &
+    call check_real(error, max(-(s(k) - edges(k,1))*(edges(k,2) - s(k)), 0.0), 0.0, thr=tol, &
                     more=label//" mean outside edge values in layer "//trim(int_str(k)))
-    call collect_error(error, err)
   enddo
 end subroutine check_parabolas
 
@@ -160,13 +154,11 @@ end function int_str
 !> Constant data have zero slopes everywhere
 subroutine test_plm_constant(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   real :: s(nk,1), slope(nk,1) ! Cell averages and PLM slopes [A]
 
   s(:,1) = 3.25
   call hybgen_plm_coefs(s, dp_nu, slope, nk, 1, thin)
-  call check_real_array(err, slope(:,1), [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], more="constant data", thr=0.0)
-  call collect_error(error, err)
+  call check_real_array(error, slope(:,1), [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], more="constant data", thr=0.0)
 end subroutine test_plm_constant
 
 !> The slope times the cell width is G*dp for cell averages of a linear function G*x, on any grid, because
@@ -175,7 +167,6 @@ end subroutine test_plm_constant
 !! neighbor, are always larger than this.  The end layers are PCM.
 subroutine test_plm_linear(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   real :: s(nk,1), slope(nk,1) ! Cell averages and PLM slopes [A]
   real :: xi(nk+1) ! Interface positions [H]
   real :: expected(nk) ! The expected slopes [A]
@@ -187,14 +178,12 @@ subroutine test_plm_linear(error)
     call linear_column(dp_nu, 2.0, g, s(:,1), xi)
     call hybgen_plm_coefs(s, dp_nu, slope, nk, 1, thin)
     expected(:) = g*dp_nu(:) ; expected(1) = 0.0 ; expected(nk) = 0.0
-    call check_real_array(err, slope(:,1), expected, more="nonuniform linear data", thr=tol)
-    call collect_error(error, err)
+    call check_real_array(error, slope(:,1), expected, more="nonuniform linear data", thr=tol)
     ! A uniform grid
     call linear_column([1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0], 2.0, g, s(:,1), xi)
     call hybgen_plm_coefs(s, [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0], slope, nk, 1, thin)
     expected(:) = g ; expected(1) = 0.0 ; expected(nk) = 0.0
-    call check_real_array(err, slope(:,1), expected, more="uniform linear data", thr=tol)
-    call collect_error(error, err)
+    call check_real_array(error, slope(:,1), expected, more="uniform linear data", thr=tol)
   enddo
 end subroutine test_plm_linear
 
@@ -203,42 +192,35 @@ end subroutine test_plm_linear
 !! smallest magnitude if ztop and zbot have the same sign, and zero otherwise.
 subroutine test_plm_hand(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   real :: s(4,1), slope(4,1) ! Cell averages and PLM slopes [A]
   real, parameter :: dp4(4) = [1.0, 1.0, 1.0, 1.0] ! Layer thicknesses [H]
 
   ! Central difference limited: k=2: ztop=2, zbot=4, zcen=1.5 -> 1.5.  k=3: ztop=4, zbot=2, zcen=1.5 -> 1.5
   s(:,1) = [0.0, 1.0, 3.0, 4.0]
   call hybgen_plm_coefs(s, dp4, slope, 4, 1, thin)
-  call check_real_array(err, slope(:,1), [0.0, 1.5, 1.5, 0.0], more="central slope", thr=1.0e-14)
-  call collect_error(error, err)
+  call check_real_array(error, slope(:,1), [0.0, 1.5, 1.5, 0.0], more="central slope", thr=1.0e-14)
   ! One-sided limited: k=2: ztop=0.2, zbot=9.8, zcen=2.5 -> 0.2.  k=3: ztop=9.8, zbot=0.2 -> 0.2
   s(:,1) = [0.0, 0.1, 5.0, 5.1]
   call hybgen_plm_coefs(s, dp4, slope, 4, 1, thin)
-  call check_real_array(err, slope(:,1), [0.0, 0.2, 0.2, 0.0], more="one-sided slope", thr=1.0e-14)
-  call collect_error(error, err)
+  call check_real_array(error, slope(:,1), [0.0, 0.2, 0.2, 0.0], more="one-sided slope", thr=1.0e-14)
   ! Decreasing data give negative slopes of the same magnitude
   s(:,1) = [4.0, 3.0, 1.0, 0.0]
   call hybgen_plm_coefs(s, dp4, slope, 4, 1, thin)
-  call check_real_array(err, slope(:,1), [0.0, -1.5, -1.5, 0.0], more="decreasing slope", thr=1.0e-14)
-  call collect_error(error, err)
+  call check_real_array(error, slope(:,1), [0.0, -1.5, -1.5, 0.0], more="decreasing slope", thr=1.0e-14)
   ! Local extrema have no slope
   s(:,1) = [0.0, 2.0, 1.0, 3.0]
   call hybgen_plm_coefs(s, dp4, slope, 4, 1, thin)
-  call check_real_array(err, slope(:,1), [0.0, 0.0, 0.0, 0.0], more="extrema", thr=0.0)
-  call collect_error(error, err)
+  call check_real_array(error, slope(:,1), [0.0, 0.0, 0.0, 0.0], more="extrema", thr=0.0)
   ! A plateau next to a change (ztop = 0) also has no slope
   s(:,1) = [1.0, 1.0, 2.0, 3.0]
   call hybgen_plm_coefs(s, dp4, slope, 4, 1, thin)
-  call check_real_array(err, slope(:,1), [0.0, 0.0, 1.0, 0.0], more="plateau", thr=1.0e-14)
-  call collect_error(error, err)
+  call check_real_array(error, slope(:,1), [0.0, 0.0, 1.0, 0.0], more="plateau", thr=1.0e-14)
 end subroutine test_plm_hand
 
 !> The PLM edge values s -/+ slope/2 stay within the range of the cell and its two neighbors, and
 !! are between the cell mean and the neighbors' means.
 subroutine test_plm_no_new_extrema(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   real :: s(nk,1), slope(nk,1) ! Cell averages and PLM slopes [A]
   real :: top, bot ! The edge values at the top and bottom of a layer [A]
   real :: viol ! The largest violation of the bounds [A]
@@ -259,8 +241,7 @@ subroutine test_plm_no_new_extrema(error)
       viol = max(viol, (top - s(k,1))*(top - s(k-1,1)))
       viol = max(viol, (bot - s(k,1))*(bot - s(k+1,1)))
     enddo
-    call check_real(err, viol, 0.0, thr=1.0e-14, more="PLM extrema violation, column "//trim(int_str(ic)))
-    call collect_error(error, err)
+    call check_real(error, viol, 0.0, thr=1.0e-14, more="PLM extrema violation, column "//trim(int_str(ic)))
   enddo
 end subroutine test_plm_no_new_extrema
 
@@ -268,7 +249,6 @@ end subroutine test_plm_no_new_extrema
 !! unchanged.  The coefficients in a layer with no thickness do not depend on how the layer is flagged.
 subroutine test_plm_pcm_thin(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   real :: s(nk,1), slope(nk,1), slope_ref(nk,1) ! Cell averages and PLM slopes [A]
   real :: dp(nk) ! Layer thicknesses [H]
   logical :: pcm(nk) ! True for layers to be reconstructed with PCM
@@ -279,34 +259,26 @@ subroutine test_plm_pcm_thin(error)
   pcm(:) = .false. ; pcm(3) = .true. ; pcm(5) = .true.
   call hybgen_plm_coefs(s, dp_nu, slope, nk, 1, thin, PCM_lay=pcm)
   expected(:) = slope_ref(:,1) ; expected(3) = 0.0 ; expected(5) = 0.0
-  call check_real_array(err, slope(:,1), expected, more="PCM_lay layers 3 and 5", thr=0.0)
-  call collect_error(error, err)
+  call check_real_array(error, slope(:,1), expected, more="PCM_lay layers 3 and 5", thr=0.0)
   ! An all-false PCM_lay is the same as no PCM_lay.
   pcm(:) = .false.
   call hybgen_plm_coefs(s, dp_nu, slope, nk, 1, thin, PCM_lay=pcm)
-  call check_real_array(err, slope(:,1), slope_ref(:,1), more="all-false PCM_lay", thr=0.0)
-  call collect_error(error, err)
+  call check_real_array(error, slope(:,1), slope_ref(:,1), more="all-false PCM_lay", thr=0.0)
   ! A massless layer, and one exactly at thin, have no slope, but the other layers are still finite.
   dp(:) = dp_nu ; dp(4) = 0.0 ; dp(6) = thin
   call hybgen_plm_coefs(s, dp, slope, nk, 1, thin)
-  call check_real(err, slope(4,1), 0.0, thr=0.0, more="massless layer")
-  call collect_error(error, err)
-  call check_real(err, slope(6,1), 0.0, thr=0.0, more="layer with dpi == thin")
-  call collect_error(error, err)
-  call check_real(err, sum(abs(slope(:,1))), sum(abs(slope(:,1))), thr=0.0, more="finite slopes")
-  call collect_error(error, err)
+  call check_real(error, slope(4,1), 0.0, thr=0.0, more="massless layer")
+  call check_real(error, slope(6,1), 0.0, thr=0.0, more="layer with dpi == thin")
+  call check_real(error, sum(abs(slope(:,1))), sum(abs(slope(:,1))), thr=0.0, more="finite slopes")
   ! The slopes with a thicker thin are those of the original for the layers that are unaffected.
   call hybgen_plm_coefs(s, dp_nu, slope, nk, 1, 0.6)
-  call check_real(err, slope(3,1), 0.0, thr=0.0, more="layer 3 (0.5 thick) with thin=0.6")
-  call collect_error(error, err)
-  call check_real(err, slope(2,1), slope_ref(2,1), thr=0.0, more="layer 2 is unaffected by thin=0.6")
-  call collect_error(error, err)
+  call check_real(error, slope(3,1), 0.0, thr=0.0, more="layer 3 (0.5 thick) with thin=0.6")
+  call check_real(error, slope(2,1), slope_ref(2,1), thr=0.0, more="layer 2 is unaffected by thin=0.6")
 end subroutine test_plm_pcm_thin
 
 !> Reversing the column reverses the slopes, with a change of sign.
 subroutine test_plm_reversal(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   real :: s(nk,1), sr(nk,1), slope(nk,1), slope_r(nk,1) ! Cell averages and PLM slopes [A]
   integer :: ic
 
@@ -317,16 +289,14 @@ subroutine test_plm_reversal(error)
     sr(:,1) = reversed(s(:,1))
     call hybgen_plm_coefs(s, dp_nu, slope, nk, 1, thin)
     call hybgen_plm_coefs(sr, reversed(dp_nu), slope_r, nk, 1, thin)
-    call check_real_array(err, reversed(slope_r(:,1)), -slope(:,1), thr=1.0e-14, &
+    call check_real_array(error, reversed(slope_r(:,1)), -slope(:,1), thr=1.0e-14, &
                           more="reversed column "//trim(int_str(ic)))
-    call collect_error(error, err)
   enddo
 end subroutine test_plm_reversal
 
 !> Several fields are processed independently, and match the results of single-field calls.
 subroutine test_plm_fields(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   real :: s(nk,3), slope(nk,3), slope1(nk,1) ! Cell averages and PLM slopes [A]
   integer :: i
 
@@ -334,8 +304,7 @@ subroutine test_plm_fields(error)
   call hybgen_plm_coefs(s, dp_nu, slope, nk, 3, thin)
   do i=1,3
     call hybgen_plm_coefs(s(:,i:i), dp_nu, slope1, nk, 1, thin)
-    call check_real_array(err, slope(:,i), slope1(:,1), thr=0.0, more="field "//trim(int_str(i)))
-    call collect_error(error, err)
+    call check_real_array(error, slope(:,i), slope1(:,1), thr=0.0, more="field "//trim(int_str(i)))
   enddo
 end subroutine test_plm_fields
 
@@ -359,7 +328,6 @@ end subroutine test_ppm_constant
 !! interior layers 3 to nk-2 are examined.  On a smooth parabola this is exact to higher order.
 subroutine test_ppm_linear(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   real :: s(nk,1), edges(nk,2,1) ! Cell averages and PPM edge values [A]
   real :: xi(nk+1) ! Interface positions [H]
   real :: dp(nk) ! Layer thicknesses [H]
@@ -373,22 +341,16 @@ subroutine test_ppm_linear(error)
       call linear_column(dp, 2.0, g, s(:,1), xi)
       call hybgen_ppm_coefs(s, dp, edges, nk, 1, thin)
       do k=3,nk-2
-        call check_real(err, edges(k,1,1), 2.0 + g*xi(k), thr=tol, &
+        call check_real(error, edges(k,1,1), 2.0 + g*xi(k), thr=tol, &
                         more="top edge, layer "//trim(int_str(k))//" grid "//trim(int_str(ig2)))
-        call collect_error(error, err)
-        call check_real(err, edges(k,2,1), 2.0 + g*xi(k+1), thr=tol, &
+        call check_real(error, edges(k,2,1), 2.0 + g*xi(k+1), thr=tol, &
                         more="bottom edge, layer "//trim(int_str(k))//" grid "//trim(int_str(ig2)))
-        call collect_error(error, err)
       enddo
       ! The end layers are PCM
-      call check_real(err, edges(1,1,1), s(1,1), thr=0.0, more="top layer left")
-      call collect_error(error, err)
-      call check_real(err, edges(1,2,1), s(1,1), thr=0.0, more="top layer right")
-      call collect_error(error, err)
-      call check_real(err, edges(nk,1,1), s(nk,1), thr=0.0, more="bottom layer left")
-      call collect_error(error, err)
-      call check_real(err, edges(nk,2,1), s(nk,1), thr=0.0, more="bottom layer right")
-      call collect_error(error, err)
+      call check_real(error, edges(1,1,1), s(1,1), thr=0.0, more="top layer left")
+      call check_real(error, edges(1,2,1), s(1,1), thr=0.0, more="top layer right")
+      call check_real(error, edges(nk,1,1), s(nk,1), thr=0.0, more="bottom layer left")
+      call check_real(error, edges(nk,2,1), s(nk,1), thr=0.0, more="bottom layer right")
     enddo
   enddo
 end subroutine test_ppm_linear
@@ -426,7 +388,6 @@ end subroutine test_ppm_monotone
 !> Layers marked PCM_lay, massless layers and layers at thin have PCM edges.
 subroutine test_ppm_pcm_thin(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   real :: s(nk,1), edges(nk,2,1), edges_ref(nk,2,1) ! Cell averages and PPM edge values [A]
   real :: dp(nk) ! Layer thicknesses [H]
   logical :: pcm(nk) ! True for layers to be reconstructed with PCM
@@ -436,36 +397,28 @@ subroutine test_ppm_pcm_thin(error)
   call hybgen_ppm_coefs(s, dp_nu, edges_ref, nk, 1, thin)
   pcm(:) = .false. ; pcm(4) = .true.
   call hybgen_ppm_coefs(s, dp_nu, edges, nk, 1, thin, PCM_lay=pcm)
-  call check_real(err, edges(4,1,1), s(4,1), thr=0.0, more="PCM_lay layer 4, top")
-  call collect_error(error, err)
-  call check_real(err, edges(4,2,1), s(4,1), thr=0.0, more="PCM_lay layer 4, bottom")
-  call collect_error(error, err)
+  call check_real(error, edges(4,1,1), s(4,1), thr=0.0, more="PCM_lay layer 4, top")
+  call check_real(error, edges(4,2,1), s(4,1), thr=0.0, more="PCM_lay layer 4, bottom")
   call check_parabolas(error, edges(:,:,1), s(:,1), "PPM with PCM_lay")
   ! An all-false PCM_lay is the same as no PCM_lay.
   pcm(:) = .false.
   call hybgen_ppm_coefs(s, dp_nu, edges, nk, 1, thin, PCM_lay=pcm)
   do k=1,2
-    call check_real_array(err, edges(:,k,1), edges_ref(:,k,1), thr=0.0, more="all-false PCM_lay")
-    call collect_error(error, err)
+    call check_real_array(error, edges(:,k,1), edges_ref(:,k,1), thr=0.0, more="all-false PCM_lay")
   enddo
   ! A massless layer, or one that is exactly at thin, is PCM, and the other layers stay finite and monotone.
   dp(:) = dp_nu ; dp(4) = 0.0 ; dp(6) = thin
   call hybgen_ppm_coefs(s, dp, edges, nk, 1, thin)
-  call check_real(err, edges(4,1,1), s(4,1), thr=0.0, more="massless layer, top")
-  call collect_error(error, err)
-  call check_real(err, edges(4,2,1), s(4,1), thr=0.0, more="massless layer, bottom")
-  call collect_error(error, err)
-  call check_real(err, edges(6,1,1), s(6,1), thr=0.0, more="layer at thin, top")
-  call collect_error(error, err)
-  call check_real(err, edges(6,2,1), s(6,1), thr=0.0, more="layer at thin, bottom")
-  call collect_error(error, err)
+  call check_real(error, edges(4,1,1), s(4,1), thr=0.0, more="massless layer, top")
+  call check_real(error, edges(4,2,1), s(4,1), thr=0.0, more="massless layer, bottom")
+  call check_real(error, edges(6,1,1), s(6,1), thr=0.0, more="layer at thin, top")
+  call check_real(error, edges(6,2,1), s(6,1), thr=0.0, more="layer at thin, bottom")
   call check_parabolas(error, edges(:,:,1), s(:,1), "PPM with thin layers")
 end subroutine test_ppm_pcm_thin
 
 !> Reversing the column swaps the top and bottom edge values.
 subroutine test_ppm_reversal(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   real :: s(nk,1), sr(nk,1), edges(nk,2,1), edges_r(nk,2,1) ! Cell averages and PPM edge values [A]
   integer :: ic
 
@@ -476,12 +429,10 @@ subroutine test_ppm_reversal(error)
     sr(:,1) = reversed(s(:,1))
     call hybgen_ppm_coefs(s, dp_nu, edges, nk, 1, thin)
     call hybgen_ppm_coefs(sr, reversed(dp_nu), edges_r, nk, 1, thin)
-    call check_real_array(err, reversed(edges_r(:,2,1)), edges(:,1,1), thr=tol, &
+    call check_real_array(error, reversed(edges_r(:,2,1)), edges(:,1,1), thr=tol, &
                           more="reversed top edges, column "//trim(int_str(ic)))
-    call collect_error(error, err)
-    call check_real_array(err, reversed(edges_r(:,1,1)), edges(:,2,1), thr=tol, &
+    call check_real_array(error, reversed(edges_r(:,1,1)), edges(:,2,1), thr=tol, &
                           more="reversed bottom edges, column "//trim(int_str(ic)))
-    call collect_error(error, err)
   enddo
 end subroutine test_ppm_reversal
 
@@ -505,7 +456,6 @@ end subroutine test_weno_constant
 !! PCM end layers, so layers 3 to nk-2 are examined.
 subroutine test_weno_linear(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   real :: s(nk,1), edges(nk,2,1) ! Cell averages and WENO edge values [A]
   real :: xi(nk+1) ! Interface positions [H]
   real :: dp(nk) ! Layer thicknesses [H]
@@ -519,17 +469,13 @@ subroutine test_weno_linear(error)
       call linear_column(dp, 2.0, g, s(:,1), xi)
       call hybgen_weno_coefs(s, dp, edges, nk, 1, thin)
       do k=3,nk-2
-        call check_real(err, edges(k,1,1), 2.0 + g*xi(k), thr=tol, &
+        call check_real(error, edges(k,1,1), 2.0 + g*xi(k), thr=tol, &
                         more="top edge, layer "//trim(int_str(k))//" grid "//trim(int_str(ig2)))
-        call collect_error(error, err)
-        call check_real(err, edges(k,2,1), 2.0 + g*xi(k+1), thr=tol, &
+        call check_real(error, edges(k,2,1), 2.0 + g*xi(k+1), thr=tol, &
                         more="bottom edge, layer "//trim(int_str(k))//" grid "//trim(int_str(ig2)))
-        call collect_error(error, err)
       enddo
-      call check_real(err, edges(1,1,1), s(1,1), thr=0.0, more="top layer left")
-      call collect_error(error, err)
-      call check_real(err, edges(nk,2,1), s(nk,1), thr=0.0, more="bottom layer right")
-      call collect_error(error, err)
+      call check_real(error, edges(1,1,1), s(1,1), thr=0.0, more="top layer left")
+      call check_real(error, edges(nk,2,1), s(nk,1), thr=0.0, more="bottom layer right")
     enddo
   enddo
 end subroutine test_weno_linear
@@ -566,7 +512,6 @@ end subroutine test_weno_monotone
 !> Layers marked PCM_lay, massless layers and layers at thin have PCM edges.
 subroutine test_weno_pcm_thin(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   real :: s(nk,1), edges(nk,2,1), edges_ref(nk,2,1) ! Cell averages and WENO edge values [A]
   real :: dp(nk) ! Layer thicknesses [H]
   logical :: pcm(nk) ! True for layers to be reconstructed with PCM
@@ -576,34 +521,26 @@ subroutine test_weno_pcm_thin(error)
   call hybgen_weno_coefs(s, dp_nu, edges_ref, nk, 1, thin)
   pcm(:) = .false. ; pcm(4) = .true.
   call hybgen_weno_coefs(s, dp_nu, edges, nk, 1, thin, PCM_lay=pcm)
-  call check_real(err, edges(4,1,1), s(4,1), thr=0.0, more="PCM_lay layer 4, top")
-  call collect_error(error, err)
-  call check_real(err, edges(4,2,1), s(4,1), thr=0.0, more="PCM_lay layer 4, bottom")
-  call collect_error(error, err)
+  call check_real(error, edges(4,1,1), s(4,1), thr=0.0, more="PCM_lay layer 4, top")
+  call check_real(error, edges(4,2,1), s(4,1), thr=0.0, more="PCM_lay layer 4, bottom")
   call check_parabolas(error, edges(:,:,1), s(:,1), "WENO with PCM_lay")
   pcm(:) = .false.
   call hybgen_weno_coefs(s, dp_nu, edges, nk, 1, thin, PCM_lay=pcm)
   do k=1,2
-    call check_real_array(err, edges(:,k,1), edges_ref(:,k,1), thr=0.0, more="all-false PCM_lay")
-    call collect_error(error, err)
+    call check_real_array(error, edges(:,k,1), edges_ref(:,k,1), thr=0.0, more="all-false PCM_lay")
   enddo
   dp(:) = dp_nu ; dp(4) = 0.0 ; dp(6) = thin
   call hybgen_weno_coefs(s, dp, edges, nk, 1, thin)
-  call check_real(err, edges(4,1,1), s(4,1), thr=0.0, more="massless layer, top")
-  call collect_error(error, err)
-  call check_real(err, edges(4,2,1), s(4,1), thr=0.0, more="massless layer, bottom")
-  call collect_error(error, err)
-  call check_real(err, edges(6,1,1), s(6,1), thr=0.0, more="layer at thin, top")
-  call collect_error(error, err)
-  call check_real(err, edges(6,2,1), s(6,1), thr=0.0, more="layer at thin, bottom")
-  call collect_error(error, err)
+  call check_real(error, edges(4,1,1), s(4,1), thr=0.0, more="massless layer, top")
+  call check_real(error, edges(4,2,1), s(4,1), thr=0.0, more="massless layer, bottom")
+  call check_real(error, edges(6,1,1), s(6,1), thr=0.0, more="layer at thin, top")
+  call check_real(error, edges(6,2,1), s(6,1), thr=0.0, more="layer at thin, bottom")
   call check_parabolas(error, edges(:,:,1), s(:,1), "WENO with thin layers")
 end subroutine test_weno_pcm_thin
 
 !> Reversing the column swaps the top and bottom edge values.
 subroutine test_weno_reversal(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   real :: s(nk,1), sr(nk,1), edges(nk,2,1), edges_r(nk,2,1) ! Cell averages and WENO edge values [A]
   integer :: ic
 
@@ -614,12 +551,10 @@ subroutine test_weno_reversal(error)
     sr(:,1) = reversed(s(:,1))
     call hybgen_weno_coefs(s, dp_nu, edges, nk, 1, thin)
     call hybgen_weno_coefs(sr, reversed(dp_nu), edges_r, nk, 1, thin)
-    call check_real_array(err, reversed(edges_r(:,2,1)), edges(:,1,1), thr=tol, &
+    call check_real_array(error, reversed(edges_r(:,2,1)), edges(:,1,1), thr=tol, &
                           more="reversed top edges, column "//trim(int_str(ic)))
-    call collect_error(error, err)
-    call check_real_array(err, reversed(edges_r(:,1,1)), edges(:,2,1), thr=tol, &
+    call check_real_array(error, reversed(edges_r(:,1,1)), edges(:,2,1), thr=tol, &
                           more="reversed bottom edges, column "//trim(int_str(ic)))
-    call collect_error(error, err)
   enddo
 end subroutine test_weno_reversal
 
@@ -631,7 +566,6 @@ end subroutine test_weno_reversal
 !! in slp, so the two should agree.
 subroutine test_plm_vs_recon1d(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(PLM_hybgen) :: r ! The reconstruction being compared
   real :: s(nk,1), slope(nk,1) ! Cell averages and PLM slopes [A]
   integer :: ic
@@ -643,8 +577,7 @@ subroutine test_plm_vs_recon1d(error)
     call hybgen_plm_coefs(s, dp_nu, slope, nk, 1, thin)
     call r%init(nk, h_neglect=thin)
     call r%reconstruct(dp_nu, s(:,1))
-    call check_real_array(err, r%slp(:), slope(:,1), thr=1.0e-14, more="PLM_hybgen column "//trim(int_str(ic)))
-    call collect_error(error, err)
+    call check_real_array(error, r%slp(:), slope(:,1), thr=1.0e-14, more="PLM_hybgen column "//trim(int_str(ic)))
   enddo
 end subroutine test_plm_vs_recon1d
 
@@ -652,7 +585,6 @@ end subroutine test_plm_vs_recon1d
 !! cases where the original has no limiting, i.e. cell averages of linear data, are required to agree.
 subroutine test_ppm_vs_recon1d(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(PPM_hybgen) :: r ! The reconstruction being compared
   real :: s(nk,1), edges(nk,2,1) ! Cell averages and PPM edge values [A]
   real :: xi(nk+1) ! Interface positions [H]
@@ -663,10 +595,8 @@ subroutine test_ppm_vs_recon1d(error)
   call r%init(nk, h_neglect=thin)
   call r%reconstruct(dp_nu, s(:,1))
   do k=3,nk-2
-    call check_real(err, r%ul(k), edges(k,1,1), thr=tol, more="left edge, layer "//trim(int_str(k)))
-    call collect_error(error, err)
-    call check_real(err, r%ur(k), edges(k,2,1), thr=tol, more="right edge, layer "//trim(int_str(k)))
-    call collect_error(error, err)
+    call check_real(error, r%ul(k), edges(k,1,1), thr=tol, more="left edge, layer "//trim(int_str(k)))
+    call check_real(error, r%ur(k), edges(k,2,1), thr=tol, more="right edge, layer "//trim(int_str(k)))
   enddo
 end subroutine test_ppm_vs_recon1d
 
@@ -675,7 +605,6 @@ end subroutine test_ppm_vs_recon1d
 !! Boundary extrapolation, which is on by default and deliberately leaves the data range, is turned off.
 subroutine test_remap_conservation(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(remapping_CS) :: cs ! The remapping control structure
   character(len=12), parameter :: schemes(3) = [character(len=12) :: "PLM_HYBGEN", "PPM_HYBGEN", "WENO_HYBGEN"]
   real :: u1(nk) ! The remapped cell averages [A]
@@ -694,19 +623,16 @@ subroutine test_remap_conservation(error)
       if (ic==2) s(:) = s_osc
       if (ic==3) s(:) = s_sharp
       call remapping_core_h(cs, nk, dp_nu, s, nk, h1, u1)
-      call check_real(err, sum(h1(:)*u1(:)), sum(dp_nu(:)*s(:)), thr=1.0e-12, &
+      call check_real(error, sum(h1(:)*u1(:)), sum(dp_nu(:)*s(:)), thr=1.0e-12, &
                       more=trim(schemes(is))//" integral, column "//trim(int_str(ic)))
-      call collect_error(error, err)
     enddo
     s(:) = 4.5
     call remapping_core_h(cs, nk, dp_nu, s, nk, h1, u1)
-    call check_real_array(err, u1, s, thr=1.0e-13, more=trim(schemes(is))//" constant")
-    call collect_error(error, err)
+    call check_real_array(error, u1, s, thr=1.0e-13, more=trim(schemes(is))//" constant")
     s(:) = s_mono
     call remapping_core_h(cs, nk, dp_nu, s, nk, h1, u1)
-    call check_real(err, max(minval(s) - minval(u1), maxval(u1) - maxval(s), 0.0), 0.0, thr=1.0e-13, &
+    call check_real(error, max(minval(s) - minval(u1), maxval(u1) - maxval(s), 0.0), 0.0, thr=1.0e-13, &
                     more=trim(schemes(is))//" bounds of monotone column")
-    call collect_error(error, err)
     call end_remapping(cs)
   enddo
 end subroutine test_remap_conservation

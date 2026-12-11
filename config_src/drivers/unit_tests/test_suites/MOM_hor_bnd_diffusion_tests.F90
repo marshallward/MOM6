@@ -9,8 +9,8 @@ use MOM_error_handler, only : MOM_error, FATAL
 use MOM_hor_bnd_diffusion, only : boundary_k_range, fluxes_layer_method, merge_interfaces, sort, unique
 use MOM_hor_bnd_diffusion, only : hbd_CS, hor_bnd_diffusion_end, SURFACE, BOTTOM
 use MOM_remapping, only : initialize_remapping, extract_member_remapping_CS
-use testdrive, only : check, error_type, new_unittest, unittest_type
-use MOM_testdrive_utils, only : check_real, check_real_array, collect_error
+use testdrive, only : error_type, new_unittest, unittest_type
+use MOM_testdrive_utils, only : check, check_real, check_real_array
 
 implicit none ; private
 
@@ -41,7 +41,6 @@ subroutine check_k_range(boundary, h, hbl, k_top_ans, zeta_top_ans, k_bot_ans, z
   character(len=*), intent(in) :: label        !< Description of this case
   type(error_type), allocatable, intent(inout) :: error !< All failures, if any
   ! Local variables
-  type(error_type), allocatable :: err ! The result of a single check
   integer :: k_top    ! Index of cell containing top of boundary
   real    :: zeta_top ! Fractional position in the cell of the top [nondim]
   integer :: k_bot    ! Index of cell containing bottom of boundary
@@ -49,14 +48,10 @@ subroutine check_k_range(boundary, h, hbl, k_top_ans, zeta_top_ans, k_bot_ans, z
 
   call boundary_k_range(boundary, 2, h, hbl, k_top, zeta_top, k_bot, zeta_bot)
 
-  call check(err, k_top, k_top_ans, more=label//": k_top")
-  call collect_error(error, err)
-  call check_real(err, zeta_top, zeta_top_ans, more=label//": zeta_top", thr=0.)
-  call collect_error(error, err)
-  call check(err, k_bot, k_bot_ans, more=label//": k_bot")
-  call collect_error(error, err)
-  call check_real(err, zeta_bot, zeta_bot_ans, more=label//": zeta_bot", thr=0.)
-  call collect_error(error, err)
+  call check(error, k_top, k_top_ans, more=label//": k_top")
+  call check_real(error, zeta_top, zeta_top_ans, more=label//": zeta_top", thr=0.)
+  call check(error, k_bot, k_bot_ans, more=label//": k_bot")
+  call check_real(error, zeta_bot, zeta_bot_ans, more=label//": zeta_bot", thr=0.)
 end subroutine check_k_range
 
 !> Check the range of layers and fractional positions spanned by a boundary layer.
@@ -78,87 +73,71 @@ end subroutine test_boundary_k_range
 !> Check sorting an array and finding the unique values in an array.
 subroutine test_sort_unique(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   real :: eta1(3) ! Interface positions to be sorted [m]
   real, allocatable :: h1(:) ! The unique values [m]
 
   eta1 = (/1., 0., 0.1/)
   call sort(eta1, 3)
-  call check_real_array(err, eta1, (/0., 0.1, 1./), more="Sorting array", thr=0.)
-  call collect_error(error, err)
+  call check_real_array(error, eta1, (/0., 0.1, 1./), more="Sorting array", thr=0.)
 
   call unique((/0., 1., 1., 2./), 4, h1)
-  call check_real_array(err, h1, (/0., 1., 2./), more="Unique values", thr=0.)
-  call collect_error(error, err)
+  call check_real_array(error, h1, (/0., 1., 2./), more="Unique values", thr=0.)
   deallocate(h1)
 
   call unique((/0., 1., 1., 2., 3./), 5, h1, 2.)
-  call check_real_array(err, h1, (/0., 1., 2./), more="Unique values with maximum depth", thr=0.)
-  call collect_error(error, err)
+  call check_real_array(error, h1, (/0., 1., 2./), more="Unique values with maximum depth", thr=0.)
   deallocate(h1)
 end subroutine test_sort_unique
 
 !> Check the merging of the interfaces of two columns and their boundary layer depths.
 subroutine test_merge_interfaces(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   real, parameter :: H_subroundoff = 1.0E-20 ! A negligible thickness [m]
   real, allocatable :: h1(:) ! The merged layer thicknesses [m]
 
   call merge_interfaces(2, (/1., 2./), (/1., 2./), 1.5, 1.5, H_subroundoff, h1)
-  call check_real_array(err, h1, (/1., 0.5/), more="h_L = h_R and BLD_L = BLD_R", thr=0.)
-  call collect_error(error, err)
+  call check_real_array(error, h1, (/1., 0.5/), more="h_L = h_R and BLD_L = BLD_R", thr=0.)
   deallocate(h1)
 
   call merge_interfaces(2, (/1., 2./), (/1., 2./), 0.5, 1.5, H_subroundoff, h1)
-  call check_real_array(err, h1, (/0.5, 0.5, 0.5/), more="h_L = h_R and BLD_L /= BLD_R", thr=0.)
-  call collect_error(error, err)
+  call check_real_array(error, h1, (/0.5, 0.5, 0.5/), more="h_L = h_R and BLD_L /= BLD_R", thr=0.)
   deallocate(h1)
 
   call merge_interfaces(2, (/1., 3./), (/2., 2./), 1.5, 1.5, H_subroundoff, h1)
-  call check_real_array(err, h1, (/1., 0.5/), more="h_L /= h_R and BLD_L = BLD_R", thr=0.)
-  call collect_error(error, err)
+  call check_real_array(error, h1, (/1., 0.5/), more="h_L /= h_R and BLD_L = BLD_R", thr=0.)
   deallocate(h1)
 
   call merge_interfaces(2, (/1., 3./), (/2., 2./), 0.5, 1.5, H_subroundoff, h1)
-  call check_real_array(err, h1, (/0.5, 0.5, 0.5/), more="h_L /= h_R and BLD_L /= BLD_R", thr=0.)
-  call collect_error(error, err)
+  call check_real_array(error, h1, (/0.5, 0.5, 0.5/), more="h_L /= h_R and BLD_L /= BLD_R", thr=0.)
   deallocate(h1)
 
   call merge_interfaces(2, (/2., 3./), (/2., 2./), 1.0, 2.0, H_subroundoff, h1)
-  call check_real_array(err, h1, (/1., 1./), more="Left deeper than right, h_L /= h_R and BLD_L /= BLD_R", thr=0.)
-  call collect_error(error, err)
+  call check_real_array(error, h1, (/1., 1./), more="Left deeper than right, h_L /= h_R and BLD_L /= BLD_R", thr=0.)
   deallocate(h1)
 
   call merge_interfaces(2, (/4., 0./), (/2., 2./), 2.0, 2.0, H_subroundoff, h1)
-  call check_real_array(err, h1, (/2./), more="Left has zero thickness, h_L /= h_R and BLD_L = BLD_R", thr=0.)
-  call collect_error(error, err)
+  call check_real_array(error, h1, (/2./), more="Left has zero thickness, h_L /= h_R and BLD_L = BLD_R", thr=0.)
   deallocate(h1)
 
   call merge_interfaces(2, (/4., 0./), (/2., 2./), 1.0, 2.0, H_subroundoff, h1)
-  call check_real_array(err, h1, (/1., 1./), more="Left has zero thickness, h_L /= h_R and BLD_L /= BLD_R", thr=0.)
-  call collect_error(error, err)
+  call check_real_array(error, h1, (/1., 1./), more="Left has zero thickness, h_L /= h_R and BLD_L /= BLD_R", thr=0.)
   deallocate(h1)
 
   call merge_interfaces(2, (/2., 2./), (/0., 4./), 2.0, 2.0, H_subroundoff, h1)
-  call check_real_array(err, h1, (/2./), more="Right has zero thickness, h_L /= h_R and BLD_L = BLD_R", thr=0.)
-  call collect_error(error, err)
+  call check_real_array(error, h1, (/2./), more="Right has zero thickness, h_L /= h_R and BLD_L = BLD_R", thr=0.)
   deallocate(h1)
 
   call merge_interfaces(2, (/2., 2./), (/0., 4./), 1.0, 2.0, H_subroundoff, h1)
-  call check_real_array(err, h1, (/1., 1./), more="Right has zero thickness, h_L /= h_R and BLD_L /= BLD_R", thr=0.)
-  call collect_error(error, err)
+  call check_real_array(error, h1, (/1., 1./), more="Right has zero thickness, h_L /= h_R and BLD_L /= BLD_R", thr=0.)
   deallocate(h1)
 
   call merge_interfaces(3, (/2., 2., 0./), (/2., 2., 1./), 4., 4., H_subroundoff, h1)
-  call check_real_array(err, h1, (/2., 2./), more="Right deeper than left, h_L /= h_R and BLD_L = BLD_R", thr=0.)
-  call collect_error(error, err)
+  call check_real_array(error, h1, (/2., 2./), more="Right deeper than left, h_L /= h_R and BLD_L = BLD_R", thr=0.)
   deallocate(h1)
 
   call merge_interfaces(4, (/2., 2., 1., 1./), (/1., 1., .5, .5/), 3., 3., H_subroundoff, h1)
-  call check_real_array(err, h1, (/1., 1., .5, .5/), &
+  call check_real_array(error, h1, (/1., 1., .5, .5/), &
                         more="Right and left small values at bottom, h_L /= h_R and BLD_L = BLD_R", thr=0.)
-  call collect_error(error, err)
   deallocate(h1)
 end subroutine test_merge_interfaces
 
@@ -196,7 +175,6 @@ subroutine check_flux_case(hbl_L, hbl_R, h_L, h_R, phi_L, phi_R, khtr_u, F_ans, 
   type(hbd_CS),     pointer    :: CS         !< Horizontal boundary diffusion control structure
   type(error_type), allocatable, intent(inout) :: error !< All failures, if any
   ! Local variables
-  type(error_type), allocatable :: err ! The result of a single check
   real, allocatable :: dz_top(:) ! The HBD grid thicknesses from merge_interfaces [m]
   real :: F_layer(2) ! Diffusive flux within each layer at the U-point [conc m3 s-1]
   integer :: nk_hbd ! The number of layers in the HBD grid
@@ -214,8 +192,7 @@ subroutine check_flux_case(hbl_L, hbl_R, h_L, h_R, phi_L, phi_R, khtr_u, F_ans, 
 
   call fluxes_layer_method(SURFACE, 2, hbl_L, hbl_R, h_L, h_R, phi_L, phi_R, &
                            khtr_u, F_layer, 1., 1., CS%hbd_u_kmax(1,1), CS%hbd_grd_u(1,1,:), CS)
-  call check_real_array(err, F_layer, F_ans, more=label, thr=0.)
-  call collect_error(error, err)
+  call check_real_array(error, F_layer, F_ans, more=label, thr=0.)
 end subroutine check_flux_case
 
 !> Check the diffusive fluxes calculated with the layer by layer method.

@@ -16,8 +16,8 @@ use, intrinsic :: ieee_exceptions, only : ieee_invalid, ieee_overflow
 use, intrinsic :: ieee_exceptions, only : ieee_underflow, ieee_inexact
 use, intrinsic :: ieee_exceptions, only : ieee_divide_by_zero
 
-use testdrive, only : check, error_type, new_unittest, skip_test, unittest_type
-use MOM_testdrive_utils, only : check_real, collect_error
+use testdrive, only : error_type, new_unittest, skip_test, unittest_type
+use MOM_testdrive_utils, only : check, check_real
 use MOM_intrinsic_functions, only : cuberoot, exp_repro, log_repro
 use MOM_exp_repro_tests, only : collect_exp_repro_tests
 use MOM_log_repro_tests, only : collect_log_repro_tests
@@ -63,16 +63,14 @@ end function ieee_flags_supported
 !> Check that the cube of cuberoot(val) closely matches val for a set of hand-picked values.
 subroutine test_cuberoot_values(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: check_err ! The result of a single check
   real :: vals(10) ! Values to test, in arbitrary units [A]
   integer :: n
 
   vals = [1.2345678901234e9, -9.8765432109876e-21, 64.0, -0.5000000000001, 0.0, 1.0, 0.125, 0.965, &
           1.0 - epsilon(1.0), 1.0 - 0.5*epsilon(1.0)]
   do n = 1, size(vals)
-    call check_real(check_err, vals(n) - cuberoot(vals(n))**3, 0., thr=2.0e-15*abs(vals(n)), &
+    call check_real(error, vals(n) - cuberoot(vals(n))**3, 0., thr=2.0e-15*abs(vals(n)), &
                     more="val - cuberoot(val)**3 for val = "//real_string(vals(n)))
-    call collect_error(error, check_err)
   enddo
 end subroutine test_cuberoot_values
 
@@ -80,15 +78,13 @@ end subroutine test_cuberoot_values
 !! many orders of magnitude and both signs.
 subroutine test_cuberoot_sweep(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: check_err ! The result of a single check
   real :: testval  ! A test value for self-consistency testing [A]
   integer :: n
 
   testval = 1.0e-99
   do n = -160, 160
-    call check_real(check_err, testval - cuberoot(testval)**3, 0., thr=2.0e-15*abs(testval), &
+    call check_real(error, testval - cuberoot(testval)**3, 0., thr=2.0e-15*abs(testval), &
                     more="val - cuberoot(val)**3 for val = "//real_string(testval))
-    call collect_error(error, check_err)
     testval = (-2.908 * (1.414213562373 + 1.2345678901234e-5*n)) * testval
   enddo
 end subroutine test_cuberoot_sweep
@@ -108,7 +104,6 @@ end function real_string
 !! over a moderate range, within floating-point tolerance.
 subroutine test_exp_log_inverse_property(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: check_err ! The result of a single check
 
   integer, parameter :: npts = 1000
   real, parameter :: tol = 1.e-13
@@ -154,8 +149,7 @@ subroutine test_exp_log_inverse_property(error)
   print '("max rel err in log(exp(x)) vs x:", t52, ES12.5)', max_err
   print '("  at x = ", f10.6)', x_max
 
-  call check(check_err, max_err < tol, "exp_repro/log_repro inverse property test failed")
-  call collect_error(error, check_err)
+  call check(error, max_err < tol, "exp_repro/log_repro inverse property test failed")
 end subroutine test_exp_log_inverse_property
 
 

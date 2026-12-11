@@ -17,8 +17,8 @@ use MOM_EOS, only : EOS_type, EOS_manual_init, EOS_LINEAR
 use MOM_unit_scaling, only : unit_scale_type, unit_no_scaling_init, unit_scaling_end
 use MOM_variables, only : thermo_var_ptrs
 use MOM_verticalGrid, only : verticalGrid_type
-use testdrive, only : check, error_type, new_unittest, test_failed, to_string, unittest_type
-use MOM_testdrive_utils, only : check_real, check_real_array, collect_error
+use testdrive, only : error_type, new_unittest, to_string, unittest_type
+use MOM_testdrive_utils, only : check, check_real, check_real_array, fail
 use, intrinsic :: ieee_arithmetic, only : ieee_is_finite
 
 implicit none ; private
@@ -154,17 +154,17 @@ end subroutine linear_column
 
 !> Check that every element of a vector is finite and not negative.
 subroutine check_nonnegative_finite(error, x, label)
-  type(error_type), allocatable, intent(out) :: error !< Failure, if any
+  type(error_type), allocatable, intent(inout) :: error !< Failure, if any
   real,             intent(in) :: x(:)  !< The values being tested [A]
   character(len=*), intent(in) :: label !< Context added to any failure message
   integer :: n
 
   do n=1,size(x)
     if (.not.ieee_is_finite(x(n))) then
-      call test_failed(error, label//": element "//to_string(n)//" is not finite", to_string(x(n)))
+      call fail(error, label//": element "//to_string(n)//" is not finite", to_string(x(n)))
       return
     elseif (x(n) < 0.0) then
-      call test_failed(error, label//": element "//to_string(n)//" is negative", to_string(x(n)))
+      call fail(error, label//": element "//to_string(n)//" is negative", to_string(x(n)))
       return
     endif
   enddo
@@ -174,7 +174,6 @@ end subroutine check_nonnegative_finite
 !! negative and both zero at the top and bottom.
 subroutine test_project_dt0(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(verticalGrid_type) :: GV
   type(unit_scale_type), pointer :: US
   type(EOS_type) :: EOS
@@ -189,26 +188,23 @@ subroutine test_project_dt0(error)
   N2 = -1.0 ; S2 = -1.0 ; u = 0.0 ; v = 0.0 ; T = 0.0 ; Sal = 0.0
   call calculate_projected_state(kappa, u0, v0, T0, S0, 0.0, 4, dz, Idz, dbT, dbS, 0.0, u, v, T, Sal, N2, S2, GV, US)
 
-  call check_real_array(err, u, u0, more="u is unchanged for dt=0", thr=0.) ; call collect_error(error, err)
-  call check_real_array(err, v, v0, more="v is unchanged for dt=0", thr=0.) ; call collect_error(error, err)
-  call check_real_array(err, T, T0, more="T is unchanged for dt=0", thr=0.) ; call collect_error(error, err)
-  call check_real_array(err, Sal, S0, more="S is unchanged for dt=0", thr=0.) ; call collect_error(error, err)
+  call check_real_array(error, u, u0, more="u is unchanged for dt=0", thr=0.)
+  call check_real_array(error, v, v0, more="v is unchanged for dt=0", thr=0.)
+  call check_real_array(error, T, T0, more="T is unchanged for dt=0", thr=0.)
+  call check_real_array(error, Sal, S0, more="S is unchanged for dt=0", thr=0.)
   ! The shear at an interface is |du|^2 / (distance between layer centers)^2, with distances 3/2*..., i.e.
   ! the inverse distance I_dz = [2/3, 2/5, 2/7] between centers at interfaces 2, 3 and 4:
   ! S2(2) = (1+1) (2/3)^2 = 8/9, S2(3) = 4 (2/5)^2 = 16/25 and S2(4) = (1+4) (2/7)^2 = 20/49.
-  call check_real_array(err, S2, [0., 8./9., 16./25., 20./49., 0.], more="S2", thr=1.e-14)
-  call collect_error(error, err)
+  call check_real_array(error, S2, [0., 8./9., 16./25., 20./49., 0.], more="S2", thr=1.e-14)
   ! N2 = I_dz (dbuoy_dT dT + dbuoy_dS dS): at interface 2 (2/3)(2*1 + 0.5*(-0.2)) = 1.9*2/3, at interface 3
   ! the sum is 2*(-0.5) + 0.5*0.2 = -0.9 < 0, so N2 is clipped to 0, and at 4 it is (2/7)(2*1.5 + 0.5*0.2).
-  call check_real_array(err, N2, [0., 1.9*2./3., 0., 3.1*2./7., 0.], more="N2", thr=1.e-14)
-  call collect_error(error, err)
+  call check_real_array(error, N2, [0., 1.9*2./3., 0., 3.1*2./7., 0.], more="N2", thr=1.e-14)
   call unit_scaling_end(US)
 end subroutine test_project_dt0
 
 !> A uniform column is a steady state of diffusion, with no shear and no stratification.
 subroutine test_project_uniform(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(verticalGrid_type) :: GV
   type(unit_scale_type), pointer :: US
   type(EOS_type) :: EOS
@@ -222,14 +218,12 @@ subroutine test_project_uniform(error)
   u0 = 0.3 ; v0 = -0.7 ; T0 = 12. ; S0 = 34.
   call calculate_projected_state(kappa, u0, v0, T0, S0, 100.0, 5, dz, Idz, dbT, dbS, 0.0, u, v, T, Sal, N2, S2, GV, US)
   ! The no-slip bottom boundary condition only applies if kappa(nz+1) is not 0, which is not the case here.
-  call check_real_array(err, u, u0, more="uniform u", thr=1.e-14) ; call collect_error(error, err)
-  call check_real_array(err, v, v0, more="uniform v", thr=1.e-14) ; call collect_error(error, err)
-  call check_real_array(err, T, T0, more="uniform T", thr=1.e-13) ; call collect_error(error, err)
-  call check_real_array(err, Sal, S0, more="uniform S", thr=1.e-13) ; call collect_error(error, err)
-  call check_real_array(err, S2, [0., 0., 0., 0., 0., 0.], more="S2 is 0", thr=1.e-14)
-  call collect_error(error, err)
-  call check_real_array(err, N2, [0., 0., 0., 0., 0., 0.], more="N2 is 0", thr=1.e-14)
-  call collect_error(error, err)
+  call check_real_array(error, u, u0, more="uniform u", thr=1.e-14)
+  call check_real_array(error, v, v0, more="uniform v", thr=1.e-14)
+  call check_real_array(error, T, T0, more="uniform T", thr=1.e-13)
+  call check_real_array(error, Sal, S0, more="uniform S", thr=1.e-13)
+  call check_real_array(error, S2, [0., 0., 0., 0., 0., 0.], more="S2 is 0", thr=1.e-14)
+  call check_real_array(error, N2, [0., 0., 0., 0., 0., 0.], more="N2 is 0", thr=1.e-14)
   call unit_scaling_end(US)
 end subroutine test_project_uniform
 
@@ -238,7 +232,6 @@ end subroutine test_project_uniform
 !! a = dt kappa I_dz, and the thickness-weighted mean is conserved.
 subroutine test_project_two_layer(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(verticalGrid_type) :: GV
   type(unit_scale_type), pointer :: US
   type(EOS_type) :: EOS
@@ -261,19 +254,13 @@ subroutine test_project_two_layer(error)
   mean_u = w1*u0(1) + w2*u0(2) ; mean_v = w1*v0(1) + w2*v0(2)
   mean_T = w1*T0(1) + w2*T0(2) ; mean_S = w1*S0(1) + w2*S0(2)
   du = f * (u0(1) - u0(2)) ; dv = f * (v0(1) - v0(2)) ; dTe = f * (T0(1) - T0(2)) ; dSa = f * (S0(1) - S0(2))
-  call check_real_array(err, u, [mean_u + w2*du, mean_u - w1*du], more="u", thr=1.e-14)
-  call collect_error(error, err)
-  call check_real_array(err, v, [mean_v + w2*dv, mean_v - w1*dv], more="v", thr=1.e-14)
-  call collect_error(error, err)
-  call check_real_array(err, T, [mean_T + w2*dTe, mean_T - w1*dTe], more="T", thr=1.e-13)
-  call collect_error(error, err)
-  call check_real_array(err, Sal, [mean_S + w2*dSa, mean_S - w1*dSa], more="S", thr=1.e-13)
-  call collect_error(error, err)
-  call check_real(err, S2(2), ((du*du) + (dv*dv)) * Idz(2)**2, more="S2", thr=1.e-14) ; call collect_error(error, err)
-  call check_real(err, N2(2), max(0.0, Idz(2) * (dbT(2)*dTe + dbS(2)*dSa)), more="N2", thr=1.e-14)
-  call collect_error(error, err)
-  call check_real_array(err, [S2(1), S2(3), N2(1), N2(3)], [0., 0., 0., 0.], more="boundary N2 and S2", thr=0.)
-  call collect_error(error, err)
+  call check_real_array(error, u, [mean_u + w2*du, mean_u - w1*du], more="u", thr=1.e-14)
+  call check_real_array(error, v, [mean_v + w2*dv, mean_v - w1*dv], more="v", thr=1.e-14)
+  call check_real_array(error, T, [mean_T + w2*dTe, mean_T - w1*dTe], more="T", thr=1.e-13)
+  call check_real_array(error, Sal, [mean_S + w2*dSa, mean_S - w1*dSa], more="S", thr=1.e-13)
+  call check_real(error, S2(2), ((du*du) + (dv*dv)) * Idz(2)**2, more="S2", thr=1.e-14)
+  call check_real(error, N2(2), max(0.0, Idz(2) * (dbT(2)*dTe + dbS(2)*dSa)), more="N2", thr=1.e-14)
+  call check_real_array(error, [S2(1), S2(3), N2(1), N2(3)], [0., 0., 0., 0.], more="boundary N2 and S2", thr=0.)
   call unit_scaling_end(US)
 end subroutine test_project_two_layer
 
@@ -282,7 +269,6 @@ end subroutine test_project_two_layer
 !! (its matrix is an M-matrix) it cannot create new extrema in any of the fields.
 subroutine test_project_conservation(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(verticalGrid_type) :: GV
   type(unit_scale_type), pointer :: US
   type(EOS_type) :: EOS
@@ -306,15 +292,11 @@ subroutine test_project_conservation(error)
     call calculate_projected_state(kappa, u0, v0, T0, S0, 50.0, nz, dz, Idz, dbT, dbS, 0.0, u, v, T, Sal, N2, S2, &
                                    GV, US)
 
-    call check_real(err, sum(dz*T), sum(dz*T0), more="heat is conserved, pass "//to_string(pass), thr=tol)
-    call collect_error(error, err)
-    call check_real(err, sum(dz*Sal), sum(dz*S0), more="salt is conserved, pass "//to_string(pass), thr=tol)
-    call collect_error(error, err)
+    call check_real(error, sum(dz*T), sum(dz*T0), more="heat is conserved, pass "//to_string(pass), thr=tol)
+    call check_real(error, sum(dz*Sal), sum(dz*S0), more="salt is conserved, pass "//to_string(pass), thr=tol)
     if (pass == 1) then
-      call check_real(err, sum(dz*u), sum(dz*u0), more="zonal momentum is conserved", thr=tol)
-      call collect_error(error, err)
-      call check_real(err, sum(dz*v), sum(dz*v0), more="meridional momentum is conserved", thr=tol)
-      call collect_error(error, err)
+      call check_real(error, sum(dz*u), sum(dz*u0), more="zonal momentum is conserved", thr=tol)
+      call check_real(error, sum(dz*v), sum(dz*v0), more="meridional momentum is conserved", thr=tol)
     endif
     call check_bounded(error, T, minval(T0), maxval(T0), "T extrema, pass "//to_string(pass))
     call check_bounded(error, Sal, minval(S0), maxval(S0), "S extrema, pass "//to_string(pass))
@@ -337,23 +319,19 @@ subroutine check_bounded(error, x, lo, hi, label)
   real,             intent(in) :: lo    !< The lower bound [A]
   real,             intent(in) :: hi    !< The upper bound [A]
   character(len=*), intent(in) :: label !< Context added to any failure message
-  type(error_type), allocatable :: err ! The result of a single check
   real :: slack ! Allowed round-off excursion [A]
 
   slack = 1.0e-13 * max(abs(lo), abs(hi), 1.0)
-  call check_real(err, minval(x), max(minval(x), lo - slack), more=label//": minimum "//to_string(minval(x))// &
+  call check_real(error, minval(x), max(minval(x), lo - slack), more=label//": minimum "//to_string(minval(x))// &
                   " is below "//to_string(lo), thr=0.)
-  call collect_error(error, err)
-  call check_real(err, maxval(x), min(maxval(x), hi + slack), more=label//": maximum "//to_string(maxval(x))// &
+  call check_real(error, maxval(x), min(maxval(x), hi + slack), more=label//": maximum "//to_string(maxval(x))// &
                   " is above "//to_string(hi), thr=0.)
-  call collect_error(error, err)
 end subroutine check_bounded
 
 !> With an enormous diffusivity the whole column is homogenized to its thickness-weighted mean, so that
 !! the shear and stratification vanish.
 subroutine test_project_homogenize(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(verticalGrid_type) :: GV
   type(unit_scale_type), pointer :: US
   type(EOS_type) :: EOS
@@ -372,16 +350,12 @@ subroutine test_project_homogenize(error)
   kappa(:) = 1.0e8 ; kappa(1) = 0.0 ; kappa(nz+1) = 0.0
   call calculate_projected_state(kappa, u0, v0, T0, S0, 1.0, nz, dz, Idz, dbT, dbS, 0.0, u, v, T, Sal, N2, S2, GV, US)
   ! The differences remain of order dz/(dt kappa I_dz) ~ 1e-8 relative, so 1e-6 is a conservative tolerance.
-  call check_real_array(err, u, [(sum(dz*u0)/sum(dz), k=1,nz)], more="u is the column mean", thr=1.e-6)
-  call collect_error(error, err)
-  call check_real_array(err, v, [(sum(dz*v0)/sum(dz), k=1,nz)], more="v is the column mean", thr=1.e-6)
-  call collect_error(error, err)
-  call check_real_array(err, T, [(sum(dz*T0)/sum(dz), k=1,nz)], more="T is the column mean", thr=1.e-6)
-  call collect_error(error, err)
-  call check_real_array(err, Sal, [(sum(dz*S0)/sum(dz), k=1,nz)], more="S is the column mean", thr=1.e-6)
-  call collect_error(error, err)
-  call check_real_array(err, S2, [(0.0, k=1,nz+1)], more="S2 vanishes", thr=1.e-9) ; call collect_error(error, err)
-  call check_real_array(err, N2, [(0.0, k=1,nz+1)], more="N2 vanishes", thr=1.e-8) ; call collect_error(error, err)
+  call check_real_array(error, u, [(sum(dz*u0)/sum(dz), k=1,nz)], more="u is the column mean", thr=1.e-6)
+  call check_real_array(error, v, [(sum(dz*v0)/sum(dz), k=1,nz)], more="v is the column mean", thr=1.e-6)
+  call check_real_array(error, T, [(sum(dz*T0)/sum(dz), k=1,nz)], more="T is the column mean", thr=1.e-6)
+  call check_real_array(error, Sal, [(sum(dz*S0)/sum(dz), k=1,nz)], more="S is the column mean", thr=1.e-6)
+  call check_real_array(error, S2, [(0.0, k=1,nz+1)], more="S2 vanishes", thr=1.e-9)
+  call check_real_array(error, N2, [(0.0, k=1,nz+1)], more="N2 vanishes", thr=1.e-8)
   call unit_scaling_end(US)
 end subroutine test_project_homogenize
 
@@ -389,7 +363,6 @@ end subroutine test_project_homogenize
 !! mixed layers as the full-column calculation, and layers outside the range are not touched.
 subroutine test_project_range(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(verticalGrid_type) :: GV
   type(unit_scale_type), pointer :: US
   type(EOS_type) :: EOS
@@ -415,22 +388,19 @@ subroutine test_project_range(error)
   ur = u0 ; vr = v0 ; Tr = T0 ; Sr = S0 ; N2r = 0. ; S2r = 0.
   call calculate_projected_state(kappa, u0, v0, T0, S0, 30.0, nz, dz, Idz, dbT, dbS, 0.0, ur, vr, Tr, Sr, N2r, S2r, &
                                  GV, US, ks_int=4, ke_int=6)
-  call check_real_array(err, ur, u, more="u restricted to a range", thr=1.e-14) ; call collect_error(error, err)
-  call check_real_array(err, vr, v, more="v restricted to a range", thr=1.e-14) ; call collect_error(error, err)
-  call check_real_array(err, Tr, T, more="T restricted to a range", thr=1.e-13) ; call collect_error(error, err)
-  call check_real_array(err, Sr, Sal, more="S restricted to a range", thr=1.e-13) ; call collect_error(error, err)
+  call check_real_array(error, ur, u, more="u restricted to a range", thr=1.e-14)
+  call check_real_array(error, vr, v, more="v restricted to a range", thr=1.e-14)
+  call check_real_array(error, Tr, T, more="T restricted to a range", thr=1.e-13)
+  call check_real_array(error, Sr, Sal, more="S restricted to a range", thr=1.e-13)
   ! Interfaces 3 to 7 border the layers that were worked on.
-  call check_real_array(err, S2r(3:7), S2(3:7), more="S2 restricted to a range", thr=1.e-14)
-  call collect_error(error, err)
-  call check_real_array(err, N2r(3:7), N2(3:7), more="N2 restricted to a range", thr=1.e-14)
-  call collect_error(error, err)
+  call check_real_array(error, S2r(3:7), S2(3:7), more="S2 restricted to a range", thr=1.e-14)
+  call check_real_array(error, N2r(3:7), N2(3:7), more="N2 restricted to a range", thr=1.e-14)
   call unit_scaling_end(US)
 end subroutine test_project_range
 
 !> Velocity components smaller in magnitude than the underflow threshold are set to 0.
 subroutine test_project_underflow(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(verticalGrid_type) :: GV
   type(unit_scale_type), pointer :: US
   type(EOS_type) :: EOS
@@ -441,16 +411,13 @@ subroutine test_project_underflow(error)
   dz = 1.0 ; Idz = [2., 1., 1., 2.] ; kappa = [0., 0.0, 0.0, 0.] ; dbT = 1.0 ; dbS = 0.0
   u0 = [0.01, -0.02, 0.5] ; v0 = [-0.5, 0.04, 0.06] ; T0 = 10. ; S0 = 35.
   call calculate_projected_state(kappa, u0, v0, T0, S0, 0.0, 3, dz, Idz, dbT, dbS, 0.05, u, v, T, Sal, N2, S2, GV, US)
-  call check_real_array(err, u, [0., 0., 0.5], more="u below the threshold is 0", thr=0.)
-  call collect_error(error, err)
-  call check_real_array(err, v, [-0.5, 0., 0.06], more="v below the threshold is 0", thr=0.)
-  call collect_error(error, err)
+  call check_real_array(error, u, [0., 0., 0.5], more="u below the threshold is 0", thr=0.)
+  call check_real_array(error, v, [-0.5, 0., 0.06], more="v below the threshold is 0", thr=0.)
   ! With a nonzero kappa and dt, the same threshold applies to the result.
   kappa = [0., 1.0e-3, 1.0e-3, 0.]
   u0 = [0.01, 0.01, 0.01]
   call calculate_projected_state(kappa, u0, v0, T0, S0, 1.0, 3, dz, Idz, dbT, dbS, 0.05, u, v, T, Sal, N2, S2, GV, US)
-  call check_real_array(err, u, [0., 0., 0.], more="u below the threshold after mixing is 0", thr=0.)
-  call collect_error(error, err)
+  call check_real_array(error, u, [0., 0., 0.], more="u below the threshold after mixing is 0", thr=0.)
   call unit_scaling_end(US)
 end subroutine test_project_underflow
 
@@ -485,7 +452,6 @@ end subroutine set_up_fkt_grid
 !! diffusivity-to-TKE ratio, and the TKE is the minimum value, max(TKE_bg, 1e-20 m2 s-2).
 subroutine test_fkt_no_source(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(verticalGrid_type) :: GV
   type(unit_scale_type), pointer :: US
   type(EOS_type) :: EOS
@@ -505,16 +471,11 @@ subroutine test_fkt_no_source(error)
     call find_kappa_tke(N2, S2, kappa_in, Idz, h_Int, dz_Int, dz_h_Int, I_L2, f2_test, nz, CS, GV, US, K_Q, tke, &
                         kappa, &
                         ksrc, lsrc)
-    call check_real_array(err, kappa, [(0.0, K=1,nz+1)], more="kappa is 0, pass "//to_string(pass), thr=0.)
-    call collect_error(error, err)
-    call check_real_array(err, K_Q, [(0.0, K=1,nz+1)], more="K_Q is 0, pass "//to_string(pass), thr=0.)
-    call collect_error(error, err)
-    call check_real_array(err, ksrc, [(0.0, K=1,nz+1)], more="kappa_src is 0, pass "//to_string(pass), thr=0.)
-    call collect_error(error, err)
-    call check_real_array(err, lsrc, [(0.0, K=1,nz+1)], more="local_src is 0, pass "//to_string(pass), thr=0.)
-    call collect_error(error, err)
-    call check_real_array(err, tke, [(1.0e-20, K=1,nz+1)], more="TKE is the minimum, pass "//to_string(pass), thr=0.)
-    call collect_error(error, err)
+    call check_real_array(error, kappa, [(0.0, K=1,nz+1)], more="kappa is 0, pass "//to_string(pass), thr=0.)
+    call check_real_array(error, K_Q, [(0.0, K=1,nz+1)], more="K_Q is 0, pass "//to_string(pass), thr=0.)
+    call check_real_array(error, ksrc, [(0.0, K=1,nz+1)], more="kappa_src is 0, pass "//to_string(pass), thr=0.)
+    call check_real_array(error, lsrc, [(0.0, K=1,nz+1)], more="local_src is 0, pass "//to_string(pass), thr=0.)
+    call check_real_array(error, tke, [(1.0e-20, K=1,nz+1)], more="TKE is the minimum, pass "//to_string(pass), thr=0.)
   enddo
   deallocate(CS) ; call unit_scaling_end(US)
 end subroutine test_fkt_no_source
@@ -523,7 +484,6 @@ end subroutine test_fkt_no_source
 !! 2 rate S at Ri = 0, vanishes at Ri = Ri_crit and is exactly 0 for Ri >= Ri_crit and at the boundaries.
 subroutine test_fkt_source_formula(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(verticalGrid_type) :: GV
   type(unit_scale_type), pointer :: US
   type(EOS_type) :: EOS
@@ -546,14 +506,12 @@ subroutine test_fkt_source_formula(error)
                       ksrc, lsrc)
   s0 = 2.0 * 0.089 * 1.0e-2 ! 2 Shearmix_rate sqrt(S2) with sqrt(S2) = 1e-2 s-1.
   ! At Ri = Ri_crit/2: (Ri_crit - Ri_crit/2) / (Ri_crit + FRi_curvature Ri_crit/2) = 0.5 / (1 - 0.485).
-  call check_real_array(err, ksrc, [0., s0, s0*(0.5/(1.0 - 0.485)), 0., 0., s0, 0.], &
+  call check_real_array(error, ksrc, [0., s0, s0*(0.5/(1.0 - 0.485)), 0., 0., s0, 0.], &
                         more="kappa_src as a function of Ri", thr=1.e-16)
-  call collect_error(error, err)
   ! The sum of the local sources contains kappa_src and background-diffusion and diffusive terms that
   ! cannot be negative, so the local source is at least the kappa source.
-  call check_real(err, minval(lsrc(2:nz) - ksrc(2:nz)), max(0.0, minval(lsrc(2:nz) - ksrc(2:nz))), &
+  call check_real(error, minval(lsrc(2:nz) - ksrc(2:nz)), max(0.0, minval(lsrc(2:nz) - ksrc(2:nz))), &
                   more="local_src >= kappa_src", thr=0.0)
-  call collect_error(error, err)
   deallocate(CS) ; call unit_scaling_end(US)
 end subroutine test_fkt_source_formula
 
@@ -586,7 +544,6 @@ end subroutine solve_fkt
 !! interfaces, none at the boundaries, TKE above its floor and a consistent diffusivity-to-TKE ratio.
 subroutine test_fkt_sheared(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(verticalGrid_type) :: GV
   type(unit_scale_type), pointer :: US
   type(EOS_type) :: EOS
@@ -599,23 +556,20 @@ subroutine test_fkt_sheared(error)
   allocate(CS) ; call set_default_CS(CS)
   K_Q = 0.0
   call solve_fkt(CS, GV, US, nz, 4.0, 1.0e-4, 1.0e-6, K_Q, tke, kappa, ksrc, lsrc)
-  call check_real(err, kappa(1), 0.0, more="no diffusivity at the surface", thr=0.) ; call collect_error(error, err)
-  call check_real(err, kappa(nz+1), 0.0, more="no diffusivity at the bottom", thr=0.) ; call collect_error(error, err)
-  call check_nonnegative_finite(err, kappa, "kappa") ; call collect_error(error, err)
-  call check_nonnegative_finite(err, tke, "tke") ; call collect_error(error, err)
-  call check_nonnegative_finite(err, K_Q, "K_Q") ; call collect_error(error, err)
+  call check_real(error, kappa(1), 0.0, more="no diffusivity at the surface", thr=0.)
+  call check_real(error, kappa(nz+1), 0.0, more="no diffusivity at the bottom", thr=0.)
+  call check_nonnegative_finite(error, kappa, "kappa")
+  call check_nonnegative_finite(error, tke, "tke")
+  call check_nonnegative_finite(error, K_Q, "K_Q")
   do K=2,nz
-    call check(err, kappa(K) > 0.0, more="kappa("//to_string(K)//") is positive at Ri = 0.01, got "// &
+    call check(error, kappa(K) > 0.0, more="kappa("//to_string(K)//") is positive at Ri = 0.01, got "// &
                to_string(kappa(K)))
-    call collect_error(error, err)
     ! K_Q is the diffusivity divided by TKE where there is mixing.
-    call check_real(err, K_Q(K), kappa(K) / tke(K), more="K_Q = kappa / tke at "//to_string(K), &
+    call check_real(error, K_Q(K), kappa(K) / tke(K), more="K_Q = kappa / tke at "//to_string(K), &
                     thr=1.e-10 * (kappa(K) / tke(K)), rel=.false.)
-    call collect_error(error, err)
   enddo
   do K=1,nz+1
-    call check(err, tke(K) >= 1.0e-20, more="TKE at "//to_string(K)//" is at least the floor of 1e-20")
-    call collect_error(error, err)
+    call check(error, tke(K) >= 1.0e-20, more="TKE at "//to_string(K)//" is at least the floor of 1e-20")
   enddo
   deallocate(CS) ; call unit_scaling_end(US)
 end subroutine test_fkt_sheared
@@ -625,7 +579,6 @@ end subroutine test_fkt_sheared
 !! converged solution.
 subroutine test_fkt_fixed_point(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(verticalGrid_type) :: GV
   type(unit_scale_type), pointer :: US
   type(EOS_type) :: EOS
@@ -643,16 +596,14 @@ subroutine test_fkt_fixed_point(error)
   K_Q2 = K_Q
   call solve_fkt(CS, GV, US, nz, 4.0, 1.0e-4, 1.0e-6, K_Q2, tke2, kappa2, ksrc, lsrc, kappa_in=kappa)
   dev_restart = maxval(abs(kappa2(2:nz) - kappa(2:nz)) / kappa(2:nz))
-  call check_real(err, dev_restart, 0.0, more="restarting from the solution changes kappa by at most kappa_tol_err", &
+  call check_real(error, dev_restart, 0.0, more="restarting from the solution changes kappa by at most kappa_tol_err", &
                   thr=CS%kappa_tol_err)
-  call collect_error(error, err)
 
   CS%kappa_tol_err = 1.0e-8 ; K_Q3 = 0.0
   call solve_fkt(CS, GV, US, nz, 4.0, 1.0e-4, 1.0e-6, K_Q3, tke3, kappa3, ksrc, lsrc)
   dev_tight = maxval(abs(kappa(2:nz) - kappa3(2:nz)) / kappa3(2:nz))
-  call check_real(err, dev_tight, 0.0, more="the default solution is close to the converged one", &
+  call check_real(error, dev_tight, 0.0, more="the default solution is close to the converged one", &
                   thr=0.02)
-  call collect_error(error, err)
   deallocate(CS) ; call unit_scaling_end(US)
 end subroutine test_fkt_fixed_point
 
@@ -662,7 +613,6 @@ end subroutine test_fkt_fixed_point
 !! flag is used.  The solver is run with a tight tolerance so that the Newton's method iteration is used.
 subroutine test_fkt_iter_bug(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(verticalGrid_type) :: GV
   type(unit_scale_type), pointer :: US
   type(EOS_type) :: EOS
@@ -683,8 +633,7 @@ subroutine test_fkt_iter_bug(error)
     CS%dKdQ_iteration_bug = .true. ; K_Q = 0.0
     call solve_fkt(CS, GV, US, nz, dz_set(n), 1.0e-4, 1.0e-6, K_Q, tke, kappa_bug, ksrc, lsrc)
     dev = maxval(abs(kappa_fix(2:nz) - kappa_bug(2:nz)) / kappa_fix(2:nz))
-    call check_real(err, dev, 0.0, more="difference of the bug flag for dz = "//to_string(dz_set(n)), thr=1.0e-4)
-    call collect_error(error, err)
+    call check_real(error, dev, 0.0, more="difference of the bug flag for dz = "//to_string(dz_set(n)), thr=1.0e-4)
   enddo
   deallocate(CS) ; call unit_scaling_end(US)
 end subroutine test_fkt_iter_bug
@@ -693,7 +642,6 @@ end subroutine test_fkt_iter_bug
 !! With u = v = 0 the initial shear is exactly zero.
 subroutine test_column_no_shear(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(Kappa_shear_CS), pointer :: CS
   integer, parameter :: nz = 10 ! The number of layers
   real :: h(nz), u(nz), v(nz), T(nz), S(nz) ! The column [various]
@@ -703,22 +651,17 @@ subroutine test_column_no_shear(error)
   allocate(CS) ; call set_default_CS(CS)
   call linear_column(nz, 4.0, 0.0, 1.0e-4, h, u, v, T, S)
   call solve_column(nz, h, u, v, T, S, 900.0, CS, kappa_avg, tke_avg, tke, N2_init, S2_init, N2_mean, S2_mean)
-  call check_real_array(err, kappa_avg, [(0.0, K=1,nz+1)], more="no diffusivity", thr=0.)
-  call collect_error(error, err)
-  call check_real_array(err, S2_init, [(0.0, K=1,nz+1)], more="no initial shear", thr=0.)
-  call collect_error(error, err)
+  call check_real_array(error, kappa_avg, [(0.0, K=1,nz+1)], more="no diffusivity", thr=0.)
+  call check_real_array(error, S2_init, [(0.0, K=1,nz+1)], more="no initial shear", thr=0.)
   ! The TKE is the floor, 1e-20 m2 s-2.  This is zero for any practical purpose.
-  call check_real_array(err, tke_avg, [(1.0e-20, K=1,nz+1)], more="TKE is at its floor", thr=1.e-30)
-  call collect_error(error, err)
+  call check_real_array(error, tke_avg, [(1.0e-20, K=1,nz+1)], more="TKE is at its floor", thr=1.e-30)
 
   ! Uniform velocity in a stably stratified column has no shear except for the no-slip bottom boundary
   ! layer, which is weak.
   u = 0.3 ; v = -0.2
   call solve_column(nz, h, u, v, T, S, 900.0, CS, kappa_avg, tke_avg, tke, N2_init, S2_init, N2_mean, S2_mean)
-  call check_real_array(err, kappa_avg, [(0.0, K=1,nz+1)], more="no diffusivity with uniform flow", thr=0.)
-  call collect_error(error, err)
-  call check_real_array(err, S2_init(1:nz), [(0.0, K=1,nz)], more="negligible shear with uniform flow", thr=1.e-9)
-  call collect_error(error, err)
+  call check_real_array(error, kappa_avg, [(0.0, K=1,nz+1)], more="no diffusivity with uniform flow", thr=0.)
+  call check_real_array(error, S2_init(1:nz), [(0.0, K=1,nz)], more="negligible shear with uniform flow", thr=1.e-9)
   deallocate(CS)
 end subroutine test_column_no_shear
 
@@ -726,7 +669,6 @@ end subroutine test_column_no_shear
 !! temperature profile has an N2 of N2 at every interior interface and 0 at the top and bottom.
 subroutine test_column_initial_n2_s2(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(Kappa_shear_CS), pointer :: CS
   integer, parameter :: nz = 10 ! The number of layers
   real :: h(nz), u(nz), v(nz), T(nz), S(nz) ! The column [various]
@@ -740,24 +682,20 @@ subroutine test_column_initial_n2_s2(error)
 
   CS%kappa_0 = 0.0 ; CS%kappa_trunc = 0.0
   call solve_column(nz, h, u, v, T, S, 900.0, CS, kappa_avg, tke_avg, tke, N2_init, S2_init, N2_mean, S2_mean)
-  call check_real_array(err, S2_init, [0., (shear**2, K=2,nz), 0.], more="S2 of a linear profile, no background", &
+  call check_real_array(error, S2_init, [0., (shear**2, K=2,nz), 0.], more="S2 of a linear profile, no background", &
                         thr=1.e-14)
-  call collect_error(error, err)
-  call check_real_array(err, N2_init, [0., (N2, K=2,nz), 0.], more="N2 of a linear profile, no background", &
+  call check_real_array(error, N2_init, [0., (N2, K=2,nz), 0.], more="N2 of a linear profile, no background", &
                         thr=1.e-14)
-  call collect_error(error, err)
 
   ! With the background diffusivity the profiles are changed by diffusion only close to the boundaries,
   ! where the profile is not a steady solution: the fractional change in the layer next to the boundary is
   ! of order kappa_0 dt / dz^2 ~ 6e-6, and in the next layer it is the square of that.
   CS%kappa_0 = 1.0e-7 ; CS%kappa_trunc = 1.0e-9
   call solve_column(nz, h, u, v, T, S, 900.0, CS, kappa_avg, tke_avg, tke, N2_init, S2_init, N2_mean, S2_mean)
-  call check_real_array(err, S2_init(4:nz-2), [(shear**2, K=4,nz-2)], more="S2 of a linear profile, interior", &
+  call check_real_array(error, S2_init(4:nz-2), [(shear**2, K=4,nz-2)], more="S2 of a linear profile, interior", &
                         thr=1.e-9*shear**2)
-  call collect_error(error, err)
-  call check_real_array(err, N2_init(4:nz-2), [(N2, K=4,nz-2)], more="N2 of a linear profile, interior", &
+  call check_real_array(error, N2_init(4:nz-2), [(N2, K=4,nz-2)], more="N2 of a linear profile, interior", &
                         thr=1.e-9*N2)
-  call collect_error(error, err)
   deallocate(CS)
 end subroutine test_column_initial_n2_s2
 
@@ -765,7 +703,6 @@ end subroutine test_column_initial_n2_s2
 !! there is none.
 subroutine test_column_ri_regimes(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(Kappa_shear_CS), pointer :: CS
   integer, parameter :: nz = 10 ! The number of layers
   real :: h(nz), u(nz), v(nz), T(nz), S(nz) ! The column [various]
@@ -781,13 +718,12 @@ subroutine test_column_ri_regimes(error)
   do n=1,3
     call linear_column(nz, 4.0, shear, Ri_set(n)*S2, h, u, v, T, S)
     call solve_column(nz, h, u, v, T, S, 900.0, CS, kappa_avg, tke_avg, tke, N2_init, S2_init, N2_mean, S2_mean)
-    call check_real(err, kappa_avg(1), 0.0, more="no surface diffusivity", thr=0.) ; call collect_error(error, err)
-    call check_real(err, kappa_avg(nz+1), 0.0, more="no bottom diffusivity", thr=0.) ; call collect_error(error, err)
-    call check_nonnegative_finite(err, kappa_avg, "kappa, Ri="//to_string(Ri_set(n))) ; call collect_error(error, err)
+    call check_real(error, kappa_avg(1), 0.0, more="no surface diffusivity", thr=0.)
+    call check_real(error, kappa_avg(nz+1), 0.0, more="no bottom diffusivity", thr=0.)
+    call check_nonnegative_finite(error, kappa_avg, "kappa, Ri="//to_string(Ri_set(n)))
     do K=2,nz
-      call check(err, kappa_avg(K) > 0.0, more="kappa("//to_string(K)//") is positive for Ri = "// &
+      call check(error, kappa_avg(K) > 0.0, more="kappa("//to_string(K)//") is positive for Ri = "// &
                  to_string(Ri_set(n))//", got "//to_string(kappa_avg(K)))
-      call collect_error(error, err)
     enddo
   enddo
 
@@ -796,8 +732,7 @@ subroutine test_column_ri_regimes(error)
   do n=1,3
     call linear_column(nz, 4.0, shear, Ri_set(n)*S2, h, u, v, T, S)
     call solve_column(nz, h, u, v, T, S, 900.0, CS, kappa_avg, tke_avg, tke, N2_init, S2_init, N2_mean, S2_mean)
-    call check_real_array(err, kappa_avg, [(0.0, K=1,nz+1)], more="no mixing for Ri = "//to_string(Ri_set(n)), thr=0.)
-    call collect_error(error, err)
+    call check_real_array(error, kappa_avg, [(0.0, K=1,nz+1)], more="no mixing for Ri = "//to_string(Ri_set(n)), thr=0.)
   enddo
   deallocate(CS)
 end subroutine test_column_ri_regimes
@@ -806,7 +741,6 @@ end subroutine test_column_ri_regimes
 !! the column maximum diffusivity (or the column integral of it).
 subroutine test_column_monotone(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(Kappa_shear_CS), pointer :: CS
   integer, parameter :: nz = 10 ! The number of layers
   integer, parameter :: ns = 5 ! The number of cases in each sweep
@@ -830,18 +764,14 @@ subroutine test_column_monotone(error)
       kmax(n) = maxval(kappa_avg) ; ksum(n) = sum(kappa_avg)
     enddo
     do n=2,ns
-      call check(err, kmax(n) >= kmax(n-1), more="max kappa does not decrease along sweep "//to_string(sweep)// &
+      call check(error, kmax(n) >= kmax(n-1), more="max kappa does not decrease along sweep "//to_string(sweep)// &
                  ", case "//to_string(n)//": "//to_string(kmax(n-1))//" then "//to_string(kmax(n)))
-      call collect_error(error, err)
-      call check(err, ksum(n) >= ksum(n-1), more="summed kappa does not decrease along sweep "//to_string(sweep)// &
+      call check(error, ksum(n) >= ksum(n-1), more="summed kappa does not decrease along sweep "//to_string(sweep)// &
                  ", case "//to_string(n)//": "//to_string(ksum(n-1))//" then "//to_string(ksum(n)))
-      call collect_error(error, err)
     enddo
     ! The two ends differ: the weakest forcing does not mix and the strongest does.
-    call check(err, kmax(1) == 0.0, more="the weakest forcing of sweep "//to_string(sweep)//" does not mix")
-    call collect_error(error, err)
-    call check(err, kmax(ns) > 0.0, more="the strongest forcing of sweep "//to_string(sweep)//" mixes")
-    call collect_error(error, err)
+    call check(error, kmax(1) == 0.0, more="the weakest forcing of sweep "//to_string(sweep)//" does not mix")
+    call check(error, kmax(ns) > 0.0, more="the strongest forcing of sweep "//to_string(sweep)//" mixes")
   enddo
   deallocate(CS)
 end subroutine test_column_monotone
@@ -850,7 +780,6 @@ end subroutine test_column_monotone
 !! velocity, or swapping its components, leaves it unchanged.
 subroutine test_column_velocity_sign(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(Kappa_shear_CS), pointer :: CS
   integer, parameter :: nz = 10 ! The number of layers
   real :: h(nz), u(nz), v(nz), T(nz), S(nz) ! The column [various]
@@ -864,15 +793,14 @@ subroutine test_column_velocity_sign(error)
   do k=1,nz ; v(k) = 0.01*sin(1.7*real(k)) ; u(k) = u(k) + 0.03*cos(0.6*real(k)) ; enddo
   call solve_column(nz, h, u, v, T, S, 900.0, CS, ka, ta, t0, n2i, s2i, n2m, s2m)
   thr = 1.0e-12 * maxval(ka)
-  call check(err, maxval(ka) > 0.0, more="the reference case mixes") ; call collect_error(error, err)
+  call check(error, maxval(ka) > 0.0, more="the reference case mixes")
 
   call solve_column(nz, h, -u, -v, T, S, 900.0, CS, kb, tb, tkb, n2ib, s2ib, n2mb, s2mb)
-  call check_real_array(err, kb, ka, more="kappa with reversed velocity", thr=thr) ; call collect_error(error, err)
-  call check_real_array(err, tb, ta, more="TKE with reversed velocity", thr=1.e-12*maxval(ta))
-  call collect_error(error, err)
+  call check_real_array(error, kb, ka, more="kappa with reversed velocity", thr=thr)
+  call check_real_array(error, tb, ta, more="TKE with reversed velocity", thr=1.e-12*maxval(ta))
 
   call solve_column(nz, h, v, u, T, S, 900.0, CS, kb, tb, tkb, n2ib, s2ib, n2mb, s2mb)
-  call check_real_array(err, kb, ka, more="kappa with swapped components", thr=thr) ; call collect_error(error, err)
+  call check_real_array(error, kb, ka, more="kappa with swapped components", thr=thr)
   deallocate(CS)
 end subroutine test_column_velocity_sign
 
@@ -881,7 +809,6 @@ end subroutine test_column_velocity_sign
 !! diffusivity is unchanged.
 subroutine test_column_galilean(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(Kappa_shear_CS), pointer :: CS
   integer, parameter :: nz = 10 ! The number of layers
   real :: h(nz), u(nz), v(nz), T(nz), S(nz) ! The column [various]
@@ -894,13 +821,11 @@ subroutine test_column_galilean(error)
   call linear_column(nz, 4.0, 0.02, 4.0e-6, h, u, v, T, S)
   do k=1,nz ; v(k) = 0.01*sin(1.7*real(k)) ; enddo
   call solve_column(nz, h, u, v, T, S, 900.0, CS, ka, ta, t0, n2i, s2i, n2m, s2m)
-  call check(err, maxval(ka) > 0.0, more="the reference case mixes") ; call collect_error(error, err)
+  call check(error, maxval(ka) > 0.0, more="the reference case mixes")
   call solve_column(nz, h, u + 2.5, v - 0.7, T, S, 900.0, CS, kb, tb, tkb, n2ib, s2ib, n2mb, s2mb)
   ! The velocities lose about 1e-16 * 2.5 to round-off, which is a relative change of 1e-14 in the shear.
-  call check_real_array(err, kb, ka, more="kappa with added mean velocity", thr=1.e-9*maxval(ka))
-  call collect_error(error, err)
-  call check_real_array(err, tb, ta, more="TKE with added mean velocity", thr=1.e-9*maxval(ta))
-  call collect_error(error, err)
+  call check_real_array(error, kb, ka, more="kappa with added mean velocity", thr=1.e-9*maxval(ka))
+  call check_real_array(error, tb, ta, more="TKE with added mean velocity", thr=1.e-9*maxval(ta))
   deallocate(CS)
 end subroutine test_column_galilean
 
@@ -908,7 +833,6 @@ end subroutine test_column_galilean
 !! remains stable, gives the mirrored diffusivity.
 subroutine test_column_flip(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(Kappa_shear_CS), pointer :: CS
   integer, parameter :: nz = 10 ! The number of layers
   real :: h(nz), u(nz), v(nz), T(nz), S(nz) ! The column [various]
@@ -923,16 +847,13 @@ subroutine test_column_flip(error)
     T(k) = 20. - 0.5*real(k) - 0.3*sin(1.1*real(k))**2 ; S(k) = 35.0
   enddo
   call solve_column(nz, h, u, v, T, S, 900.0, CS, ka, ta, t0, n2i, s2i, n2m, s2m)
-  call check(err, maxval(ka) > 0.0, more="the reference case mixes") ; call collect_error(error, err)
+  call check(error, maxval(ka) > 0.0, more="the reference case mixes")
   ! The mirror image has T' = -T, which keeps the stratification stable as it is turned upside down.
   call solve_column(nz, h(nz:1:-1), u(nz:1:-1), v(nz:1:-1), -T(nz:1:-1), S, 900.0, CS, kb, tb, tkb, n2ib, s2ib, &
                     n2mb, s2mb)
-  call check_real_array(err, n2ib, n2i(nz+1:1:-1), more="the initial N2 is mirrored", thr=1.e-12*maxval(n2i))
-  call collect_error(error, err)
-  call check_real_array(err, s2ib, s2i(nz+1:1:-1), more="the initial S2 is mirrored", thr=1.e-12*maxval(s2i))
-  call collect_error(error, err)
-  call check_real_array(err, kb, ka(nz+1:1:-1), more="kappa is mirrored", thr=1.e-9*maxval(ka))
-  call collect_error(error, err)
+  call check_real_array(error, n2ib, n2i(nz+1:1:-1), more="the initial N2 is mirrored", thr=1.e-12*maxval(n2i))
+  call check_real_array(error, s2ib, s2i(nz+1:1:-1), more="the initial S2 is mirrored", thr=1.e-12*maxval(s2i))
+  call check_real_array(error, kb, ka(nz+1:1:-1), more="kappa is mirrored", thr=1.e-9*maxval(ka))
   deallocate(CS)
 end subroutine test_column_flip
 
@@ -940,7 +861,6 @@ end subroutine test_column_flip
 !! diffusivities, TKE, N2 and S2 are not negative.
 subroutine test_column_finite(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(Kappa_shear_CS), pointer :: CS
   integer, parameter :: nz = 8 ! The number of layers
   real :: h(nz), u(nz), v(nz), T(nz), S(nz) ! The column [various]
@@ -957,13 +877,13 @@ subroutine test_column_finite(error)
     call solve_column(nz, h, u, v, T, S, dt_set(m), CS, ka, ta, tk, n2i, s2i, n2m, s2m)
     label = "shear "//to_string(shear_set(i))//", N2 "//to_string(N2_set(j))//", dz "//to_string(dz_set(k))// &
             ", dt "//to_string(dt_set(m))
-    call check_nonnegative_finite(err, ka, "kappa_avg, "//trim(label)) ; call collect_error(error, err)
-    call check_nonnegative_finite(err, ta, "tke_avg, "//trim(label)) ; call collect_error(error, err)
-    call check_nonnegative_finite(err, tk, "tke, "//trim(label)) ; call collect_error(error, err)
-    call check_nonnegative_finite(err, n2i, "N2_init, "//trim(label)) ; call collect_error(error, err)
-    call check_nonnegative_finite(err, s2i, "S2_init, "//trim(label)) ; call collect_error(error, err)
-    call check_nonnegative_finite(err, n2m, "N2_mean, "//trim(label)) ; call collect_error(error, err)
-    call check_nonnegative_finite(err, s2m, "S2_mean, "//trim(label)) ; call collect_error(error, err)
+    call check_nonnegative_finite(error, ka, "kappa_avg, "//trim(label))
+    call check_nonnegative_finite(error, ta, "tke_avg, "//trim(label))
+    call check_nonnegative_finite(error, tk, "tke, "//trim(label))
+    call check_nonnegative_finite(error, n2i, "N2_init, "//trim(label))
+    call check_nonnegative_finite(error, s2i, "S2_init, "//trim(label))
+    call check_nonnegative_finite(error, n2m, "N2_mean, "//trim(label))
+    call check_nonnegative_finite(error, s2m, "S2_mean, "//trim(label))
   enddo ; enddo ; enddo ; enddo
   deallocate(CS)
 end subroutine test_column_finite
@@ -971,7 +891,6 @@ end subroutine test_column_finite
 !> Very thin layers, such as those left when a layer collapses, do not produce NaNs or negative values.
 subroutine test_column_thin_layers(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(Kappa_shear_CS), pointer :: CS
   integer, parameter :: nz = 8 ! The number of layers
   real :: h(nz), u(nz), v(nz), T(nz), S(nz) ! The column [various]
@@ -985,13 +904,10 @@ subroutine test_column_thin_layers(error)
     call linear_column(nz, 4.0, 0.02, 4.0e-6, h, u, v, T, S)
     h(4) = thin(n) ; h(6) = thin(n)
     call solve_column(nz, h, u, v, T, S, 900.0, CS, ka, ta, tk, n2i, s2i, n2m, s2m)
-    call check_nonnegative_finite(err, ka, "kappa_avg, thin layers "//to_string(thin(n)))
-    call collect_error(error, err)
-    call check_nonnegative_finite(err, ta, "tke_avg, thin layers "//to_string(thin(n))) ; call collect_error(error, err)
-    call check_nonnegative_finite(err, n2i, "N2_init, thin layers "//to_string(thin(n)))
-    call collect_error(error, err)
-    call check_nonnegative_finite(err, s2i, "S2_init, thin layers "//to_string(thin(n)))
-    call collect_error(error, err)
+    call check_nonnegative_finite(error, ka, "kappa_avg, thin layers "//to_string(thin(n)))
+    call check_nonnegative_finite(error, ta, "tke_avg, thin layers "//to_string(thin(n)))
+    call check_nonnegative_finite(error, n2i, "N2_init, thin layers "//to_string(thin(n)))
+    call check_nonnegative_finite(error, s2i, "S2_init, thin layers "//to_string(thin(n)))
   enddo
   deallocate(CS)
 end subroutine test_column_thin_layers
@@ -1001,7 +917,6 @@ end subroutine test_column_thin_layers
 !! setting still gives finite non-negative output.
 subroutine test_column_iteration_controls(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(Kappa_shear_CS), pointer :: CS
   integer, parameter :: nz = 10 ! The number of layers
   real :: h(nz), u(nz), v(nz), T(nz), S(nz) ! The column [various]
@@ -1015,7 +930,7 @@ subroutine test_column_iteration_controls(error)
   allocate(CS) ; call set_default_CS(CS)
   call linear_column(nz, 4.0, 0.05, 1.0e-5, h, u, v, T, S)
   call solve_column(nz, h, u, v, T, S, 21600.0, CS, ka, ta, tk, n2i, s2i, n2m, s2m)
-  call check(err, maxval(ka) > 0.0, more="the default case mixes") ; call collect_error(error, err)
+  call check(error, maxval(ka) > 0.0, more="the default case mixes")
 
   ! A single iteration (1) takes the whole 6 h time step at once, which is a crude approximation.  Raising the
   ! maximum number of iterations (2) or reducing the RiNo iterations (4) makes no difference here, and a
@@ -1032,18 +947,16 @@ subroutine test_column_iteration_controls(error)
       case (6) ; CS%kappa_tol_err = 1.0e-6
     end select
     call solve_column(nz, h, u, v, T, S, 21600.0, CS, kb, tb, tkb, n2i, s2i, n2m, s2m)
-    call check_nonnegative_finite(err, kb, "kappa, iteration setting "//to_string(n)) ; call collect_error(error, err)
-    call check_nonnegative_finite(err, tb, "tke, iteration setting "//to_string(n)) ; call collect_error(error, err)
+    call check_nonnegative_finite(error, kb, "kappa, iteration setting "//to_string(n))
+    call check_nonnegative_finite(error, tb, "tke, iteration setting "//to_string(n))
     ksum(n) = sum(kb)
     dev = abs(ksum(n) - sum(ka)) / sum(ka)
-    call check_real(err, dev, 0.0, more="fractional change in summed kappa for iteration setting "//to_string(n), &
+    call check_real(error, dev, 0.0, more="fractional change in summed kappa for iteration setting "//to_string(n), &
                     thr=dev_max(n))
-    call collect_error(error, err)
   enddo
   ! With a tight tolerance the bug flag only changes the path of the Newton's method iteration and not its result.
-  call check_real(err, ksum(5), ksum(6), more="the dKdQ bug flag does not change a tightly converged column", &
+  call check_real(error, ksum(5), ksum(6), more="the dKdQ bug flag does not change a tightly converged column", &
                   thr=1.0e-4*ksum(6))
-  call collect_error(error, err)
   deallocate(CS)
 end subroutine test_column_iteration_controls
 
@@ -1051,7 +964,6 @@ end subroutine test_column_iteration_controls
 !! reduce the diffusivity.
 subroutine test_column_lz_rescale(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(Kappa_shear_CS), pointer :: CS
   integer, parameter :: nz = 10 ! The number of layers
   real :: h(nz), u(nz), v(nz), T(nz), S(nz) ! The column [various]
@@ -1064,12 +976,10 @@ subroutine test_column_lz_rescale(error)
   call solve_column(nz, h, u, v, T, S, 900.0, CS, ka, ta, tk, n2i, s2i, n2m, s2m)
   CS%lz_rescale = 3.0
   call solve_column(nz, h, u, v, T, S, 900.0, CS, kb, tb, tk, n2i, s2i, n2m, s2m)
-  call check(err, maxval(kb) >= maxval(ka), more="max kappa with lz_rescale = 3 ("//to_string(maxval(kb))// &
+  call check(error, maxval(kb) >= maxval(ka), more="max kappa with lz_rescale = 3 ("//to_string(maxval(kb))// &
              ") is at least the value for 1 ("//to_string(maxval(ka))//")")
-  call collect_error(error, err)
-  call check(err, sum(kb) >= sum(ka), more="summed kappa with lz_rescale = 3 ("//to_string(sum(kb))// &
+  call check(error, sum(kb) >= sum(ka), more="summed kappa with lz_rescale = 3 ("//to_string(sum(kb))// &
              ") is at least the value for 1 ("//to_string(sum(ka))//")")
-  call collect_error(error, err)
   deallocate(CS)
 end subroutine test_column_lz_rescale
 

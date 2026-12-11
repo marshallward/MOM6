@@ -28,8 +28,8 @@ use MOM_hor_index, only : hor_index_type
 use MOM_unit_scaling, only : unit_scale_type
 use MOM_variables, only : thermo_var_ptrs
 use MOM_verticalGrid, only : verticalGrid_type
-use testdrive, only : check, error_type, new_unittest, unittest_type
-use MOM_testdrive_utils, only : check_real, collect_error
+use testdrive, only : error_type, new_unittest, unittest_type
+use MOM_testdrive_utils, only : check_real
 use, intrinsic :: ieee_arithmetic, only : ieee_is_nan
 
 implicit none ; private
@@ -109,7 +109,6 @@ end subroutine collect_tests
 !! dpa = g (rho - rho_ref) h, intz_dpa = dpa h / 2, and (as the layers are the same) intx_dpa = inty_dpa = dpa.
 subroutine test_dz_flat(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(EOS_type) :: EOS ! The equation of state structure
   type(hor_index_type) :: HI ! The horizontal index type
   real, dimension(nI,nJ) :: T, S, z_t, z_b ! The layer properties [degC], [ppt], [m], [m]
@@ -128,14 +127,10 @@ subroutine test_dz_flat(error)
   do q=1,2
     call init_linear(EOS, (q==2), 0.0)
     call run_density(EOS, HI, T, S, z_t, z_b, rho_ref, dpa, intz, intx, inty)
-    call check_field(err, "flat dpa, quadrature="//tf(q==2), dpa, e_dpa, 1, 1, 1, nI, 1, nJ, tol_dpa)
-    call collect_error(error, err)
-    call check_field(err, "flat intz, quadrature="//tf(q==2), intz, e_intz, 1, 1, 1, nI, 1, nJ, tol_intz)
-    call collect_error(error, err)
-    call check_field(err, "flat intx, quadrature="//tf(q==2), intx, e_intx, 0, 1, 1, nI-1, 2, nJ-1, tol_dpa)
-    call collect_error(error, err)
-    call check_field(err, "flat inty, quadrature="//tf(q==2), inty, e_inty, 1, 0, 2, nI-1, 1, nJ-1, tol_dpa)
-    call collect_error(error, err)
+    call check_field(error, "flat dpa, quadrature="//tf(q==2), dpa, e_dpa, 1, 1, 1, nI, 1, nJ, tol_dpa)
+    call check_field(error, "flat intz, quadrature="//tf(q==2), intz, e_intz, 1, 1, 1, nI, 1, nJ, tol_intz)
+    call check_field(error, "flat intx, quadrature="//tf(q==2), intx, e_intx, 0, 1, 1, nI-1, 2, nJ-1, tol_dpa)
+    call check_field(error, "flat inty, quadrature="//tf(q==2), inty, e_inty, 1, 0, 2, nI-1, 1, nJ-1, tol_dpa)
   enddo
 end subroutine test_dz_flat
 
@@ -161,7 +156,6 @@ end subroutine test_dz_linear_quadrature
 subroutine check_linear_density(error, quad)
   type(error_type), allocatable, intent(inout) :: error !< All failures, if any
   logical, intent(in) :: quad !< If true use the generic (quadrature) integration
-  type(error_type), allocatable :: err ! The result of a single check
   type(EOS_type) :: EOS ! The equation of state structure
   type(hor_index_type) :: HI ! The horizontal index type
   real, dimension(nI,nJ) :: T, S, z_t, z_b ! The layer properties [degC], [ppt], [m], [m]
@@ -181,14 +175,10 @@ subroutine check_linear_density(error, quad)
     call init_linear(EOS, quad, c)
     call run_density(EOS, HI, T, S, z_t, z_b, rho_ref, dpa, intz, intx, inty, z0p=z0p)
     call lin_expected(T, T, T, S, S, S, z_t, z_b, c, rho_ref, zz, e_dpa, e_intz, e_intx, e_inty)
-    call check_field(err, "dpa "//trim(lbl), dpa, e_dpa, 1, 1, 1, nI, 1, nJ, tol_dpa)
-    call collect_error(error, err)
-    call check_field(err, "intz "//trim(lbl), intz, e_intz, 1, 1, 1, nI, 1, nJ, tol_intz)
-    call collect_error(error, err)
-    call check_field(err, "intx "//trim(lbl), intx, e_intx, 0, 1, 1, nI-1, 2, nJ-1, tol_dpa)
-    call collect_error(error, err)
-    call check_field(err, "inty "//trim(lbl), inty, e_inty, 1, 0, 2, nI-1, 1, nJ-1, tol_dpa)
-    call collect_error(error, err)
+    call check_field(error, "dpa "//trim(lbl), dpa, e_dpa, 1, 1, 1, nI, 1, nJ, tol_dpa)
+    call check_field(error, "intz "//trim(lbl), intz, e_intz, 1, 1, 1, nI, 1, nJ, tol_intz)
+    call check_field(error, "intx "//trim(lbl), intx, e_intx, 0, 1, 1, nI-1, 2, nJ-1, tol_dpa)
+    call check_field(error, "inty "//trim(lbl), inty, e_inty, 1, 0, 2, nI-1, 1, nJ-1, tol_dpa)
   enddo ; enddo
 end subroutine check_linear_density
 
@@ -198,7 +188,6 @@ end subroutine check_linear_density
 !! integrals when T and S vary across the face (see the comment in the test).
 subroutine test_dz_wright_paths(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(EOS_type) :: EOSa, EOSq ! The equation of state structures for analytic and quadrature integrals
   type(hor_index_type) :: HI ! The horizontal index type
   real, dimension(nI,nJ) :: T, S, z_t, z_b ! The layer properties [degC], [ppt], [m], [m]
@@ -218,22 +207,16 @@ subroutine test_dz_wright_paths(error)
     if (n == 1) then ; T(:,:) = 10.0 ; S(:,:) = 35.0 ; endif
     call run_density(EOSa, HI, T, S, z_t, z_b, rho_ref, dpa_a, intz_a, intx_a, inty_a)
     call run_density(EOSq, HI, T, S, z_t, z_b, rho_ref, dpa_q, intz_q, intx_q, inty_q)
-    call check_field(err, "Wright dpa, case "//digit(n), dpa_q, dpa_a, 1, 1, 1, nI, 1, nJ, tol_dpa)
-    call collect_error(error, err)
-    call check_field(err, "Wright intz, case "//digit(n), intz_q, intz_a, 1, 1, 1, nI, 1, nJ, tol_intz)
-    call collect_error(error, err)
+    call check_field(error, "Wright dpa, case "//digit(n), dpa_q, dpa_a, 1, 1, 1, nI, 1, nJ, tol_dpa)
+    call check_field(error, "Wright intz, case "//digit(n), intz_q, intz_a, 1, 1, 1, nI, 1, nJ, tol_intz)
     if (n == 1) then
-      call check_field(err, "Wright intx, case 1", intx_q, intx_a, 0, 1, 1, nI-1, 2, nJ-1, tol_dpa)
-      call collect_error(error, err)
-      call check_field(err, "Wright inty, case 1", inty_q, inty_a, 1, 0, 2, nI-1, 1, nJ-1, tol_dpa)
-      call collect_error(error, err)
+      call check_field(error, "Wright intx, case 1", intx_q, intx_a, 0, 1, 1, nI-1, 2, nJ-1, tol_dpa)
+      call check_field(error, "Wright inty, case 1", inty_q, inty_a, 1, 0, 2, nI-1, 1, nJ-1, tol_dpa)
     else
-      call check_field(err, "Wright intx, case 2", intx_q, intx_a, 0, 1, 1, nI-1, 2, nJ-1, &
+      call check_field(error, "Wright intx, case 2", intx_q, intx_a, 0, 1, 1, nI-1, 2, nJ-1, &
                        1.0e-2*maxval(abs(intx_a(1:nI-1,2:nJ-1))))
-      call collect_error(error, err)
-      call check_field(err, "Wright inty, case 2", inty_q, inty_a, 1, 0, 2, nI-1, 1, nJ-1, &
+      call check_field(error, "Wright inty, case 2", inty_q, inty_a, 1, 0, 2, nI-1, 1, nJ-1, &
                        1.0e-2*maxval(abs(inty_a(2:nI-1,1:nJ-1))))
-      call collect_error(error, err)
     endif
   enddo
 end subroutine test_dz_wright_paths
@@ -243,7 +226,6 @@ end subroutine test_dz_wright_paths
 !! analytic linear and Wright integrals and for the Wright quadrature.
 subroutine test_dz_rho_ref_shift(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(EOS_type) :: EOS ! The equation of state structure
   type(hor_index_type) :: HI ! The horizontal index type
   real, dimension(nI,nJ) :: T, S, z_t, z_b ! The layer properties [degC], [ppt], [m], [m]
@@ -275,14 +257,10 @@ subroutine test_dz_rho_ref_shift(error)
     do j=1,nJ-1 ; do i=2,nI-1
       e_inty(i,j) = -G_e * drr * 0.5 * (h(i,j) + h(i,j+1))
     enddo ; enddo
-    call check_field(err, trim(lbl)//" dpa", dpa2-dpa1, e_dpa, 1, 1, 1, nI, 1, nJ, tol_dpa)
-    call collect_error(error, err)
-    call check_field(err, trim(lbl)//" intz", intz2-intz1, e_intz, 1, 1, 1, nI, 1, nJ, tol_intz)
-    call collect_error(error, err)
-    call check_field(err, trim(lbl)//" intx", intx2-intx1, e_intx, 0, 1, 1, nI-1, 2, nJ-1, tol_dpa)
-    call collect_error(error, err)
-    call check_field(err, trim(lbl)//" inty", inty2-inty1, e_inty, 1, 0, 2, nI-1, 1, nJ-1, tol_dpa)
-    call collect_error(error, err)
+    call check_field(error, trim(lbl)//" dpa", dpa2-dpa1, e_dpa, 1, 1, 1, nI, 1, nJ, tol_dpa)
+    call check_field(error, trim(lbl)//" intz", intz2-intz1, e_intz, 1, 1, 1, nI, 1, nJ, tol_intz)
+    call check_field(error, trim(lbl)//" intx", intx2-intx1, e_intx, 0, 1, 1, nI-1, 2, nJ-1, tol_dpa)
+    call check_field(error, trim(lbl)//" inty", inty2-inty1, e_inty, 1, 0, 2, nI-1, 1, nJ-1, tol_dpa)
   enddo
 end subroutine test_dz_rho_ref_shift
 
@@ -290,7 +268,6 @@ end subroutine test_dz_rho_ref_shift
 !! equation of state.  This is mathematically the same, so the results agree to roundoff.
 subroutine test_dz_inaccurate_form(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(EOS_type) :: EOS ! The equation of state structure
   type(hor_index_type) :: HI ! The horizontal index type
   type(unit_scale_type) :: US ! A unit scaling type, which is not used by the routine being tested
@@ -307,14 +284,10 @@ subroutine test_dz_inaccurate_form(error)
   call int_density_dz_generic_pcm(T, S, z_t, z_b, rho_ref, rho_0, G_e, HI, EOS, US, dpa1, intz1, intx1, inty1)
   call int_density_dz_generic_pcm(T, S, z_t, z_b, rho_ref, rho_0, G_e, HI, EOS, US, dpa2, intz2, intx2, inty2, &
                                   use_inaccurate_form=.true.)
-  call check_field(err, "inaccurate form dpa", dpa2, dpa1, 1, 1, 1, nI, 1, nJ, tol_dpa)
-  call collect_error(error, err)
-  call check_field(err, "inaccurate form intz", intz2, intz1, 1, 1, 1, nI, 1, nJ, tol_intz)
-  call collect_error(error, err)
-  call check_field(err, "inaccurate form intx", intx2, intx1, 0, 1, 1, nI-1, 2, nJ-1, tol_dpa)
-  call collect_error(error, err)
-  call check_field(err, "inaccurate form inty", inty2, inty1, 1, 0, 2, nI-1, 1, nJ-1, tol_dpa)
-  call collect_error(error, err)
+  call check_field(error, "inaccurate form dpa", dpa2, dpa1, 1, 1, 1, nI, 1, nJ, tol_dpa)
+  call check_field(error, "inaccurate form intz", intz2, intz1, 1, 1, 1, nI, 1, nJ, tol_intz)
+  call check_field(error, "inaccurate form intx", intx2, intx1, 0, 1, 1, nI-1, 2, nJ-1, tol_dpa)
+  call check_field(error, "inaccurate form inty", inty2, inty1, 1, 0, 2, nI-1, 1, nJ-1, tol_dpa)
 end subroutine test_dz_inaccurate_form
 
 !> The five-point Boole's rule used by the generic integrals has a local error proportional to h**7 times the sixth
@@ -324,7 +297,6 @@ end subroutine test_dz_inaccurate_form
 !! observed ratios are 67 and 89 (the 40 km layer is outside the asymptotic range), approaching 2**7 = 128 for small h.
 subroutine test_dz_boole_convergence(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(EOS_type) :: EOS ! The equation of state structure
   type(hor_index_type) :: HI ! The horizontal index type
   real, dimension(nI,nJ) :: T, S, z_t, z_b ! The layer properties [degC], [ppt], [m], [m]
@@ -345,17 +317,13 @@ subroutine test_dz_boole_convergence(error)
     errs(n) = abs(dpa(3,3) - ref)
   enddo
   ! The error must be well above roundoff for the ratios to mean anything: 1e-9 relative is ~1e7 ulp.
-  call check_real(err, merge(1.0, 0.0, errs(3) > 1.0e-9 * abs(ref)), 1.0, &
+  call check_real(error, merge(1.0, 0.0, errs(3) > 1.0e-9 * abs(ref)), 1.0, &
                   more="Boole error at the thinnest layer is resolvable above roundoff")
-  call collect_error(error, err)
-  call check_real(err, merge(1.0, 0.0, errs(1) > 45.0*errs(2)), 1.0, &
+  call check_real(error, merge(1.0, 0.0, errs(1) > 45.0*errs(2)), 1.0, &
                   more="error(40 km) > 45 error(20 km)")
-  call collect_error(error, err)
-  call check_real(err, merge(1.0, 0.0, errs(2) > 45.0*errs(3)), 1.0, &
+  call check_real(error, merge(1.0, 0.0, errs(2) > 45.0*errs(3)), 1.0, &
                   more="error(20 km) > 45 error(10 km)")
-  call collect_error(error, err)
-  call check_real(err, merge(1.0, 0.0, errs(1) > 0.0), 1.0, more="error is nonzero")
-  call collect_error(error, err)
+  call check_real(error, merge(1.0, 0.0, errs(1) > 0.0), 1.0, more="error is nonzero")
 end subroutine test_dz_boole_convergence
 
 !> With a piecewise linear T and S in each layer (linear in z between T_t and T_b), a linear EOS has a density that
@@ -363,7 +331,6 @@ end subroutine test_dz_boole_convergence
 !! The layer mean T used for dpa is (T_t + T_b)/2.
 subroutine test_dz_plm_linear(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(EOS_type) :: EOS ! The equation of state structure
   type(hor_index_type) :: HI ! The horizontal index type
   type(unit_scale_type) :: US ! A unit scaling type, which is not used by the routines being tested
@@ -394,14 +361,10 @@ subroutine test_dz_plm_linear(error)
                                     US, .false., dpa, intz, intx, inty)
     call lin_expected(T_t(:,:,1), T_b(:,:,1), Tm, S_t(:,:,1), S_b(:,:,1), Sm, z_t, z_b, c, rho_ref, 0.0, &
                       e_dpa, e_intz, e_intx, e_inty)
-    call check_field(err, trim(lbl)//" dpa", dpa, e_dpa, 1, 1, 1, nI, 1, nJ, tol_dpa)
-    call collect_error(error, err)
-    call check_field(err, trim(lbl)//" intz", intz, e_intz, 1, 1, 1, nI, 1, nJ, tol_intz)
-    call collect_error(error, err)
-    call check_field(err, trim(lbl)//" intx", intx, e_intx, 0, 1, 1, nI-1, 2, nJ-1, tol_dpa)
-    call collect_error(error, err)
-    call check_field(err, trim(lbl)//" inty", inty, e_inty, 1, 0, 2, nI-1, 1, nJ-1, tol_dpa)
-    call collect_error(error, err)
+    call check_field(error, trim(lbl)//" dpa", dpa, e_dpa, 1, 1, 1, nI, 1, nJ, tol_dpa)
+    call check_field(error, trim(lbl)//" intz", intz, e_intz, 1, 1, 1, nI, 1, nJ, tol_intz)
+    call check_field(error, trim(lbl)//" intx", intx, e_intx, 0, 1, 1, nI-1, 2, nJ-1, tol_dpa)
+    call check_field(error, trim(lbl)//" inty", inty, e_inty, 1, 0, 2, nI-1, 1, nJ-1, tol_dpa)
   enddo
 end subroutine test_dz_plm_linear
 
@@ -411,7 +374,6 @@ end subroutine test_dz_plm_linear
 !! intz_dpa is given by Simpson's rule applied to the parabola (the integrand is cubic).
 subroutine test_dz_ppm_linear(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(EOS_type) :: EOS ! The equation of state structure
   type(hor_index_type) :: HI ! The horizontal index type
   type(unit_scale_type) :: US ! A unit scaling type, which is not used by the routines being tested
@@ -451,24 +413,16 @@ subroutine test_dz_ppm_linear(error)
                                     EOS, US, .false., dpa2, intz2, intx2, inty2)
     call lin_expected(T_t(:,:,1), T_b(:,:,1), Tbar(:,:,1), S_t(:,:,1), S_b(:,:,1), Sbar(:,:,1), z_t, z_b, c, &
                       rho_ref, 0.0, e_dpa, e_intz, e_intx, e_inty)
-    call check_field(err, trim(lbl)//" dpa", dpa, e_dpa, 1, 1, 1, nI, 1, nJ, tol_dpa)
-    call collect_error(error, err)
-    call check_field(err, trim(lbl)//" intz", intz, e_intz, 1, 1, 1, nI, 1, nJ, tol_intz)
-    call collect_error(error, err)
-    call check_field(err, trim(lbl)//" intx", intx, e_intx, 0, 1, 1, nI-1, 2, nJ-1, tol_dpa)
-    call collect_error(error, err)
-    call check_field(err, trim(lbl)//" inty", inty, e_inty, 1, 0, 2, nI-1, 1, nJ-1, tol_dpa)
-    call collect_error(error, err)
+    call check_field(error, trim(lbl)//" dpa", dpa, e_dpa, 1, 1, 1, nI, 1, nJ, tol_dpa)
+    call check_field(error, trim(lbl)//" intz", intz, e_intz, 1, 1, 1, nI, 1, nJ, tol_intz)
+    call check_field(error, trim(lbl)//" intx", intx, e_intx, 0, 1, 1, nI-1, 2, nJ-1, tol_dpa)
+    call check_field(error, trim(lbl)//" inty", inty, e_inty, 1, 0, 2, nI-1, 1, nJ-1, tol_dpa)
     ! The layer integrals and the face integrals do not depend on the edge values, but intz does.
-    call check_field(err, trim(lbl)//" dpa independent of edges", dpa2, dpa, 1, 1, 1, nI, 1, nJ, tol_dpa)
-    call collect_error(error, err)
-    call check_field(err, trim(lbl)//" intx independent of edges", intx2, intx, 0, 1, 1, nI-1, 2, nJ-1, tol_dpa)
-    call collect_error(error, err)
-    call check_field(err, trim(lbl)//" inty independent of edges", inty2, inty, 1, 0, 2, nI-1, 1, nJ-1, tol_dpa)
-    call collect_error(error, err)
-    call check_real(err, merge(1.0, 0.0, maxval(abs(intz2 - intz)) > 1.0e3 * tol_intz), 1.0, &
+    call check_field(error, trim(lbl)//" dpa independent of edges", dpa2, dpa, 1, 1, 1, nI, 1, nJ, tol_dpa)
+    call check_field(error, trim(lbl)//" intx independent of edges", intx2, intx, 0, 1, 1, nI-1, 2, nJ-1, tol_dpa)
+    call check_field(error, trim(lbl)//" inty independent of edges", inty2, inty, 1, 0, 2, nI-1, 1, nJ-1, tol_dpa)
+    call check_real(error, merge(1.0, 0.0, maxval(abs(intz2 - intz)) > 1.0e3 * tol_intz), 1.0, &
                     more=trim(lbl)//" intz does depend on the edges")
-    call collect_error(error, err)
   enddo
 end subroutine test_dz_ppm_linear
 
@@ -476,7 +430,6 @@ end subroutine test_dz_ppm_linear
 !! piecewise constant one, so all three generic integrals agree to roundoff.  The Wright EOS is used.
 subroutine test_dz_recon_reduces_to_pcm(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(EOS_type) :: EOS ! The equation of state structure
   type(hor_index_type) :: HI ! The horizontal index type
   type(unit_scale_type) :: US ! A unit scaling type, which is not used by the routines being tested
@@ -503,22 +456,14 @@ subroutine test_dz_recon_reduces_to_pcm(error)
   dpa_p(:,:) = 0.0 ; intz_p(:,:) = 0.0 ; intx_p(:,:) = 0.0 ; inty_p(:,:) = 0.0
   call int_density_dz_generic_ppm(1, tv, Tbar, Tbar, Sbar, Sbar, e, rho_ref, rho_0, G_e, 1.0e-20, bathyT, HI, GV, &
                                   EOS, US, .false., dpa_p, intz_p, intx_p, inty_p)
-  call check_field(err, "PLM vs PCM dpa", dpa_l, dpa, 1, 1, 1, nI, 1, nJ, tol_dpa)
-  call collect_error(error, err)
-  call check_field(err, "PLM vs PCM intz", intz_l, intz, 1, 1, 1, nI, 1, nJ, tol_intz)
-  call collect_error(error, err)
-  call check_field(err, "PLM vs PCM intx", intx_l, intx, 0, 1, 1, nI-1, 2, nJ-1, tol_dpa)
-  call collect_error(error, err)
-  call check_field(err, "PLM vs PCM inty", inty_l, inty, 1, 0, 2, nI-1, 1, nJ-1, tol_dpa)
-  call collect_error(error, err)
-  call check_field(err, "PPM vs PCM dpa", dpa_p, dpa, 1, 1, 1, nI, 1, nJ, tol_dpa)
-  call collect_error(error, err)
-  call check_field(err, "PPM vs PCM intz", intz_p, intz, 1, 1, 1, nI, 1, nJ, tol_intz)
-  call collect_error(error, err)
-  call check_field(err, "PPM vs PCM intx", intx_p, intx, 0, 1, 1, nI-1, 2, nJ-1, tol_dpa)
-  call collect_error(error, err)
-  call check_field(err, "PPM vs PCM inty", inty_p, inty, 1, 0, 2, nI-1, 1, nJ-1, tol_dpa)
-  call collect_error(error, err)
+  call check_field(error, "PLM vs PCM dpa", dpa_l, dpa, 1, 1, 1, nI, 1, nJ, tol_dpa)
+  call check_field(error, "PLM vs PCM intz", intz_l, intz, 1, 1, 1, nI, 1, nJ, tol_intz)
+  call check_field(error, "PLM vs PCM intx", intx_l, intx, 0, 1, 1, nI-1, 2, nJ-1, tol_dpa)
+  call check_field(error, "PLM vs PCM inty", inty_l, inty, 1, 0, 2, nI-1, 1, nJ-1, tol_dpa)
+  call check_field(error, "PPM vs PCM dpa", dpa_p, dpa, 1, 1, 1, nI, 1, nJ, tol_dpa)
+  call check_field(error, "PPM vs PCM intz", intz_p, intz, 1, 1, 1, nI, 1, nJ, tol_intz)
+  call check_field(error, "PPM vs PCM intx", intx_p, intx, 0, 1, 1, nI-1, 2, nJ-1, tol_dpa)
+  call check_field(error, "PPM vs PCM inty", inty_p, inty, 1, 0, 2, nI-1, 1, nJ-1, tol_dpa)
 end subroutine test_dz_recon_reduces_to_pcm
 
 !> The mass weighting only acts where the thicknesses of neighboring layers differ (the weight is scaled by
@@ -527,7 +472,6 @@ end subroutine test_dz_recon_reduces_to_pcm
 !! violation of hydrostatic consistency.
 subroutine test_dz_massweight_equal(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(EOS_type) :: EOS ! The equation of state structure
   type(hor_index_type) :: HI ! The horizontal index type
   real, dimension(nI,nJ) :: T, S, z_t, z_b, bathyT, SSH ! The layer properties and the surfaces [degC], [ppt], [m]
@@ -546,15 +490,12 @@ subroutine test_dz_massweight_equal(error)
     do iw=1,3
       call run_density(EOS, HI, T, S, z_t, z_b, rho_ref, dpa, intz, intx, inty, bathyT=bathyT, SSH=SSH, &
                        dz_neglect=1.0e-9, MassWghtInterp=iw)
-      call check_field(err, "equal thickness intx, MassWghtInterp="//digit(iw)//", quadrature="//tf(q==2), &
+      call check_field(error, "equal thickness intx, MassWghtInterp="//digit(iw)//", quadrature="//tf(q==2), &
                        intx, intx0, 0, 1, 1, nI-1, 2, nJ-1, tol_dpa)
-      call collect_error(error, err)
-      call check_field(err, "equal thickness inty, MassWghtInterp="//digit(iw)//", quadrature="//tf(q==2), &
+      call check_field(error, "equal thickness inty, MassWghtInterp="//digit(iw)//", quadrature="//tf(q==2), &
                        inty, inty0, 1, 0, 2, nI-1, 1, nJ-1, tol_dpa)
-      call collect_error(error, err)
-      call check_field(err, "equal thickness dpa, MassWghtInterp="//digit(iw)//", quadrature="//tf(q==2), &
+      call check_field(error, "equal thickness dpa, MassWghtInterp="//digit(iw)//", quadrature="//tf(q==2), &
                        dpa, dpa0, 1, 1, 1, nI, 1, nJ, tol_dpa)
-      call collect_error(error, err)
     enddo
   enddo
 end subroutine test_dz_massweight_equal
@@ -567,7 +508,6 @@ end subroutine test_dz_massweight_equal
 !! departure of the weights from the limit is ~hL hR/(hWght (hL+hR)) < 1e-10 for hWght ~ 1e8 m.
 subroutine test_dz_massweight_strong(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(EOS_type) :: EOS ! The equation of state structure
   type(hor_index_type) :: HI ! The horizontal index type
   real, dimension(nI,nJ) :: T, S, z_t, z_b, bathyT, SSH ! The layer properties and the surfaces [degC], [ppt], [m]
@@ -586,20 +526,16 @@ subroutine test_dz_massweight_strong(error)
     do iw=1,3
       call run_density(EOS, HI, T, S, z_t, z_b, rho_ref, dpa, intz, intx, inty, bathyT=bathyT, SSH=SSH, &
                        dz_neglect=1.0e-9, MassWghtInterp=iw)
-      call check_field(err, "strong weighting intx, MassWghtInterp="//digit(iw)//", quadrature="//tf(q==2), &
+      call check_field(error, "strong weighting intx, MassWghtInterp="//digit(iw)//", quadrature="//tf(q==2), &
                        intx, e_intx, 0, 1, 1, nI-1, 2, nJ-1, tol_dpa)
-      call collect_error(error, err)
-      call check_field(err, "strong weighting inty, MassWghtInterp="//digit(iw)//", quadrature="//tf(q==2), &
+      call check_field(error, "strong weighting inty, MassWghtInterp="//digit(iw)//", quadrature="//tf(q==2), &
                        inty, e_inty, 1, 0, 2, nI-1, 1, nJ-1, tol_dpa)
-      call collect_error(error, err)
       ! The layer integrals do not involve horizontal interpolation, so they are not changed
-      call check_field(err, "strong weighting dpa unchanged, quadrature="//tf(q==2), dpa, dpa0, 1, 1, 1, nI, &
+      call check_field(error, "strong weighting dpa unchanged, quadrature="//tf(q==2), dpa, dpa0, 1, 1, 1, nI, &
                        1, nJ, tol_dpa)
-      call collect_error(error, err)
       ! This must be a real effect: the unweighted face integral is different by much more than the tolerance.
-      call check_real(err, merge(1.0, 0.0, maxval(abs(intx0(0:nI-1,2:nJ-1) - e_intx(0:nI-1,2:nJ-1))) > 1.0), 1.0, &
+      call check_real(error, merge(1.0, 0.0, maxval(abs(intx0(0:nI-1,2:nJ-1) - e_intx(0:nI-1,2:nJ-1))) > 1.0), 1.0, &
                       more="the thickness weighting of T changes intx_dpa by more than 1 Pa")
-      call collect_error(error, err)
     enddo
   enddo
 end subroutine test_dz_massweight_strong
@@ -610,7 +546,6 @@ end subroutine test_dz_massweight_strong
 !! the flag.
 subroutine test_dz_massweight_vanonly(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(EOS_type) :: EOS ! The equation of state structure
   type(hor_index_type) :: HI ! The horizontal index type
   real, dimension(nI,nJ) :: T, S, z_t, z_b, bathyT ! The layer properties and the surfaces [degC], [ppt], [m]
@@ -626,16 +561,12 @@ subroutine test_dz_massweight_vanonly(error)
   call run_density(EOS, HI, T, S, z_t, z_b, rho_ref, dpa0, intz0, intx0, inty0)
   call run_density(EOS, HI, T, S, z_t, z_b, rho_ref, dpa, intz, intx, inty, bathyT=bathyT, &
                    dz_neglect=1.0e-9, MassWghtInterp=1, MassWghtInterpVanOnly=.true.)
-  call check_field(err, "VanOnly with h_nv=0 intx", intx, intx0, 0, 1, 1, nI-1, 2, nJ-1, tol_dpa)
-  call collect_error(error, err)
-  call check_field(err, "VanOnly with h_nv=0 inty", inty, inty0, 1, 0, 2, nI-1, 1, nJ-1, tol_dpa)
-  call collect_error(error, err)
+  call check_field(error, "VanOnly with h_nv=0 intx", intx, intx0, 0, 1, 1, nI-1, 2, nJ-1, tol_dpa)
+  call check_field(error, "VanOnly with h_nv=0 inty", inty, inty0, 1, 0, 2, nI-1, 1, nJ-1, tol_dpa)
   call run_density(EOS, HI, T, S, z_t, z_b, rho_ref, dpa, intz, intx, inty, bathyT=bathyT, &
                    dz_neglect=1.0e-9, MassWghtInterp=1, MassWghtInterpVanOnly=.true., h_nv=1.0e4)
-  call check_field(err, "VanOnly with large h_nv intx", intx, e_intx, 0, 1, 1, nI-1, 2, nJ-1, tol_dpa)
-  call collect_error(error, err)
-  call check_field(err, "VanOnly with large h_nv inty", inty, e_inty, 1, 0, 2, nI-1, 1, nJ-1, tol_dpa)
-  call collect_error(error, err)
+  call check_field(error, "VanOnly with large h_nv intx", intx, e_intx, 0, 1, 1, nI-1, 2, nJ-1, tol_dpa)
+  call check_field(error, "VanOnly with large h_nv inty", inty, e_inty, 1, 0, 2, nI-1, 1, nJ-1, tol_dpa)
 end subroutine test_dz_massweight_vanonly
 
 !> The fractional mass weights, hWght' (hL+hR) / (hWght' (hL+hR) + hL hR) with hWght' = hWght ((hL-hR)/(hL+hR))**2,
@@ -647,7 +578,6 @@ end subroutine test_dz_massweight_vanonly
 !! 500/30500 for the bathymetry and 25*400/(25*400 + 30000) = 1/4 for the sea surface.
 subroutine test_massweight_z(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(hor_index_type) :: HI ! The horizontal index type
   real, dimension(nI,nJ) :: z_t, z_b, bathyT, SSH ! The layer properties and the surfaces [m]
   real, dimension(0:nI,nJ) :: wt_u ! The weights at u-points [nondim]
@@ -673,36 +603,28 @@ subroutine test_massweight_z(error)
     wt_u(:,:) = -1.0 ; wt_v(:,:) = -1.0
     call diagnose_mass_weight_Z(z_t, z_b, bathyT, SSH, 0.0, iw, HI, wt_u, wt_v)
     e_u(:,:) = expd(iw) ; e_v(:,:) = expd(iw)
-    call check_field(err, "u mass weight, MassWghtInterp="//digit(iw), wt_u, e_u, 0, 1, 1, nI-1, 2, nJ-1, 1.0e-15)
-    call collect_error(error, err)
-    call check_field(err, "v mass weight, MassWghtInterp="//digit(iw), wt_v, e_v, 1, 0, 2, nI-1, 1, nJ-1, 1.0e-15)
-    call collect_error(error, err)
+    call check_field(error, "u mass weight, MassWghtInterp="//digit(iw), wt_u, e_u, 0, 1, 1, nI-1, 2, nJ-1, 1.0e-15)
+    call check_field(error, "v mass weight, MassWghtInterp="//digit(iw), wt_v, e_v, 1, 0, 2, nI-1, 1, nJ-1, 1.0e-15)
   enddo
 
   ! With MassWghtInterpVanOnly and the default h_nv = 0 both layers are nonvanished, so the weight is zero ...
   wt_u(:,:) = -1.0 ; wt_v(:,:) = -1.0
   call diagnose_mass_weight_Z(z_t, z_b, bathyT, SSH, 0.0, 3, HI, wt_u, wt_v, MassWghtInterpVanOnly=.true.)
   e_u(:,:) = 0.0 ; e_v(:,:) = 0.0
-  call check_field(err, "u mass weight, VanOnly", wt_u, e_u, 0, 1, 1, nI-1, 2, nJ-1, 1.0e-15)
-  call collect_error(error, err)
-  call check_field(err, "v mass weight, VanOnly", wt_v, e_v, 1, 0, 2, nI-1, 1, nJ-1, 1.0e-15)
-  call collect_error(error, err)
+  call check_field(error, "u mass weight, VanOnly", wt_u, e_u, 0, 1, 1, nI-1, 2, nJ-1, 1.0e-15)
+  call check_field(error, "v mass weight, VanOnly", wt_v, e_v, 1, 0, 2, nI-1, 1, nJ-1, 1.0e-15)
   ! ... but if the nonvanished thickness is greater than both of the thicknesses it is as without the flag.
   wt_u(:,:) = -1.0 ; wt_v(:,:) = -1.0
   call diagnose_mass_weight_Z(z_t, z_b, bathyT, SSH, 0.0, 3, HI, wt_u, wt_v, MassWghtInterpVanOnly=.true., h_nv=1000.0)
   e_u(:,:) = w_ssh ; e_v(:,:) = w_ssh
-  call check_field(err, "u mass weight, VanOnly, h_nv=1000", wt_u, e_u, 0, 1, 1, nI-1, 2, nJ-1, 1.0e-15)
-  call collect_error(error, err)
-  call check_field(err, "v mass weight, VanOnly, h_nv=1000", wt_v, e_v, 1, 0, 2, nI-1, 1, nJ-1, 1.0e-15)
-  call collect_error(error, err)
+  call check_field(error, "u mass weight, VanOnly, h_nv=1000", wt_u, e_u, 0, 1, 1, nI-1, 2, nJ-1, 1.0e-15)
+  call check_field(error, "v mass weight, VanOnly, h_nv=1000", wt_v, e_v, 1, 0, 2, nI-1, 1, nJ-1, 1.0e-15)
 
   ! Layers of the same thickness are not weighted.
   z_b(:,:) = z_t(:,:) - 100.0
   call diagnose_mass_weight_Z(z_t, z_b, bathyT, SSH, 0.0, 3, HI, wt_u, wt_v)
-  call check_field(err, "u mass weight, equal thickness", wt_u, e_u*0.0, 0, 1, 1, nI-1, 2, nJ-1, 1.0e-15)
-  call collect_error(error, err)
-  call check_field(err, "v mass weight, equal thickness", wt_v, e_v*0.0, 1, 0, 2, nI-1, 1, nJ-1, 1.0e-15)
-  call collect_error(error, err)
+  call check_field(error, "u mass weight, equal thickness", wt_u, e_u*0.0, 0, 1, 1, nI-1, 2, nJ-1, 1.0e-15)
+  call check_field(error, "v mass weight, equal thickness", wt_v, e_v*0.0, 1, 0, 2, nI-1, 1, nJ-1, 1.0e-15)
 end subroutine test_massweight_z
 
 !> The same weights as test_massweight_z in pressure coordinates, with z_t -> p_t, z_b -> p_b and the signs of
@@ -712,7 +634,6 @@ end subroutine test_massweight_z
 !! in the Boussinesq case.
 subroutine test_massweight_p(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(hor_index_type) :: HI ! The horizontal index type
   real, dimension(nI,nJ) :: p_t, p_b, bathyP, P_surf ! The layer properties and the surfaces [Pa]
   real, dimension(0:nI,nJ) :: wt_u, e_u ! The weights at u-points and their expected values [nondim]
@@ -736,26 +657,20 @@ subroutine test_massweight_p(error)
     wt_u(:,:) = -1.0 ; wt_v(:,:) = -1.0
     call diagnose_mass_weight_p(p_t, p_b, bathyP, P_surf, 0.0, iw, HI, wt_u, wt_v)
     e_u(:,:) = expd(iw) ; e_v(:,:) = expd(iw)
-    call check_field(err, "u mass weight (p), MassWghtInterp="//digit(iw), wt_u, e_u, 0, 1, 1, nI-1, 2, nJ-1, 1.0e-15)
-    call collect_error(error, err)
-    call check_field(err, "v mass weight (p), MassWghtInterp="//digit(iw), wt_v, e_v, 1, 0, 2, nI-1, 1, nJ-1, 1.0e-15)
-    call collect_error(error, err)
+    call check_field(error, "u mass weight (p), MassWghtInterp="//digit(iw), wt_u, e_u, 0, 1, 1, nI-1, 2, nJ-1, 1.0e-15)
+    call check_field(error, "v mass weight (p), MassWghtInterp="//digit(iw), wt_v, e_v, 1, 0, 2, nI-1, 1, nJ-1, 1.0e-15)
   enddo
   wt_u(:,:) = -1.0 ; wt_v(:,:) = -1.0
   call diagnose_mass_weight_p(p_t, p_b, bathyP, P_surf, 0.0, 3, HI, wt_u, wt_v, MassWghtInterpVanOnly=.true.)
   e_u(:,:) = 0.0 ; e_v(:,:) = 0.0
-  call check_field(err, "u mass weight (p), VanOnly", wt_u, e_u, 0, 1, 1, nI-1, 2, nJ-1, 1.0e-15)
-  call collect_error(error, err)
-  call check_field(err, "v mass weight (p), VanOnly", wt_v, e_v, 1, 0, 2, nI-1, 1, nJ-1, 1.0e-15)
-  call collect_error(error, err)
+  call check_field(error, "u mass weight (p), VanOnly", wt_u, e_u, 0, 1, 1, nI-1, 2, nJ-1, 1.0e-15)
+  call check_field(error, "v mass weight (p), VanOnly", wt_v, e_v, 1, 0, 2, nI-1, 1, nJ-1, 1.0e-15)
   wt_u(:,:) = -1.0 ; wt_v(:,:) = -1.0
   call diagnose_mass_weight_p(p_t, p_b, bathyP, P_surf, 0.0, 3, HI, wt_u, wt_v, MassWghtInterpVanOnly=.true., &
                               p_nv=1000.0)
   e_u(:,:) = w_ssh ; e_v(:,:) = w_ssh
-  call check_field(err, "u mass weight (p), VanOnly, p_nv=1000", wt_u, e_u, 0, 1, 1, nI-1, 2, nJ-1, 1.0e-15)
-  call collect_error(error, err)
-  call check_field(err, "v mass weight (p), VanOnly, p_nv=1000", wt_v, e_v, 1, 0, 2, nI-1, 1, nJ-1, 1.0e-15)
-  call collect_error(error, err)
+  call check_field(error, "u mass weight (p), VanOnly, p_nv=1000", wt_u, e_u, 0, 1, 1, nI-1, 2, nJ-1, 1.0e-15)
+  call check_field(error, "v mass weight (p), VanOnly, p_nv=1000", wt_v, e_v, 1, 0, 2, nI-1, 1, nJ-1, 1.0e-15)
 end subroutine test_massweight_p
 
 ! ------------------------------------------------------------------------------------------------------------------
@@ -787,7 +702,6 @@ subroutine check_linear_spv(error, c, quad)
   type(error_type), allocatable, intent(inout) :: error !< All failures, if any
   real, intent(in) :: c !< The pressure derivative of density [s2 m-2]
   logical, intent(in) :: quad !< If true use the generic (quadrature) integration
-  type(error_type), allocatable :: err ! The result of a single check
   type(EOS_type) :: EOS ! The equation of state structure
   type(hor_index_type) :: HI ! The horizontal index type
   real, dimension(nI,nJ) :: T, S, z_t, z_b, p_t, p_b, rt, rb ! The layer properties [degC], [ppt], [m], [m], [Pa], [Pa]
@@ -806,15 +720,11 @@ subroutine check_linear_spv(error, c, quad)
   call init_linear(EOS, quad, c)
   call run_spv(EOS, HI, T, S, p_t, p_b, alpha_ref, dza, intp, intx, inty)
   call spv_expected(rt, rb, p_t, p_b, alpha_ref, e_dza, e_intp, e_intx, e_inty)
-  call check_field(err, "dza "//trim(lbl), dza, e_dza, 1, 1, 2, nI-1, 2, nJ-1, tol_dza)
-  call collect_error(error, err)
-  call check_field(err, "intp_dza "//trim(lbl), intp, e_intp, 1, 1, 2, nI-1, 2, nJ-1, tol_intp)
-  call collect_error(error, err)
+  call check_field(error, "dza "//trim(lbl), dza, e_dza, 1, 1, 2, nI-1, 2, nJ-1, tol_dza)
+  call check_field(error, "intp_dza "//trim(lbl), intp, e_intp, 1, 1, 2, nI-1, 2, nJ-1, tol_intp)
   if (quad) then ; tol_x = tol_dza ; else ; tol_x = tol_dza_an ; endif
-  call check_field(err, "intx_dza "//trim(lbl), intx, e_intx, 0, 1, 1, nI-1, 2, nJ-1, tol_x)
-  call collect_error(error, err)
-  call check_field(err, "inty_dza "//trim(lbl), inty, e_inty, 1, 0, 2, nI-1, 1, nJ-1, tol_x)
-  call collect_error(error, err)
+  call check_field(error, "intx_dza "//trim(lbl), intx, e_intx, 0, 1, 1, nI-1, 2, nJ-1, tol_x)
+  call check_field(error, "inty_dza "//trim(lbl), inty, e_inty, 1, 0, 2, nI-1, 1, nJ-1, tol_x)
 end subroutine check_linear_spv
 
 !> For a linear EOS with rho = rho_t + (c) (p - p_t) in a layer, the integral of the specific volume is a logarithm,
@@ -822,7 +732,6 @@ end subroutine check_linear_spv
 !! int_specific_vol_dp.
 subroutine test_spv_log(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(EOS_type) :: EOS ! The equation of state structure
   type(hor_index_type) :: HI ! The horizontal index type
   real, dimension(nI,nJ) :: T, S, p_t, p_b, dza, intp ! The layer properties and integrals [degC], [ppt], [Pa], ...
@@ -837,8 +746,7 @@ subroutine test_spv_log(error)
   do q=1,2
     call init_linear(EOS, (q==2), c_p)
     call run_spv(EOS, HI, T, S, p_t, p_b, alpha_ref, dza, intp)
-    call check_real(err, dza(3,3), e_dza, thr=tol_dza, more="dza from the logarithm, quadrature="//tf(q==2))
-    call collect_error(error, err)
+    call check_real(error, dza(3,3), e_dza, thr=tol_dza, more="dza from the logarithm, quadrature="//tf(q==2))
   enddo
 end subroutine test_spv_log
 
@@ -846,7 +754,6 @@ end subroutine test_spv_log
 !! with rho_t and rho_b from the top and bottom values, so the exact integrals are those of lin_spv.
 subroutine test_spv_plm_linear(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(EOS_type) :: EOS ! The equation of state structure
   type(hor_index_type) :: HI ! The horizontal index type
   type(unit_scale_type) :: US ! A unit scaling type, which is not used by the routine being tested
@@ -876,14 +783,10 @@ subroutine test_spv_plm_linear(error)
     call int_spec_vol_dp_generic_plm(T_t, T_b, S_t, S_b, p_t, p_b, alpha_ref, 1.0e-3, bathyP, HI, EOS, US, dza, &
                                      intp_dza=intp, intx_dza=intx, inty_dza=inty)
     call spv_expected(rt, rb, p_t, p_b, alpha_ref, e_dza, e_intp, e_intx, e_inty)
-    call check_field(err, trim(lbl)//" dza", dza, e_dza, 1, 1, 2, nI-1, 2, nJ-1, tol_dza)
-    call collect_error(error, err)
-    call check_field(err, trim(lbl)//" intp", intp, e_intp, 1, 1, 2, nI-1, 2, nJ-1, tol_intp)
-    call collect_error(error, err)
-    call check_field(err, trim(lbl)//" intx", intx, e_intx, 0, 1, 1, nI-1, 2, nJ-1, tol_dza)
-    call collect_error(error, err)
-    call check_field(err, trim(lbl)//" inty", inty, e_inty, 1, 0, 2, nI-1, 1, nJ-1, tol_dza)
-    call collect_error(error, err)
+    call check_field(error, trim(lbl)//" dza", dza, e_dza, 1, 1, 2, nI-1, 2, nJ-1, tol_dza)
+    call check_field(error, trim(lbl)//" intp", intp, e_intp, 1, 1, 2, nI-1, 2, nJ-1, tol_intp)
+    call check_field(error, trim(lbl)//" intx", intx, e_intx, 0, 1, 1, nI-1, 2, nJ-1, tol_dza)
+    call check_field(error, trim(lbl)//" inty", inty, e_inty, 1, 0, 2, nI-1, 1, nJ-1, tol_dza)
   enddo
 end subroutine test_spv_plm_linear
 
@@ -891,7 +794,6 @@ end subroutine test_spv_plm_linear
 !! by -d_alpha (dp_L + dp_R)/2, for the analytic and generic paths.
 subroutine test_spv_alpha_ref_shift(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(EOS_type) :: EOS ! The equation of state structure
   type(hor_index_type) :: HI ! The horizontal index type
   real, dimension(nI,nJ) :: T, S, z_t, z_b, p_t, p_b, dp ! The layer properties [degC], [ppt], [m], [m], [Pa], [Pa]
@@ -917,18 +819,14 @@ subroutine test_spv_alpha_ref_shift(error)
     call init_linear(EOS, (q==2), c_p)
     call run_spv(EOS, HI, T, S, p_t, p_b, a1, dza1, intp1, intx1, inty1)
     call run_spv(EOS, HI, T, S, p_t, p_b, a2, dza2, intp2, intx2, inty2)
-    call check_field(err, "alpha_ref shift of dza, quadrature="//tf(q==2), dza2-dza1, e_dza, 1, 1, 2, nI-1, 2, nJ-1, &
+    call check_field(error, "alpha_ref shift of dza, quadrature="//tf(q==2), dza2-dza1, e_dza, 1, 1, 2, nI-1, 2, nJ-1, &
                      tol_dza)
-    call collect_error(error, err)
-    call check_field(err, "alpha_ref shift of intp, quadrature="//tf(q==2), intp2-intp1, e_intp, 1, 1, 2, nI-1, &
+    call check_field(error, "alpha_ref shift of intp, quadrature="//tf(q==2), intp2-intp1, e_intp, 1, 1, 2, nI-1, &
                      2, nJ-1, tol_intp)
-    call collect_error(error, err)
-    call check_field(err, "alpha_ref shift of intx, quadrature="//tf(q==2), intx2-intx1, e_intx, 0, 1, 1, nI-1, &
+    call check_field(error, "alpha_ref shift of intx, quadrature="//tf(q==2), intx2-intx1, e_intx, 0, 1, 1, nI-1, &
                      2, nJ-1, tol_dza)
-    call collect_error(error, err)
-    call check_field(err, "alpha_ref shift of inty, quadrature="//tf(q==2), inty2-inty1, e_inty, 1, 0, 2, nI-1, &
+    call check_field(error, "alpha_ref shift of inty, quadrature="//tf(q==2), inty2-inty1, e_inty, 1, 0, 2, nI-1, &
                      1, nJ-1, tol_dza)
-    call collect_error(error, err)
   enddo
 end subroutine test_spv_alpha_ref_shift
 
@@ -937,7 +835,6 @@ end subroutine test_spv_alpha_ref_shift
 !! analytic and quadrature paths of avg_specific_vol are compared with these, and for the Wright EOS with each other.
 subroutine test_avg_specific_vol(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(EOS_type) :: EOS, EOS2 ! The equation of state structures
   type(hor_index_type) :: HI ! The horizontal index type
   real, dimension(nI,nJ) :: T, S, z_t, z_b, p_t, p_b, dp ! The layer properties [degC], [ppt], [m], [m], [Pa], [Pa]
@@ -962,21 +859,18 @@ subroutine test_avg_specific_vol(error)
       if (ic == 0) then ; e_avg(i,j) = 1.0 / r_t
       else ; e_avg(i,j) = log(r_b/r_t) / (c*dp(i,j)) ; endif
     enddo ; enddo
-    call check_field(err, "avg_specific_vol c="//digit(ic)//" quadrature="//tf(q==2), avg, e_avg, 1, 1, 2, nI-1, &
+    call check_field(error, "avg_specific_vol c="//digit(ic)//" quadrature="//tf(q==2), avg, e_avg, 1, 1, 2, nI-1, &
                      2, nJ-1, tol_avg)
-    call collect_error(error, err)
     call run_spv(EOS, HI, T, S, p_t, p_b, alpha_ref, dza, intp)
-    call check_field(err, "avg_specific_vol vs dza c="//digit(ic)//" quadrature="//tf(q==2), &
+    call check_field(error, "avg_specific_vol vs dza c="//digit(ic)//" quadrature="//tf(q==2), &
                      alpha_ref + dza/dp, avg, 1, 1, 2, nI-1, 2, nJ-1, tol_avg)
-    call collect_error(error, err)
   enddo ; enddo
 
   ! The Wright EOS has analytic and quadrature forms
   call init_wright(EOS, .false.) ; call init_wright(EOS2, .true.)
   call avg_specific_vol(T, S, p_t, dp, HI, EOS, avg)
   call avg_specific_vol(T, S, p_t, dp, HI, EOS2, avg2)
-  call check_field(err, "avg_specific_vol Wright analytic vs quadrature", avg, avg2, 1, 1, 2, nI-1, 2, nJ-1, tol_avg)
-  call collect_error(error, err)
+  call check_field(error, "avg_specific_vol Wright analytic vs quadrature", avg, avg2, 1, 1, 2, nI-1, 2, nJ-1, tol_avg)
 end subroutine test_avg_specific_vol
 
 ! ------------------------------------------------------------------------------------------------------------------
@@ -989,7 +883,6 @@ end subroutine test_avg_specific_vol
 !! flag, as the density does not depend on the pressure.
 subroutine test_find_depth_uniform(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(EOS_type) :: EOS ! The equation of state structure
   type(unit_scale_type) :: US ! A unit scaling type, which is not used by the routine being tested
   real, parameter :: zt = -100.0, zb = -300.0 ! The top and bottom heights of the layer [m]
@@ -1009,29 +902,23 @@ subroutine test_find_depth_uniform(error)
       frac = fracs(n)
       call find_depth_of_pressure_in_cell(8.0, 8.0, 35.0, 35.0, zt, zb, Pt, Pt + frac*dp, rho_ref, G_e, EOS, US, &
                                           Pb, z_out, z_tol, (b==1))
-      call check_real(err, z_out, zt + frac*(zb - zt), thr=1.0e-9, &
+      call check_real(error, z_out, zt + frac*(zb - zt), thr=1.0e-9, &
                       more="uniform layer height of target "//digit(n)//", bugfix="//tf(b==1))
-      call collect_error(error, err)
-      call check_real(err, Pb, Pt + dp, thr=1.0e-12*dp, more="uniform layer bottom pressure")
-      call collect_error(error, err)
+      call check_real(error, Pb, Pt + dp, thr=1.0e-12*dp, more="uniform layer bottom pressure")
     enddo
     ! Targets at or above the top and at or below the bottom
     call find_depth_of_pressure_in_cell(8.0, 8.0, 35.0, 35.0, zt, zb, Pt, Pt, rho_ref, G_e, EOS, US, &
                                         Pb, z_out, z_tol, (b==1))
-    call check_real(err, z_out, zt, thr=0.0, more="target pressure equal to the top returns the top")
-    call collect_error(error, err)
+    call check_real(error, z_out, zt, thr=0.0, more="target pressure equal to the top returns the top")
     call find_depth_of_pressure_in_cell(8.0, 8.0, 35.0, 35.0, zt, zb, Pt, Pt - 10.0, rho_ref, G_e, EOS, US, &
                                         Pb, z_out, z_tol, (b==1))
-    call check_real(err, z_out, zt, thr=0.0, more="target pressure above the top returns the top")
-    call collect_error(error, err)
+    call check_real(error, z_out, zt, thr=0.0, more="target pressure above the top returns the top")
     call find_depth_of_pressure_in_cell(8.0, 8.0, 35.0, 35.0, zt, zb, Pt, Pt + dp, rho_ref, G_e, EOS, US, &
                                         Pb, z_out, z_tol, (b==1))
-    call check_real(err, z_out, zb, thr=0.0, more="target pressure equal to the bottom returns the bottom")
-    call collect_error(error, err)
+    call check_real(error, z_out, zb, thr=0.0, more="target pressure equal to the bottom returns the bottom")
     call find_depth_of_pressure_in_cell(8.0, 8.0, 35.0, 35.0, zt, zb, Pt, Pt + dp + 1.0e3, rho_ref, G_e, EOS, US, &
                                         Pb, z_out, z_tol, (b==1))
-    call check_real(err, z_out, zb, thr=0.0, more="target pressure below the bottom returns the bottom")
-    call collect_error(error, err)
+    call check_real(error, z_out, zb, thr=0.0, more="target pressure below the bottom returns the bottom")
   enddo
 end subroutine test_find_depth_uniform
 
@@ -1042,7 +929,6 @@ end subroutine test_find_depth_uniform
 !! change over the whole layer.
 subroutine test_find_depth_wright(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(EOS_type) :: EOS ! The equation of state structure
   type(unit_scale_type) :: US ! A unit scaling type, which is not used by the routine being tested
   real, parameter :: zt = -1000.0, zb = -3000.0 ! The top and bottom heights of the layer [m]
@@ -1064,14 +950,11 @@ subroutine test_find_depth_wright(error)
     call find_depth_of_pressure_in_cell(Tt, Tb, St, Sb, zt, zb, Pt, P_tgt, rho_ref, G_e, EOS, US, Pb, z_out, z_tol, &
                                         .true.)
     P_got = Pt + layer_pressure(EOS, Tt, Tb, St, Sb, zt, zb, (zt - z_out)/(zt - zb))
-    call check_real(err, P_got, P_tgt, thr=2.0 * G_e * rho_ref * z_tol, &
+    call check_real(error, P_got, P_tgt, thr=2.0 * G_e * rho_ref * z_tol, &
                     more="pressure at the depth found for the target "//digit(n))
-    call collect_error(error, err)
-    call check_real(err, Pb, Pt + dp_ref, thr=1.0e-11*dp_ref, more="bottom pressure of the Wright layer")
-    call collect_error(error, err)
-    call check_real(err, merge(1.0, 0.0, z_out < z_prev), 1.0, &
+    call check_real(error, Pb, Pt + dp_ref, thr=1.0e-11*dp_ref, more="bottom pressure of the Wright layer")
+    call check_real(error, merge(1.0, 0.0, z_out < z_prev), 1.0, &
                     more="the depth found is below the depth for the previous, lower target pressure")
-    call collect_error(error, err)
     z_prev = z_out
   enddo
 end subroutine test_find_depth_wright
@@ -1535,7 +1418,6 @@ subroutine check_field(error, name, act, expd, lbi, lbj, i0, i1, j0, j1, tol)
   integer, intent(in) :: j0 !< The first index of the second dimension to check
   integer, intent(in) :: j1 !< The last index of the second dimension to check
   real, intent(in) :: tol !< The tolerance for the absolute difference, in the units of the arrays
-  type(error_type), allocatable :: err ! The result of the check
   real :: d, dmax ! The absolute difference and the largest one
   integer :: i, j, iw, jw
   character(len=240) :: msg
@@ -1548,8 +1430,7 @@ subroutine check_field(error, name, act, expd, lbi, lbj, i0, i1, j0, j1, tol)
   enddo ; enddo
   write(msg, '(a,a,2i3,a,es13.5,a,es13.5)') trim(name), ": worst point (i,j) =", iw, jw, &
         ", actual", act(iw,jw), ", expected", expd(iw,jw)
-  call check_real(err, dmax, 0.0, more=trim(msg), thr=tol)
-  call collect_error(error, err)
+  call check_real(error, dmax, 0.0, more=trim(msg), thr=tol)
 end subroutine check_field
 
 end module MOM_density_integrals_tests

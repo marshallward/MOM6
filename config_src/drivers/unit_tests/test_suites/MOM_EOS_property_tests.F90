@@ -19,8 +19,8 @@ use MOM_EOS, only : calculate_density_second_derivs, calculate_spec_vol, calcula
 use MOM_EOS, only : calculate_compress, analytic_int_density_dz, analytic_int_specific_vol_dp
 use MOM_EOS, only : query_compressible, EOS_quadrature, EOS_fit_range, EOS_domain
 use MOM_hor_index, only : hor_index_type
-use testdrive, only : check, error_type, new_unittest, unittest_type
-use MOM_testdrive_utils, only : check_real, collect_error
+use testdrive, only : error_type, new_unittest, unittest_type
+use MOM_testdrive_utils, only : check, check_real
 
 implicit none ; private
 
@@ -148,7 +148,6 @@ end subroutine stencil
 !! + 1)/12 = 1.5) the roundoff error of a single density anomaly divided by the spacing.
 subroutine test_first_derivs_fd(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(EOS_type) :: EOS ! The equation of state structure
   real :: vals(4,-2:2) ! The density anomaly and its derivatives on a stencil [various]
   real :: tol ! The tolerance for a check [various]
@@ -159,21 +158,18 @@ subroutine test_first_derivs_fd(error)
 
     call stencil(EOS, T_pts(ip), S_pts(ip), p_pts(ip), 1, dT_fd, vals)
     tol = fd_trunc*abs(vals(2,0)) + 1.5*rho_round/dT_fd
-    call check_real(err, fd4(vals(1,:), dT_fd), vals(2,0), thr=tol, &
+    call check_real(error, fd4(vals(1,:), dT_fd), vals(2,0), thr=tol, &
           more=pt_label(list_of_EOS(n), T_pts(ip), S_pts(ip), p_pts(ip), "drho_dT vs finite difference"))
-    call collect_error(error, err)
 
     call stencil(EOS, T_pts(ip), S_pts(ip), p_pts(ip), 2, dS_fd, vals)
     tol = fd_trunc*abs(vals(3,0)) + 1.5*rho_round/dS_fd
-    call check_real(err, fd4(vals(1,:), dS_fd), vals(3,0), thr=tol, &
+    call check_real(error, fd4(vals(1,:), dS_fd), vals(3,0), thr=tol, &
           more=pt_label(list_of_EOS(n), T_pts(ip), S_pts(ip), p_pts(ip), "drho_dS vs finite difference"))
-    call collect_error(error, err)
 
     call stencil(EOS, T_pts(ip), S_pts(ip), p_pts(ip), 3, dp_fd, vals)
     tol = fd_trunc*abs(vals(4,0)) + 1.5*rho_round/dp_fd
-    call check_real(err, fd4(vals(1,:), dp_fd), vals(4,0), thr=tol, &
+    call check_real(error, fd4(vals(1,:), dp_fd), vals(4,0), thr=tol, &
           more=pt_label(list_of_EOS(n), T_pts(ip), S_pts(ip), p_pts(ip), "drho_dp vs finite difference"))
-    call collect_error(error, err)
   enddo ; enddo
 end subroutine test_first_derivs_fd
 
@@ -185,7 +181,6 @@ end subroutine test_first_derivs_fd
 !! derivative (deriv_round times the largest magnitude on the stencil) divided by the spacing.
 subroutine test_second_derivs_fd(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(EOS_type) :: EOS ! The equation of state structure
   real :: vT(4,-2:2), vS(4,-2:2), vP(4,-2:2) ! The density anomaly and its derivatives on stencils
                       ! in T, S and p [various]
@@ -234,12 +229,10 @@ subroutine check_fd_second(error, d2, d2_fd, h, first_derivs, label)
   real,             intent(in) :: first_derivs(-2:2) !< The first derivatives on the stencil [A B]
   character(len=*), intent(in) :: label !< A description of the check
 
-  type(error_type), allocatable :: err ! The result of a single check
   real :: tol ! The tolerance for the check [A]
 
   tol = fd_trunc*abs(d2) + 1.5*deriv_round*maxval(abs(first_derivs))/h
-  call check_real(err, d2_fd, d2, thr=tol, more=label)
-  call collect_error(error, err)
+  call check_real(error, d2_fd, d2, thr=tol, more=label)
 end subroutine check_fd_second
 
 !> Check that specific volume is the inverse of density.
@@ -248,7 +241,6 @@ end subroutine check_fd_second
 !! are evaluated from different expressions for several of the equations of state.
 subroutine test_spv_vs_rho(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(EOS_type) :: EOS ! The equation of state structure
   real :: rho, spv ! The density [kg m-3] and specific volume [m3 kg-1]
   integer :: n, ip
@@ -257,9 +249,8 @@ subroutine test_spv_vs_rho(error)
     call init_EOS(EOS, list_of_EOS(n))
     call calculate_density(T_pts(ip), S_pts(ip), p_pts(ip), rho, EOS)
     call calculate_spec_vol(T_pts(ip), S_pts(ip), p_pts(ip), spv, EOS)
-    call check_real(err, rho*spv, 1.0, thr=1000.0*epsilon(1.0), &
+    call check_real(error, rho*spv, 1.0, thr=1000.0*epsilon(1.0), &
           more=pt_label(list_of_EOS(n), T_pts(ip), S_pts(ip), p_pts(ip), "rho * specific_volume"))
-    call collect_error(error, err)
   enddo ; enddo
 end subroutine test_spv_vs_rho
 
@@ -270,7 +261,6 @@ end subroutine test_spv_vs_rho
 !! from derivatives of specific volume and the others from density.
 subroutine test_spv_derivs(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(EOS_type) :: EOS ! The equation of state structure
   real :: rho, drho_dT, drho_dS ! The density [kg m-3] and its derivatives [kg m-3 degC-1], [kg m-3 ppt-1]
   real :: dSV_dT(1), dSV_dS(1) ! The derivatives of specific volume [m3 kg-1 degC-1], [m3 kg-1 ppt-1]
@@ -286,13 +276,11 @@ subroutine test_spv_derivs(error)
     call calculate_specific_vol_derivs(T, S, p, dSV_dT, dSV_dS, EOS)
 
     expect = -drho_dT / rho**2
-    call check_real(err, dSV_dT(1), expect, thr=1.0e-12*abs(expect), &
+    call check_real(error, dSV_dT(1), expect, thr=1.0e-12*abs(expect), &
           more=pt_label(list_of_EOS(n), T(1), S(1), p(1), "dSV_dT vs -drho_dT/rho^2"))
-    call collect_error(error, err)
     expect = -drho_dS / rho**2
-    call check_real(err, dSV_dS(1), expect, thr=1.0e-12*abs(expect), &
+    call check_real(error, dSV_dS(1), expect, thr=1.0e-12*abs(expect), &
           more=pt_label(list_of_EOS(n), T(1), S(1), p(1), "dSV_dS vs -drho_dS/rho^2"))
-    call collect_error(error, err)
   enddo ; enddo
 end subroutine test_spv_derivs
 
@@ -303,7 +291,6 @@ end subroutine test_spv_derivs
 !! equations of state.
 subroutine test_compress(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(EOS_type) :: EOS ! The equation of state structure
   real :: rho, rho_c, drho_dp ! The density from calculate_density and calculate_compress [kg m-3] and
                               ! the compressibility from calculate_compress [s2 m-2]
@@ -315,15 +302,13 @@ subroutine test_compress(error)
     call init_EOS(EOS, list_of_EOS(n))
     call calculate_density(T_pts(ip), S_pts(ip), p_pts(ip), rho, EOS)
     call calculate_compress(T_pts(ip), S_pts(ip), p_pts(ip), rho_c, drho_dp, EOS)
-    call check_real(err, rho_c, rho, thr=1000.0*epsilon(1.0)*rho, &
+    call check_real(error, rho_c, rho, thr=1000.0*epsilon(1.0)*rho, &
           more=pt_label(list_of_EOS(n), T_pts(ip), S_pts(ip), p_pts(ip), "compress density vs density"))
-    call collect_error(error, err)
 
     call stencil(EOS, T_pts(ip), S_pts(ip), p_pts(ip), 3, dp_fd, vals)
     tol = fd_trunc*abs(drho_dp) + 1.5*rho_round/dp_fd
-    call check_real(err, fd4(vals(1,:), dp_fd), drho_dp, thr=tol, &
+    call check_real(error, fd4(vals(1,:), dp_fd), drho_dp, thr=tol, &
           more=pt_label(list_of_EOS(n), T_pts(ip), S_pts(ip), p_pts(ip), "compress drho_dp vs finite difference"))
-    call collect_error(error, err)
   enddo ; enddo
 end subroutine test_compress
 
@@ -331,7 +316,6 @@ end subroutine test_compress
 !! bitwise identical results (the tolerance is zero).
 subroutine test_interfaces(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(EOS_type) :: EOS ! The equation of state structure
   integer, parameter :: np = 5 ! The size of the test arrays [nondim]
   real, parameter :: sentinel = -987.0 ! A value that marks array elements that are not set [various]
@@ -377,48 +361,42 @@ subroutine test_interfaces(error)
       call calculate_density_derivs(T(k), S(k), p(k), a1, b1, EOS)
       call calculate_compress(T(k), S(k), p(k), c1, d1, EOS)
       write(lab, '(a," scalar vs array, point ",i0)') trim(get_EOS_name(list_of_EOS(n))), k
-      call check_real(err, rho(k), r1, thr=0.0, more=trim(lab)//" density") ; call collect_error(error, err)
-      call check_real(err, spv(k), s1, thr=0.0, more=trim(lab)//" spec_vol") ; call collect_error(error, err)
-      call check_real(err, drdT(k), a1, thr=0.0, more=trim(lab)//" drho_dT") ; call collect_error(error, err)
-      call check_real(err, drdS(k), b1, thr=0.0, more=trim(lab)//" drho_dS") ; call collect_error(error, err)
-      call check_real(err, cr(k), c1, thr=0.0, more=trim(lab)//" compress rho") ; call collect_error(error, err)
-      call check_real(err, cdp(k), d1, thr=0.0, more=trim(lab)//" compress drho_dp") ; call collect_error(error, err)
+      call check_real(error, rho(k), r1, thr=0.0, more=trim(lab)//" density")
+      call check_real(error, spv(k), s1, thr=0.0, more=trim(lab)//" spec_vol")
+      call check_real(error, drdT(k), a1, thr=0.0, more=trim(lab)//" drho_dT")
+      call check_real(error, drdS(k), b1, thr=0.0, more=trim(lab)//" drho_dS")
+      call check_real(error, cr(k), c1, thr=0.0, more=trim(lab)//" compress rho")
+      call check_real(error, cdp(k), d1, thr=0.0, more=trim(lab)//" compress drho_dp")
       call calculate_density_second_derivs(T(k), S(k), p(k), a1, b1, c1, e1, f1, EOS)
-      call check_real(err, d2(1,k), a1, thr=0.0, more=trim(lab)//" drho_dS_dS") ; call collect_error(error, err)
-      call check_real(err, d2(2,k), b1, thr=0.0, more=trim(lab)//" drho_dS_dT") ; call collect_error(error, err)
-      call check_real(err, d2(3,k), c1, thr=0.0, more=trim(lab)//" drho_dT_dT") ; call collect_error(error, err)
-      call check_real(err, d2(4,k), e1, thr=0.0, more=trim(lab)//" drho_dS_dP") ; call collect_error(error, err)
-      call check_real(err, d2(5,k), f1, thr=0.0, more=trim(lab)//" drho_dT_dP") ; call collect_error(error, err)
+      call check_real(error, d2(1,k), a1, thr=0.0, more=trim(lab)//" drho_dS_dS")
+      call check_real(error, d2(2,k), b1, thr=0.0, more=trim(lab)//" drho_dS_dT")
+      call check_real(error, d2(3,k), c1, thr=0.0, more=trim(lab)//" drho_dT_dT")
+      call check_real(error, d2(4,k), e1, thr=0.0, more=trim(lab)//" drho_dS_dP")
+      call check_real(error, d2(5,k), f1, thr=0.0, more=trim(lab)//" drho_dT_dP")
       ! The elemental density function must also match
-      call check_real(err, calculate_density_elem(EOS, T(k), S(k), p(k)), r1, thr=0.0, &
-                      more=trim(lab)//" elemental density") ; call collect_error(error, err)
+      call check_real(error, calculate_density_elem(EOS, T(k), S(k), p(k)), r1, thr=0.0, &
+                      more=trim(lab)//" elemental density")
 
       ! With dom, points inside the range are identical to the full-array values and points outside
       ! the range are untouched.
       write(lab, '(a," dom=[2,4] vs full array, point ",i0)') trim(get_EOS_name(list_of_EOS(n))), k
       if ((k >= dom(1)) .and. (k <= dom(2))) then
-        call check_real(err, rhoD(k), rho(k), thr=0.0, more=trim(lab)//" density") ; call collect_error(error, err)
-        call check_real(err, spvD(k), spv(k), thr=0.0, more=trim(lab)//" spec_vol") ; call collect_error(error, err)
-        call check_real(err, drdTD(k), drdT(k), thr=0.0, more=trim(lab)//" drho_dT") ; call collect_error(error, err)
-        call check_real(err, drdSD(k), drdS(k), thr=0.0, more=trim(lab)//" drho_dS") ; call collect_error(error, err)
-        call check_real(err, dsTD(k), dsT(k), thr=0.0, more=trim(lab)//" dSV_dT") ; call collect_error(error, err)
-        call check_real(err, dsSD(k), dsS(k), thr=0.0, more=trim(lab)//" dSV_dS") ; call collect_error(error, err)
-        call check_real(err, crD(k), cr(k), thr=0.0, more=trim(lab)//" compress rho") ; call collect_error(error, err)
-        call check_real(err, cdpD(k), cdp(k), thr=0.0, more=trim(lab)//" compress drho_dp")
-        call collect_error(error, err)
-        call check_real(err, d2D(1,k), d2(1,k), thr=0.0, more=trim(lab)//" drho_dS_dS") ; call collect_error(error, err)
-        call check_real(err, d2D(5,k), d2(5,k), thr=0.0, more=trim(lab)//" drho_dT_dP") ; call collect_error(error, err)
+        call check_real(error, rhoD(k), rho(k), thr=0.0, more=trim(lab)//" density")
+        call check_real(error, spvD(k), spv(k), thr=0.0, more=trim(lab)//" spec_vol")
+        call check_real(error, drdTD(k), drdT(k), thr=0.0, more=trim(lab)//" drho_dT")
+        call check_real(error, drdSD(k), drdS(k), thr=0.0, more=trim(lab)//" drho_dS")
+        call check_real(error, dsTD(k), dsT(k), thr=0.0, more=trim(lab)//" dSV_dT")
+        call check_real(error, dsSD(k), dsS(k), thr=0.0, more=trim(lab)//" dSV_dS")
+        call check_real(error, crD(k), cr(k), thr=0.0, more=trim(lab)//" compress rho")
+        call check_real(error, cdpD(k), cdp(k), thr=0.0, more=trim(lab)//" compress drho_dp")
+        call check_real(error, d2D(1,k), d2(1,k), thr=0.0, more=trim(lab)//" drho_dS_dS")
+        call check_real(error, d2D(5,k), d2(5,k), thr=0.0, more=trim(lab)//" drho_dT_dP")
       else
-        call check_real(err, rhoD(k), sentinel, thr=0.0, more=trim(lab)//" density untouched")
-        call collect_error(error, err)
-        call check_real(err, spvD(k), sentinel, thr=0.0, more=trim(lab)//" spec_vol untouched")
-        call collect_error(error, err)
-        call check_real(err, drdTD(k), sentinel, thr=0.0, more=trim(lab)//" drho_dT untouched")
-        call collect_error(error, err)
-        call check_real(err, cdpD(k), sentinel, thr=0.0, more=trim(lab)//" compress drho_dp untouched")
-        call collect_error(error, err)
-        call check_real(err, d2D(3,k), sentinel, thr=0.0, more=trim(lab)//" drho_dT_dT untouched")
-        call collect_error(error, err)
+        call check_real(error, rhoD(k), sentinel, thr=0.0, more=trim(lab)//" density untouched")
+        call check_real(error, spvD(k), sentinel, thr=0.0, more=trim(lab)//" spec_vol untouched")
+        call check_real(error, drdTD(k), sentinel, thr=0.0, more=trim(lab)//" drho_dT untouched")
+        call check_real(error, cdpD(k), sentinel, thr=0.0, more=trim(lab)//" compress drho_dp untouched")
+        call check_real(error, d2D(3,k), sentinel, thr=0.0, more=trim(lab)//" drho_dT_dT untouched")
       endif
     enddo
   enddo
@@ -431,7 +409,6 @@ end subroutine test_interfaces
 !! specific volume the tolerance is 1000 ulp of the specific volume.
 subroutine test_reference_offsets(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(EOS_type) :: EOS ! The equation of state structure
   real :: rho, rho_a, spv, spv_a ! Full and anomaly versions of density [kg m-3] and specific volume [m3 kg-1]
   real :: spv_ref ! The reference specific volume [m3 kg-1]
@@ -442,14 +419,12 @@ subroutine test_reference_offsets(error)
     call init_EOS(EOS, list_of_EOS(n))
     call calculate_density(T_pts(ip), S_pts(ip), p_pts(ip), rho, EOS)
     call calculate_density(T_pts(ip), S_pts(ip), p_pts(ip), rho_a, EOS, rho_ref=1027.0)
-    call check_real(err, rho_a, rho - 1027.0, thr=1000.0*epsilon(1.0)*rho, &
+    call check_real(error, rho_a, rho - 1027.0, thr=1000.0*epsilon(1.0)*rho, &
           more=pt_label(list_of_EOS(n), T_pts(ip), S_pts(ip), p_pts(ip), "density(rho_ref) vs density - rho_ref"))
-    call collect_error(error, err)
     call calculate_spec_vol(T_pts(ip), S_pts(ip), p_pts(ip), spv, EOS)
     call calculate_spec_vol(T_pts(ip), S_pts(ip), p_pts(ip), spv_a, EOS, spv_ref=spv_ref)
-    call check_real(err, spv_a, spv - spv_ref, thr=1000.0*epsilon(1.0)*spv, &
+    call check_real(error, spv_a, spv - spv_ref, thr=1000.0*epsilon(1.0)*spv, &
           more=pt_label(list_of_EOS(n), T_pts(ip), S_pts(ip), p_pts(ip), "spec_vol(spv_ref) vs spec_vol - spv_ref"))
-    call collect_error(error, err)
   enddo ; enddo
 end subroutine test_reference_offsets
 
@@ -464,7 +439,6 @@ end subroutine test_reference_offsets
 !! the pressure.
 subroutine test_physical_sanity(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(EOS_type) :: EOS ! The equation of state structure
   real :: rho, drho_dT, drho_dS, drho_dp ! The density and its derivatives [kg m-3], [kg m-3 degC-1],
                                          ! [kg m-3 ppt-1], [s2 m-2]
@@ -474,20 +448,16 @@ subroutine test_physical_sanity(error)
     call init_EOS(EOS, list_of_EOS(n))
     call calculate_density_derivs(T_pts(ip), S_pts(ip), p_pts(ip), drho_dT, drho_dS, EOS)
     call calculate_compress(T_pts(ip), S_pts(ip), p_pts(ip), rho, drho_dp, EOS)
-    call check(err, (rho > 1020.0) .and. (rho < 1060.0), "density out of range", &
+    call check(error, (rho > 1020.0) .and. (rho < 1060.0), "density out of range", &
                more=pt_label(list_of_EOS(n), T_pts(ip), S_pts(ip), p_pts(ip), "density"))
-    call collect_error(error, err)
-    call check(err, (drho_dp > 0.0) .and. (1.0/sqrt(drho_dp) > 1400.0) .and. (1.0/sqrt(drho_dp) < 1700.0), &
+    call check(error, (drho_dp > 0.0) .and. (1.0/sqrt(drho_dp) > 1400.0) .and. (1.0/sqrt(drho_dp) < 1700.0), &
                "sound speed out of range", &
                more=pt_label(list_of_EOS(n), T_pts(ip), S_pts(ip), p_pts(ip), "1/sqrt(drho_dp)"))
-    call collect_error(error, err)
-    call check(err, drho_dS > 0.0, "drho_dS is not positive", &
+    call check(error, drho_dS > 0.0, "drho_dS is not positive", &
                more=pt_label(list_of_EOS(n), T_pts(ip), S_pts(ip), p_pts(ip), "drho_dS"))
-    call collect_error(error, err)
     if (T_pts(ip) > 20.0) then
-      call check(err, drho_dT < 0.0, "drho_dT is not negative", &
+      call check(error, drho_dT < 0.0, "drho_dT is not negative", &
                  more=pt_label(list_of_EOS(n), T_pts(ip), S_pts(ip), p_pts(ip), "drho_dT"))
-      call collect_error(error, err)
     endif
   enddo ; enddo
 end subroutine test_physical_sanity
@@ -495,7 +465,6 @@ end subroutine test_physical_sanity
 !> Check the query functions and the fit ranges.
 subroutine test_queries(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(EOS_type) :: EOS ! The equation of state structure
   type(hor_index_type) :: HI ! A horizontal index type with only the index bounds set
   character(len=16) :: expected_name(9) ! The names of the EOS, in the order of list_of_EOS
@@ -508,46 +477,36 @@ subroutine test_queries(error)
 
   do n=1,size(list_of_EOS)
     call init_EOS(EOS, list_of_EOS(n))
-    call check(err, trim(get_EOS_name(list_of_EOS(n))) == trim(expected_name(n)), "Wrong EOS name", &
+    call check(error, trim(get_EOS_name(list_of_EOS(n))) == trim(expected_name(n)), "Wrong EOS name", &
                more="got "//trim(get_EOS_name(list_of_EOS(n)))//", expected "//trim(expected_name(n)))
-    call collect_error(error, err)
-    call check(err, query_compressible(EOS), "EOS should be compressible by default", &
+    call check(error, query_compressible(EOS), "EOS should be compressible by default", &
                more=trim(expected_name(n)))
-    call collect_error(error, err)
-    call check(err, .not.EOS_quadrature(EOS), "EOS_quadrature should be false as set", more=trim(expected_name(n)))
-    call collect_error(error, err)
+    call check(error, .not.EOS_quadrature(EOS), "EOS_quadrature should be false as set", more=trim(expected_name(n)))
 
     call EOS_fit_range(EOS, Tmin, Tmax, Smin, Smax, pmin, pmax)
-    call check(err, (Tmin < Tmax) .and. (Smin < Smax) .and. (pmin < pmax), "Empty fit range", &
+    call check(error, (Tmin < Tmax) .and. (Smin < Smax) .and. (pmin < pmax), "Empty fit range", &
                more=trim(expected_name(n)))
-    call collect_error(error, err)
     do ip=1,n_test_pts
-      call check(err, (T_pts(ip) >= Tmin) .and. (T_pts(ip) <= Tmax) .and. (S_pts(ip) >= Smin) .and. &
+      call check(error, (T_pts(ip) >= Tmin) .and. (T_pts(ip) <= Tmax) .and. (S_pts(ip) >= Smin) .and. &
                       (S_pts(ip) <= Smax) .and. (p_pts(ip) >= pmin) .and. (p_pts(ip) <= pmax), &
                  "Test point outside of the fit range", &
                  more=pt_label(list_of_EOS(n), T_pts(ip), S_pts(ip), p_pts(ip), "fit range"))
-      call collect_error(error, err)
     enddo
   enddo
 
   call init_EOS(EOS, EOS_WRIGHT_FULL)
   call EOS_manual_init(EOS, Compressible=.false., EOS_quadrature=.true.)
-  call check(err, .not.query_compressible(EOS), "Compressible=.false. is not reported", more="query_compressible")
-  call collect_error(error, err)
-  call check(err, EOS_quadrature(EOS), "EOS_quadrature=.true. is not reported", more="EOS_quadrature")
-  call collect_error(error, err)
+  call check(error, .not.query_compressible(EOS), "Compressible=.false. is not reported", more="query_compressible")
+  call check(error, EOS_quadrature(EOS), "EOS_quadrature=.true. is not reported", more="EOS_quadrature")
 
   ! EOS_domain: HI%isc - (HI%isd-1) - halo etc.
   HI%isd = 1 ; HI%isc = 4 ; HI%iec = 9 ; HI%ied = 12
   dom = EOS_domain(HI)
-  call check(err, dom(1) == 4, "EOS_domain start index", more="EOS_domain(HI)")
-  call collect_error(error, err)
-  call check(err, dom(2) == 9, "EOS_domain end index", more="EOS_domain(HI)")
-  call collect_error(error, err)
+  call check(error, dom(1) == 4, "EOS_domain start index", more="EOS_domain(HI)")
+  call check(error, dom(2) == 9, "EOS_domain end index", more="EOS_domain(HI)")
   dom = EOS_domain(HI, halo=2)
-  call check(err, (dom(1) == 2) .and. (dom(2) == 11), "EOS_domain with a halo of 2 should be [2,11]", &
+  call check(error, (dom(1) == 2) .and. (dom(2) == 11), "EOS_domain with a halo of 2 should be [2,11]", &
              more="EOS_domain(HI, halo=2)")
-  call collect_error(error, err)
 end subroutine test_queries
 
 !> Check the linear equation of state against its exact analytic form.
@@ -557,7 +516,6 @@ end subroutine test_queries
 !! zero, and the density is a sum of products that is accurate to a few ulp.
 subroutine test_linear_exact(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(EOS_type) :: EOS ! The equation of state structure
   real, parameter :: R0 = 1000.0, a = -0.25, b = 0.75, c = 5.0e-7 ! The density at (0,0,0) [kg m-3] and the
                            ! derivatives with T [kg m-3 degC-1], S [kg m-3 ppt-1] and p [s2 m-2]
@@ -570,25 +528,24 @@ subroutine test_linear_exact(error)
   do ip=1,n_test_pts
     rho_exact = ((R0 + a*T_pts(ip)) + b*S_pts(ip)) + c*p_pts(ip)
     call calculate_density(T_pts(ip), S_pts(ip), p_pts(ip), rho, EOS)
-    call check_real(err, rho, rho_exact, thr=4.0*epsilon(1.0)*rho_exact, &
+    call check_real(error, rho, rho_exact, thr=4.0*epsilon(1.0)*rho_exact, &
                     more=pt_label(EOS_LINEAR, T_pts(ip), S_pts(ip), p_pts(ip), "density"))
-    call collect_error(error, err)
     call calculate_density_derivs(T_pts(ip), S_pts(ip), p_pts(ip), drho_dT, drho_dS, EOS)
-    call check_real(err, drho_dT, a, thr=0.0, more="linear drho_dT") ; call collect_error(error, err)
-    call check_real(err, drho_dS, b, thr=0.0, more="linear drho_dS") ; call collect_error(error, err)
+    call check_real(error, drho_dT, a, thr=0.0, more="linear drho_dT")
+    call check_real(error, drho_dS, b, thr=0.0, more="linear drho_dS")
     call calculate_compress(T_pts(ip), S_pts(ip), p_pts(ip), rho_c, drho_dp, EOS)
-    call check_real(err, drho_dp, c, thr=0.0, more="linear drho_dp") ; call collect_error(error, err)
+    call check_real(error, drho_dp, c, thr=0.0, more="linear drho_dp")
     call calculate_density_second_derivs(T_pts(ip), S_pts(ip), p_pts(ip), dSS, dST, dTT, dSP, dTP, EOS)
-    call check_real(err, dSS, 0.0, thr=0.0, more="linear drho_dS_dS") ; call collect_error(error, err)
-    call check_real(err, dST, 0.0, thr=0.0, more="linear drho_dS_dT") ; call collect_error(error, err)
-    call check_real(err, dTT, 0.0, thr=0.0, more="linear drho_dT_dT") ; call collect_error(error, err)
-    call check_real(err, dSP, 0.0, thr=0.0, more="linear drho_dS_dP") ; call collect_error(error, err)
-    call check_real(err, dTP, 0.0, thr=0.0, more="linear drho_dT_dP") ; call collect_error(error, err)
+    call check_real(error, dSS, 0.0, thr=0.0, more="linear drho_dS_dS")
+    call check_real(error, dST, 0.0, thr=0.0, more="linear drho_dS_dT")
+    call check_real(error, dTT, 0.0, thr=0.0, more="linear drho_dT_dT")
+    call check_real(error, dSP, 0.0, thr=0.0, more="linear drho_dS_dP")
+    call check_real(error, dTP, 0.0, thr=0.0, more="linear drho_dT_dP")
     call calculate_specific_vol_derivs((/ T_pts(ip) /), (/ S_pts(ip) /), (/ p_pts(ip) /), dSV_dT, dSV_dS, EOS)
-    call check_real(err, dSV_dT(1), -a/rho_exact**2, thr=4.0*epsilon(1.0)*abs(a/rho_exact**2), &
-                    more="linear dSV_dT") ; call collect_error(error, err)
-    call check_real(err, dSV_dS(1), -b/rho_exact**2, thr=4.0*epsilon(1.0)*abs(b/rho_exact**2), &
-                    more="linear dSV_dS") ; call collect_error(error, err)
+    call check_real(error, dSV_dT(1), -a/rho_exact**2, thr=4.0*epsilon(1.0)*abs(a/rho_exact**2), &
+                    more="linear dSV_dT")
+    call check_real(error, dSV_dS(1), -b/rho_exact**2, thr=4.0*epsilon(1.0)*abs(b/rho_exact**2), &
+                    more="linear dSV_dS")
   enddo
 end subroutine test_linear_exact
 
@@ -602,7 +559,6 @@ end subroutine test_linear_exact
 !! density.  The Roquet pair and the two reduced/original Wright forms should be closer still.
 subroutine test_cross_eos_agreement(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(EOS_type) :: EOS ! The equation of state structure
   real :: rho(size(list_of_EOS)) ! The densities from each EOS at a point [kg m-3]
   real :: ref ! The density of the UNESCO EOS at a point [kg m-3]
@@ -617,16 +573,13 @@ subroutine test_cross_eos_agreement(error)
     ref = rho(i_unesco)
     do n=1,size(list_of_EOS)
       if (list_of_EOS(n) == EOS_LINEAR) cycle
-      call check_real(err, rho(n), ref, thr=1.0, &
+      call check_real(error, rho(n), ref, thr=1.0, &
             more=pt_label(list_of_EOS(n), T_pts(ip), S_pts(ip), p_pts(ip), "density vs UNESCO"))
-      call collect_error(error, err)
     enddo
-    call check_real(err, rho(i_rr), rho(i_rs), thr=1.0e-5*rho(i_rr), &
+    call check_real(error, rho(i_rr), rho(i_rs), thr=1.0e-5*rho(i_rr), &
           more=pt_label(EOS_ROQUET_RHO, T_pts(ip), S_pts(ip), p_pts(ip), "density vs ROQUET_SPV"))
-    call collect_error(error, err)
-    call check_real(err, rho(i_w), rho(i_wr), thr=1000.0*epsilon(1.0)*rho(i_w), &
+    call check_real(error, rho(i_w), rho(i_wr), thr=1000.0*epsilon(1.0)*rho(i_w), &
           more=pt_label(EOS_WRIGHT, T_pts(ip), S_pts(ip), p_pts(ip), "density vs WRIGHT_REDUCED"))
-    call collect_error(error, err)
   enddo
 end subroutine test_cross_eos_agreement
 
@@ -672,7 +625,6 @@ end subroutine gl5_nodes
 !! The linear and the three Wright equations of state are the ones with analytic integrals.
 subroutine test_int_density_dz(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(EOS_type) :: EOS ! The equation of state structure
   type(hor_index_type) :: HI ! The horizontal index type
   integer, parameter :: ids(4) = (/ EOS_LINEAR, EOS_WRIGHT, EOS_WRIGHT_FULL, EOS_WRIGHT_REDUCED /) ! The forms
@@ -709,13 +661,11 @@ subroutine test_int_density_dz(error)
         enddo
       enddo
       tol = 1.0e-13 * G_e * rho_0 * (z_t(i,j) - z_b(i,j))
-      call check_real(err, dpa(i,j), dpa_q, thr=tol, &
+      call check_real(error, dpa(i,j), dpa_q, thr=tol, &
                       more=trim(get_EOS_name(ids(n)))//" analytic dpa vs quadrature")
-      call collect_error(error, err)
       tol = 1.0e-13 * G_e * rho_0 * (z_t(i,j) - z_b(i,j))**2
-      call check_real(err, intz_dpa(i,j), intz_q, thr=tol, &
+      call check_real(error, intz_dpa(i,j), intz_q, thr=tol, &
                       more=trim(get_EOS_name(ids(n)))//" analytic intz_dpa vs quadrature")
-      call collect_error(error, err)
     enddo ; enddo
   enddo
 
@@ -742,7 +692,6 @@ end subroutine test_int_density_dz
 !! alpha*dp (or alpha*dp**2), as for the Boussinesq integrals.
 subroutine test_int_spec_vol_dp(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(error_type), allocatable :: err ! The result of a single check
   type(EOS_type) :: EOS ! The equation of state structure
   type(hor_index_type) :: HI ! The horizontal index type
   integer, parameter :: ids(4) = (/ EOS_LINEAR, EOS_WRIGHT, EOS_WRIGHT_FULL, EOS_WRIGHT_REDUCED /) ! The forms
@@ -778,13 +727,11 @@ subroutine test_int_spec_vol_dp(error)
         enddo
       enddo
       tol = 1.0e-13 * alpha_ref * (p_b(i,j) - p_t(i,j))
-      call check_real(err, dza(i,j), dza_q, thr=tol, &
+      call check_real(error, dza(i,j), dza_q, thr=tol, &
                       more=trim(get_EOS_name(ids(n)))//" analytic dza vs quadrature")
-      call collect_error(error, err)
       tol = 1.0e-13 * alpha_ref * (p_b(i,j) - p_t(i,j))**2
-      call check_real(err, intp_dza(i,j), intp_q, thr=tol, &
+      call check_real(error, intp_dza(i,j), intp_q, thr=tol, &
                       more=trim(get_EOS_name(ids(n)))//" analytic intp_dza vs quadrature")
-      call collect_error(error, err)
     enddo ; enddo
   enddo
 
