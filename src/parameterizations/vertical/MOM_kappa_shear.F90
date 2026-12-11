@@ -27,13 +27,22 @@ implicit none ; private
 public Calculate_kappa_shear, Calc_kappa_shear_vertex, kappa_shear_init
 public kappa_shear_is_used, kappa_shear_at_vertex
 
+! These are exposed only for the unit tests in config_src/drivers/unit_tests.
+#ifdef MOM6_UNIT_TEST
+public :: kappa_shear_column, calculate_projected_state, find_kappa_tke
+#endif
+
 ! A note on unit descriptions in comments: MOM6 uses units that can be rescaled for dimensional
 ! consistency testing. These are noted in comments with units like Z, H, L, and T, along with
 ! their mks counterparts with notation like "a velocity [Z T-1 ~> m s-1]".  If the units
 ! vary with the Boussinesq approximation, the Boussinesq variant is given first.
 
 !> This control structure holds the parameters that regulate shear mixing
+#ifdef MOM6_UNIT_TEST
+type, public :: Kappa_shear_CS ! The components are exposed only for the unit tests in config_src/drivers/unit_tests.
+#else
 type, public :: Kappa_shear_CS ; private
+#endif
   real    :: RiNo_crit       !< The critical shear Richardson number for
                              !! shear-entrainment [nondim]. The theoretical value is 0.25.
                              !! The values found by Jackson et al. are 0.25-0.35.
