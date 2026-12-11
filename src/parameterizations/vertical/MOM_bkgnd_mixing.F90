@@ -36,7 +36,11 @@ public calculate_bkgnd_mixing
 ! vary with the Boussinesq approximation, the Boussinesq variant is given first.
 
 !> Control structure including parameters for this module.
+#ifdef MOM6_UNIT_TEST
+type, public :: bkgnd_mixing_cs ! The components are exposed only for the unit tests in config_src/drivers/unit_tests.
+#else
 type, public :: bkgnd_mixing_cs ; private
+#endif
 
   ! Parameters
   real    :: Bryan_Lewis_c1         !< The vertical diffusivity values for  Bryan-Lewis profile

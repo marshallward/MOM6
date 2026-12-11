@@ -16,7 +16,11 @@ implicit none ; private
 #include <MOM_memory.h>
 
 !> Control structure for adaptive coordinates (coord_adapt).
+#ifdef MOM6_UNIT_TEST
+type, public :: adapt_CS ! The components are exposed only for the unit tests in config_src/drivers/unit_tests.
+#else
 type, public :: adapt_CS ; private
+#endif
 
   !> Number of layers/levels
   integer :: nk
