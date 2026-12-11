@@ -12,6 +12,11 @@ implicit none ; private
 public P3M_interpolation
 public P3M_boundary_extrapolation
 
+! These are exposed only for the unit tests in config_src/drivers/unit_tests.
+#ifdef MOM6_UNIT_TEST
+public :: build_cubic_interpolant, is_cubic_monotonic, monotonize_cubic
+#endif
+
 contains
 
 !> Set up a piecewise cubic interpolation from cell averages and estimated
