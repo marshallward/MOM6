@@ -21,10 +21,19 @@ implicit none ; private
 
 public HA_init, HA_accum
 
+! These are exposed only for the unit tests in config_src/drivers/unit_tests.
+#ifdef MOM6_UNIT_TEST
+public :: HA_register, HA_solver
+#endif
+
 #include <MOM_memory.h>
 
 !> The private control structure for storing the HA info of a particular field
+#ifdef MOM6_UNIT_TEST
+type, public :: HA_type ! This type is public only for the unit tests.
+#else
 type, private :: HA_type
+#endif
   character(len=16) :: key = "none"          !< Name of the field of which harmonic analysis is to be performed
   character(len=1)  :: grid                  !< The grid on which the field is defined ('h', 'q', 'u', or 'v')
   real :: old_time = -1.0                    !< The time of the previous accumulating step [T ~> s]
@@ -37,13 +46,21 @@ type, private :: HA_type
 end type HA_type
 
 !> A linked list of control structures that store the HA info of different fields
+#ifdef MOM6_UNIT_TEST
+type, public :: HA_node ! This type is public only for the unit tests.
+#else
 type, private :: HA_node
+#endif
   type(HA_type)          :: this             !< Control structure of the current field in the list
   type(HA_node), pointer :: next             !< The list of other fields
 end type HA_node
 
 !> The public control structure of the MOM_harmonic_analysis module
+#ifdef MOM6_UNIT_TEST
+type, public :: harmonic_analysis_CS ! The components are public only for the unit tests.
+#else
 type, public :: harmonic_analysis_CS ; private
+#endif
   logical :: HAready = .false.               !< If true, perform harmonic analysis
   type(time_type) :: &
     time_start, &                            !< Start time of harmonic analysis
