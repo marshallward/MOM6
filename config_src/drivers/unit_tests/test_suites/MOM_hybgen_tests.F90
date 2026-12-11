@@ -17,7 +17,7 @@ use coord_hycom,       only : hycom_CS, init_coord_hycom, set_hycom_params, buil
 use regrid_interp,     only : interp_CS_type, set_interp_scheme, set_interp_extrap, set_interp_answer_date
 use MOM_remapping,     only : remapping_CS, initialize_remapping, end_remapping
 use MOM_EOS,           only : EOS_type, EOS_manual_init, EOS_LINEAR, calculate_density
-use testdrive,         only : error_type, new_unittest, unittest_type
+use testdrive,         only : error_type, new_unittest, unittest_type, to_string
 use MOM_testdrive_utils, only : check, check_real, check_real_array
 
 implicit none ; private
@@ -104,7 +104,7 @@ subroutine test_cushn_interior(error)
   do n = -4, 1
     x = real(n)
     call check_real(error, cushn(x*dp0, dp0), dp0 * (1.0 + (x + 4.0)**2 / 36.0), &
-                    more="cushn(x*dp0, dp0) for x="//trim(int_str(n)), thr=1.e-13)
+                    more="cushn(x*dp0, dp0) for x="//to_string(n), thr=1.e-13)
   enddo
   ! Hand values: x=0 gives 1+16/36 = 13/9, x=-1 gives 1.25 and x=-4 gives exactly dp0.
   call check_real(error, cushn(0.0, 9.0), 13.0, more="cushn(0, 9)", thr=1.e-13)
@@ -150,16 +150,10 @@ subroutine test_cushn_zero_scaling(error)
   do n = -5, 4
     ! Scaling by a power of 2 times 1.5 is not exact, so use a roundoff-sized tolerance.
     call check_real(error, cushn(a*real(n), a*1.5), a*cushn(real(n), 1.5), &
-                    more="cushn(a*delp, a*dp0) = a*cushn(delp, dp0), delp="//trim(int_str(n)), thr=1.e-13)
+                    more="cushn(a*delp, a*dp0) = a*cushn(delp, dp0), delp="//to_string(n), thr=1.e-13)
   enddo
 end subroutine test_cushn_zero_scaling
 
-!> Format an integer for use in a label.
-function int_str(n) result(s)
-  integer, intent(in) :: n !< The integer to convert
-  character(len=12) :: s   !< The resulting string
-  write(s, '(i0)') n
-end function int_str
 
 !> A column that already sits on the minimum-thickness z-coordinate has all layers fixed.
 subroutine test_init_z_equilibrium(error)
@@ -269,7 +263,7 @@ subroutine test_init_terrain_following(error)
     call hybgen_column_init(4, 4, dp0k, ds0k, 0.0, 0.0, 0.5, 50., 10., h_tot, 1.0, h, &
                             fixlay, qhrlx, dp0ij, dp0cum)
     call check_real(error, dp0cum(5), h_tot, more="terrain-following minimum depths fill the column, h_tot=" &
-                    //trim(int_str(nint(h_tot))), thr=1.e-12)
+                    //to_string(nint(h_tot)), thr=1.e-12)
   enddo
 
   ! With dilate = 2, the minimum thicknesses are doubled and a column of twice the depth is equivalent.
@@ -472,7 +466,7 @@ subroutine test_regrid_invariants(error)
     call hybgen_column_init(5, 0, dp0k, ds0k, 3.0, 0.0, 0.5, dp0k(1), 0.0, h_tot, 1.0, h, &
                             fixlay, qhrlx, dp0ij, dp0cum)
     call hybgen_column_regrid(CS, 5, 0.0, tgt, fixlay, qhrlx, dp0ij, dp0cum, R, h, dp_int)
-    call check_regrid_invariants(error, 5, h, dp_int, "case "//trim(int_str(n)))
+    call check_regrid_invariants(error, 5, h, dp_int, "case "//to_string(n))
   enddo
 end subroutine test_regrid_invariants
 
@@ -672,11 +666,11 @@ subroutine test_unmix_conservation(error)
     call column_density(EOS, 5, T, S, R)
     Th0 = sum(h(1:5)*T) ; Sh0 = sum(h(1:5)*S) ; Trh0 = sum(h(1:5)*tr(:,1))
     call hybgen_column_unmix(CS, 5, tgt, T, S, R, EOS, 1, tr, trcflg, 1, qhrlx, h, .false., 1.e-6)
-    call check_real(error, sum(h(1:5)*T), Th0, more="heat, case "//trim(int_str(n)), thr=1.e-12*abs(Th0))
-    call check_real(error, sum(h(1:5)*S), Sh0, more="salt, case "//trim(int_str(n)), thr=1.e-12*abs(Sh0))
-    call check_real(error, sum(h(1:5)*tr(:,1)), Trh0, more="tracer, case "//trim(int_str(n)), thr=1.e-12*abs(Trh0))
-    call check_real(error, sum(h(1:5)), 45.+real(n), more="thickness, case "//trim(int_str(n)), thr=1.e-12*45.)
-    call check(error, all(h(1:5) >= 0.0), .true., more="non-negative thicknesses, case "//trim(int_str(n)))
+    call check_real(error, sum(h(1:5)*T), Th0, more="heat, case "//to_string(n), thr=1.e-12*abs(Th0))
+    call check_real(error, sum(h(1:5)*S), Sh0, more="salt, case "//to_string(n), thr=1.e-12*abs(Sh0))
+    call check_real(error, sum(h(1:5)*tr(:,1)), Trh0, more="tracer, case "//to_string(n), thr=1.e-12*abs(Trh0))
+    call check_real(error, sum(h(1:5)), 45.+real(n), more="thickness, case "//to_string(n), thr=1.e-12*45.)
+    call check(error, all(h(1:5) >= 0.0), .true., more="non-negative thicknesses, case "//to_string(n))
   enddo
 end subroutine test_unmix_conservation
 

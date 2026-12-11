@@ -13,6 +13,12 @@ use testdrive, only : run_testsuite, test_failed, to_string, unittest_type
 implicit none ; private
 
 public :: collect_error, run_unit_test_driver, check, check_real, check_real_array, check_int_array, fail
+public :: check_ulp_accuracy
+
+integer, parameter :: realquad = selected_real_kind(p=30, r=300)
+  !< Potential real128 precision kind.  If unavailable, this will be negative.
+integer, parameter :: realq = merge(realquad, kind(1.), realquad >= 0.)
+  !< Real128 if it is available, or otherwise the default real kind
 
 !> Check a condition or compare a value against the expected value, with the same arguments as the
 !! check() from test-drive.  Unlike test-drive's check(), a failure is added to any failures
@@ -273,5 +279,115 @@ subroutine check_int_array(error, actual, expected, more)
       to_string(first_bad)//", expected "//to_string(expected(first_bad))//" but got "// &
       to_string(actual(first_bad)), more)
 end subroutine check_int_array
+
+!> Compute the function accuracy relative to a real128-precision reference.
+!! Absolute, relative, and ULP error is computed, as well as the number of
+!! points above 0.5 and 1 ULP.  An error is raised if any point exceeds the
+!! optionally prescribed maximum ULP tolerance.
+subroutine check_ulp_accuracy(error, x, val, ref, max_ulp_tol)
+  type(error_type), allocatable, intent(inout) :: error !< All failures, if any
+
+  real, intent(in) :: x(:)
+    !< Input grid [nondim]
+  real, intent(in) :: val(:)
+    !< Results [nondim]
+  real(kind=realq), intent(in) :: ref(:)
+    !< Quad reference [nondim]
+  real, optional, intent(in) :: max_ulp_tol
+    !< ULP tolerance [nondim]
+
+  real(kind=realq) :: err, rel_err, ulp_err
+    ! Absolute, relative, and ULP errors [nondim]
+
+  real :: max_abs_err, max_rel_err, max_ulp
+    ! Maximum absolute, relative, and ULP errors [nondim]
+  real :: sum_abs_err, sum_rel_err, sum_sq_err
+    ! Sums of absolute, relative, and squared errors [nondim]
+  real :: x_max_abs, x_max_rel, x_max_ulp
+    ! Inputs at maximum absolute, relative, and ULP errors [nondim]
+  real :: ulp_val
+    ! Reference spacing [nondim]
+
+  integer :: count_exact, count_half_ulp, count_one_ulp
+  integer :: i, npts
+
+  npts = size(x)
+
+  ! Initialize statistics
+  max_abs_err = 0.
+  max_rel_err = 0.
+  max_ulp = 0.
+  sum_abs_err = 0.
+  sum_rel_err = 0.
+  sum_sq_err = 0.
+  count_exact = 0
+  count_half_ulp = 0
+  count_one_ulp = 0
+
+  do i = 1, npts
+    ! Absolute error
+    err = abs(real(val(i), realq) - ref(i))
+
+    sum_abs_err = sum_abs_err + err
+    sum_sq_err = sum_sq_err + err * err
+
+    ! Update max error
+    if (err > max_abs_err) then
+      max_abs_err = err
+      x_max_abs = x(i)
+    endif
+
+    ! Relative error
+
+    if (ref(i) /= 0.) then
+      rel_err = err / abs(ref(i))
+
+      sum_rel_err = sum_rel_err + rel_err
+
+      if (rel_err > max_rel_err) then
+        max_rel_err = rel_err
+        x_max_rel = x(i)
+      endif
+    endif
+
+    ! Report error relative to ULP
+
+    ulp_val = spacing(real(ref(i)))
+    ulp_err = abs(val(i) - ref(i)) / ulp_val
+
+    if (ulp_err > max_ulp) then
+      max_ulp = ulp_err
+      x_max_ulp = x(i)
+    endif
+
+    if (ulp_err < 0.5) count_exact = count_exact + 1
+    if (ulp_err >= 0.5) count_half_ulp = count_half_ulp + 1
+    if (ulp_err >= 1.0) count_one_ulp = count_one_ulp + 1
+  enddo
+
+  print '(2x,"Tested ", i0, " points")', npts
+
+  ! NOTE: Floats use t25 assuming a positive sign as blank
+  print '(2x,"max abs err:", t25, ES12.5, " at input = ", ES14.5E3)', &
+      max_abs_err, x_max_abs
+  print '(2x,"max rel err:", t25, ES12.5, " at input = ", ES14.5E3)', &
+      max_rel_err, x_max_rel
+  print '(2x,"max ULP err (vs quad):", t26, f12.10, " at input = ", ES14.5E3)', &
+      max_ulp, x_max_ulp
+  print '(2x,"mean abs err:", t25, ES12.5)', sum_abs_err / npts
+  print '(2x,"mean rel err:", t25, ES12.5)', sum_rel_err / npts
+  print '(2x,"RMS err:", t25, ES12.5)', sqrt(sum_sq_err / npts)
+
+  print '(2x,"correct (<0.5 ULP):", t25, i0, 1x, "(", f6.2, "%)")', &
+      count_exact, 100. * count_exact / npts
+  print '(2x,"above 0.5 ULP:", t26, i0, 1x, "(", f6.2, "%)")', &
+      count_half_ulp, 100. * count_half_ulp / npts
+  print '(2x,"above 1 ULP:", t26, i0, 1x, "(", f6.2, "%)")', &
+      count_one_ulp, 100. * count_one_ulp / npts
+
+  if (present(max_ulp_tol)) then
+    call check(error, max_ulp < max_ulp_tol, "Max ULP error exceeds tolerance")
+  endif
+end subroutine check_ulp_accuracy
 
 end module MOM_testdrive_utils

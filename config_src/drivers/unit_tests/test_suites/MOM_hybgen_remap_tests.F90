@@ -18,7 +18,7 @@ use MOM_hybgen_remap, only : hybgen_plm_coefs, hybgen_ppm_coefs, hybgen_weno_coe
 use Recon1d_PLM_hybgen, only : PLM_hybgen
 use Recon1d_PPM_hybgen, only : PPM_hybgen
 use MOM_remapping, only : remapping_CS, initialize_remapping, remapping_core_h, end_remapping
-use testdrive, only : error_type, new_unittest, unittest_type
+use testdrive, only : error_type, new_unittest, unittest_type, to_string
 use MOM_testdrive_utils, only : check_real, check_real_array
 
 implicit none ; private
@@ -133,19 +133,13 @@ subroutine check_parabolas(error, edges, s, label)
     ! The bound |a6| <= |da| is met with equality in the limited cells, so a relative tolerance of a
     ! few round-off errors in terms of size 10 is needed.
     call check_real(error, max(abs(a6) - abs(da), 0.0), 0.0, thr=tol, &
-                    more=label//" |a6| > |da| in layer "//trim(int_str(k)))
+                    more=label//" |a6| > |da| in layer "//to_string(k))
     ! The cell mean must lie between the edge values for a monotonic parabola.
     call check_real(error, max(-(s(k) - edges(k,1))*(edges(k,2) - s(k)), 0.0), 0.0, thr=tol, &
-                    more=label//" mean outside edge values in layer "//trim(int_str(k)))
+                    more=label//" mean outside edge values in layer "//to_string(k))
   enddo
 end subroutine check_parabolas
 
-!> Convert a small integer to a string
-function int_str(n) result(str)
-  integer, intent(in) :: n !< The integer to convert
-  character(len=12) :: str !< The string
-  write(str, '(I0)') n
-end function int_str
 
 ! ---------------------------------------------------------------------------------------------------
 ! PLM tests
@@ -241,7 +235,7 @@ subroutine test_plm_no_new_extrema(error)
       viol = max(viol, (top - s(k,1))*(top - s(k-1,1)))
       viol = max(viol, (bot - s(k,1))*(bot - s(k+1,1)))
     enddo
-    call check_real(error, viol, 0.0, thr=1.0e-14, more="PLM extrema violation, column "//trim(int_str(ic)))
+    call check_real(error, viol, 0.0, thr=1.0e-14, more="PLM extrema violation, column "//to_string(ic))
   enddo
 end subroutine test_plm_no_new_extrema
 
@@ -290,7 +284,7 @@ subroutine test_plm_reversal(error)
     call hybgen_plm_coefs(s, dp_nu, slope, nk, 1, thin)
     call hybgen_plm_coefs(sr, reversed(dp_nu), slope_r, nk, 1, thin)
     call check_real_array(error, reversed(slope_r(:,1)), -slope(:,1), thr=1.0e-14, &
-                          more="reversed column "//trim(int_str(ic)))
+                          more="reversed column "//to_string(ic))
   enddo
 end subroutine test_plm_reversal
 
@@ -304,7 +298,7 @@ subroutine test_plm_fields(error)
   call hybgen_plm_coefs(s, dp_nu, slope, nk, 3, thin)
   do i=1,3
     call hybgen_plm_coefs(s(:,i:i), dp_nu, slope1, nk, 1, thin)
-    call check_real_array(error, slope(:,i), slope1(:,1), thr=0.0, more="field "//trim(int_str(i)))
+    call check_real_array(error, slope(:,i), slope1(:,1), thr=0.0, more="field "//to_string(i))
   enddo
 end subroutine test_plm_fields
 
@@ -342,9 +336,9 @@ subroutine test_ppm_linear(error)
       call hybgen_ppm_coefs(s, dp, edges, nk, 1, thin)
       do k=3,nk-2
         call check_real(error, edges(k,1,1), 2.0 + g*xi(k), thr=tol, &
-                        more="top edge, layer "//trim(int_str(k))//" grid "//trim(int_str(ig2)))
+                        more="top edge, layer "//to_string(k)//" grid "//to_string(ig2))
         call check_real(error, edges(k,2,1), 2.0 + g*xi(k+1), thr=tol, &
-                        more="bottom edge, layer "//trim(int_str(k))//" grid "//trim(int_str(ig2)))
+                        more="bottom edge, layer "//to_string(k)//" grid "//to_string(ig2))
       enddo
       ! The end layers are PCM
       call check_real(error, edges(1,1,1), s(1,1), thr=0.0, more="top layer left")
@@ -381,7 +375,7 @@ subroutine test_ppm_monotone(error)
     if (ic==2) s(:,1) = s_osc
     if (ic==3) s(:,1) = s_sharp
     call hybgen_ppm_coefs(s, dp_nu, edges, nk, 1, thin)
-    call check_parabolas(error, edges(:,:,1), s(:,1), "PPM column "//trim(int_str(ic)))
+    call check_parabolas(error, edges(:,:,1), s(:,1), "PPM column "//to_string(ic))
   enddo
 end subroutine test_ppm_monotone
 
@@ -430,9 +424,9 @@ subroutine test_ppm_reversal(error)
     call hybgen_ppm_coefs(s, dp_nu, edges, nk, 1, thin)
     call hybgen_ppm_coefs(sr, reversed(dp_nu), edges_r, nk, 1, thin)
     call check_real_array(error, reversed(edges_r(:,2,1)), edges(:,1,1), thr=tol, &
-                          more="reversed top edges, column "//trim(int_str(ic)))
+                          more="reversed top edges, column "//to_string(ic))
     call check_real_array(error, reversed(edges_r(:,1,1)), edges(:,2,1), thr=tol, &
-                          more="reversed bottom edges, column "//trim(int_str(ic)))
+                          more="reversed bottom edges, column "//to_string(ic))
   enddo
 end subroutine test_ppm_reversal
 
@@ -470,9 +464,9 @@ subroutine test_weno_linear(error)
       call hybgen_weno_coefs(s, dp, edges, nk, 1, thin)
       do k=3,nk-2
         call check_real(error, edges(k,1,1), 2.0 + g*xi(k), thr=tol, &
-                        more="top edge, layer "//trim(int_str(k))//" grid "//trim(int_str(ig2)))
+                        more="top edge, layer "//to_string(k)//" grid "//to_string(ig2))
         call check_real(error, edges(k,2,1), 2.0 + g*xi(k+1), thr=tol, &
-                        more="bottom edge, layer "//trim(int_str(k))//" grid "//trim(int_str(ig2)))
+                        more="bottom edge, layer "//to_string(k)//" grid "//to_string(ig2))
       enddo
       call check_real(error, edges(1,1,1), s(1,1), thr=0.0, more="top layer left")
       call check_real(error, edges(nk,2,1), s(nk,1), thr=0.0, more="bottom layer right")
@@ -505,7 +499,7 @@ subroutine test_weno_monotone(error)
     if (ic==2) s(:,1) = s_osc
     if (ic==3) s(:,1) = s_sharp
     call hybgen_weno_coefs(s, dp_nu, edges, nk, 1, thin)
-    call check_parabolas(error, edges(:,:,1), s(:,1), "WENO column "//trim(int_str(ic)))
+    call check_parabolas(error, edges(:,:,1), s(:,1), "WENO column "//to_string(ic))
   enddo
 end subroutine test_weno_monotone
 
@@ -552,9 +546,9 @@ subroutine test_weno_reversal(error)
     call hybgen_weno_coefs(s, dp_nu, edges, nk, 1, thin)
     call hybgen_weno_coefs(sr, reversed(dp_nu), edges_r, nk, 1, thin)
     call check_real_array(error, reversed(edges_r(:,2,1)), edges(:,1,1), thr=tol, &
-                          more="reversed top edges, column "//trim(int_str(ic)))
+                          more="reversed top edges, column "//to_string(ic))
     call check_real_array(error, reversed(edges_r(:,1,1)), edges(:,2,1), thr=tol, &
-                          more="reversed bottom edges, column "//trim(int_str(ic)))
+                          more="reversed bottom edges, column "//to_string(ic))
   enddo
 end subroutine test_weno_reversal
 
@@ -577,7 +571,7 @@ subroutine test_plm_vs_recon1d(error)
     call hybgen_plm_coefs(s, dp_nu, slope, nk, 1, thin)
     call r%init(nk, h_neglect=thin)
     call r%reconstruct(dp_nu, s(:,1))
-    call check_real_array(error, r%slp(:), slope(:,1), thr=1.0e-14, more="PLM_hybgen column "//trim(int_str(ic)))
+    call check_real_array(error, r%slp(:), slope(:,1), thr=1.0e-14, more="PLM_hybgen column "//to_string(ic))
   enddo
 end subroutine test_plm_vs_recon1d
 
@@ -595,8 +589,8 @@ subroutine test_ppm_vs_recon1d(error)
   call r%init(nk, h_neglect=thin)
   call r%reconstruct(dp_nu, s(:,1))
   do k=3,nk-2
-    call check_real(error, r%ul(k), edges(k,1,1), thr=tol, more="left edge, layer "//trim(int_str(k)))
-    call check_real(error, r%ur(k), edges(k,2,1), thr=tol, more="right edge, layer "//trim(int_str(k)))
+    call check_real(error, r%ul(k), edges(k,1,1), thr=tol, more="left edge, layer "//to_string(k))
+    call check_real(error, r%ur(k), edges(k,2,1), thr=tol, more="right edge, layer "//to_string(k))
   enddo
 end subroutine test_ppm_vs_recon1d
 
@@ -624,7 +618,7 @@ subroutine test_remap_conservation(error)
       if (ic==3) s(:) = s_sharp
       call remapping_core_h(cs, nk, dp_nu, s, nk, h1, u1)
       call check_real(error, sum(h1(:)*u1(:)), sum(dp_nu(:)*s(:)), thr=1.0e-12, &
-                      more=trim(schemes(is))//" integral, column "//trim(int_str(ic)))
+                      more=trim(schemes(is))//" integral, column "//to_string(ic))
     enddo
     s(:) = 4.5
     call remapping_core_h(cs, nk, dp_nu, s, nk, h1, u1)

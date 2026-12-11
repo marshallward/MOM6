@@ -18,7 +18,7 @@ use PQM_functions, only : PQM_reconstruction, PQM_boundary_extrapolation, PQM_bo
 use regrid_edge_values, only : edge_values_explicit_h2, edge_values_implicit_h4, edge_slopes_implicit_h3
 use regrid_interp, only : interp_CS_type, set_interp_scheme, set_interp_extrap, set_interp_answer_date
 use regrid_interp, only : regridding_set_ppolys, build_and_interpolate_grid, DEGREE_MAX
-use testdrive, only : error_type, new_unittest, unittest_type
+use testdrive, only : error_type, new_unittest, unittest_type, to_string
 use MOM_testdrive_utils, only : check, check_real, check_real_array
 
 implicit none ; private
@@ -154,7 +154,7 @@ subroutine check_vs_poly(error, label, n, x, p, np, coef, deg, k1, k2, tol)
                evaluation_polynomial(p, np, x(k) + xi*(x(k+1)-x(k))))
     if (.not.(diff <= worst)) then ; worst = diff ; k_worst = k ; endif ! This also catches NaNs.
   enddo ; enddo
-  call check_real(error, worst, 0.0, more=label//": polynomial differs in cell "//int_str(k_worst), thr=tol)
+  call check_real(error, worst, 0.0, more=label//": polynomial differs in cell "//to_string(k_worst), thr=tol)
 end subroutine check_vs_poly
 
 !> Check that the polynomial in each cell has the cell mean to round-off
@@ -177,7 +177,7 @@ subroutine check_means(error, label, n, u, coef, deg, tol)
     do i=1,deg+1 ; mean = mean + coef(k,i) / real(i) ; enddo
     if (.not.(abs(mean-u(k)) <= worst)) then ; worst = abs(mean-u(k)) ; k_worst = k ; endif
   enddo
-  call check_real(error, worst, 0.0, more=label//": cell mean differs in cell "//int_str(k_worst), thr=tol)
+  call check_real(error, worst, 0.0, more=label//": cell mean differs in cell "//to_string(k_worst), thr=tol)
 end subroutine check_means
 
 !> Check that the polynomials are bounded by the means of the neighboring cells and, optionally,
@@ -211,21 +211,15 @@ subroutine check_bounded(error, label, n, u, coef, deg, increasing, tol, skip_bo
     enddo
   enddo
   if (.not.present(skip_bounds)) then ; call check_real(error, max(over,0.0), 0.0, &
-                        more=label//": value outside neighboring means in cell "//int_str(k_over), thr=tol)
+                        more=label//": value outside neighboring means in cell "//to_string(k_over), thr=tol)
   elseif (.not.skip_bounds) then ; call check_real(error, max(over,0.0), 0.0, &
-                        more=label//": value outside neighboring means in cell "//int_str(k_over), thr=tol)
+                        more=label//": value outside neighboring means in cell "//to_string(k_over), thr=tol)
   endif
   if (increasing) then
-    call check_real(error, max(drop,0.0), 0.0, more=label//": profile decreases in cell "//int_str(k_drop), thr=tol)
+    call check_real(error, max(drop,0.0), 0.0, more=label//": profile decreases in cell "//to_string(k_drop), thr=tol)
   endif
 end subroutine check_bounded
 
-!> A short string for an integer
-function int_str(i) result(s)
-  integer, intent(in) :: i !< The integer
-  character(len=12)   :: s !< The string
-  write(s, '(i0)') i
-end function int_str
 
 ! ---------------------------------------------------------------------------------------------------
 ! polynomial_functions
@@ -332,7 +326,7 @@ subroutine test_p1m_linear(error)
     edge(:,:) = 0.0 ; coef(:,:) = 0.0
     call edge_values_explicit_h2(nz, h_std, u, edge)
     call P1M_interpolation(nz, h_std, u, edge, coef, h_neglect, answer_date=dates(id))
-    call check_vs_poly(error, "P1M interior, date "//int_str(dates(id)), nz, x, p, 2, coef, 1, 2, nz-1, 1.0e-13)
+    call check_vs_poly(error, "P1M interior, date "//to_string(dates(id)), nz, x, p, 2, coef, 1, 2, nz-1, 1.0e-13)
     ! Without extrapolation the outer edge value of a boundary cell is its mean.
     call check_real(error, coef(1,1), u(1), more="P1M left edge of cell 1 is its mean", thr=0.0)
     call check_real(error, coef(nz,1)+coef(nz,2), u(nz), more="P1M right edge of the last cell is its mean", thr=0.0)
@@ -340,7 +334,7 @@ subroutine test_p1m_linear(error)
 
   ! Continuity of the edge values through the column
   do k=1,nz-1
-    call check_real(error, edge(k,2), edge(k+1,1), more="P1M edge value continuity at interface "//int_str(k+1), &
+    call check_real(error, edge(k,2), edge(k+1,1), more="P1M edge value continuity at interface "//to_string(k+1), &
                     thr=0.0)
   enddo
 end subroutine test_p1m_linear
@@ -363,9 +357,9 @@ subroutine test_p1m_monotone(error)
     edge(:,:) = 0.0 ; coef(:,:) = 0.0
     call edge_values_explicit_h2(nz, h_std, u_step, edge)
     call P1M_interpolation(nz, h_std, u_step, edge, coef, h_neglect, answer_date=dates(id))
-    call check_bounded(error, "P1M step data, date "//int_str(dates(id)), nz, u_step, coef, 1, .true., 1.0e-13)
+    call check_bounded(error, "P1M step data, date "//to_string(dates(id)), nz, u_step, coef, 1, .true., 1.0e-13)
     do k=1,nz-1
-      call check_real(error, coef(k,1)+coef(k,2), coef(k+1,1), more="P1M continuity at interface "//int_str(k+1), &
+      call check_real(error, coef(k,1)+coef(k,2), coef(k+1,1), more="P1M continuity at interface "//to_string(k+1), &
                       thr=1.0e-13)
     enddo
 
@@ -399,8 +393,8 @@ subroutine test_p1m_extrap(error)
     call edge_values_explicit_h2(nz, h_std, u, edge)
     call P1M_interpolation(nz, h_std, u, edge, coef, h_neglect)
     call P1M_boundary_extrapolation(nz, h_std, u, edge, coef)
-    call check_vs_poly(error, "P1M extrapolated linear profile "//int_str(n), nz, x, pp, 2, coef, 1, 1, nz, 1.0e-13)
-    call check_means(error, "P1M extrapolated linear profile "//int_str(n), nz, u, coef, 1, 1.0e-13)
+    call check_vs_poly(error, "P1M extrapolated linear profile "//to_string(n), nz, x, pp, 2, coef, 1, 1, nz, 1.0e-13)
+    call check_means(error, "P1M extrapolated linear profile "//to_string(n), nz, u, coef, 1, 1.0e-13)
     call check_real(error, edge(1,1), e_exact(1,1), more="P1M extrapolated outer edge value, cell 1", thr=1.0e-13)
     call check_real(error, edge(nz,2), e_exact(nz,2), more="P1M extrapolated outer edge value, last cell", thr=1.0e-13)
   enddo
@@ -433,8 +427,8 @@ subroutine test_pqm_quartic(error)
     else
       call PQM_reconstruction(nz, h_std, u, edge, slope, coef, h_neglect, answer_date=dates(id))
     endif
-    call check_vs_poly(error, "PQM quartic, date index "//int_str(id), nz, x, p, 5, coef, 4, 2, nz-1, 1.0e-11)
-    call check_means(error, "PQM quartic, date index "//int_str(id), nz, u, coef, 4, 1.0e-12)
+    call check_vs_poly(error, "PQM quartic, date index "//to_string(id), nz, x, p, 5, coef, 4, 2, nz-1, 1.0e-11)
+    call check_means(error, "PQM quartic, date index "//to_string(id), nz, u, coef, 4, 1.0e-12)
     ! The boundary cells are reconstructed as constants.
     call check_real(error, coef(1,1), u(1), more="PQM boundary cell 1 constant", thr=0.0)
     ! The quartic coefficients are 30u - 12u - 18u and similar, which leave round-off of a few ulps of 30u.
@@ -477,13 +471,13 @@ subroutine test_pqm_limited(error)
     call PQM_reconstruction(nz, h_std, u_step, edge, slope, coef, h_neglect, answer_date=dates(id))
     ! The mean is built into the quartic coefficients, so only round-off (a few ulps of the
     ! largest coefficient, which are of order 100) can enter.
-    call check_means(error, "PQM step data, date "//int_str(dates(id)), nz, u_step, coef, 4, 1.0e-12)
-    call check_bounded(error, "PQM step data, date "//int_str(dates(id)), nz, u_step, coef, 4, .true., 1.0e-12)
+    call check_means(error, "PQM step data, date "//to_string(dates(id)), nz, u_step, coef, 4, 1.0e-12)
+    call check_bounded(error, "PQM step data, date "//to_string(dates(id)), nz, u_step, coef, 4, .true., 1.0e-12)
 
     call implicit_edges(nz, h_std, u_two, edge, slope, dates(id))
     call PQM_reconstruction(nz, h_std, u_two, edge, slope, coef, h_neglect, answer_date=dates(id))
-    call check_means(error, "PQM two-step data, date "//int_str(dates(id)), nz, u_two, coef, 4, 1.0e-12)
-    call check_bounded(error, "PQM two-step data, date "//int_str(dates(id)), nz, u_two, coef, 4, .true., 1.0e-12)
+    call check_means(error, "PQM two-step data, date "//to_string(dates(id)), nz, u_two, coef, 4, 1.0e-12)
+    call check_bounded(error, "PQM two-step data, date "//to_string(dates(id)), nz, u_two, coef, 4, .true., 1.0e-12)
   enddo
 end subroutine test_pqm_limited
 
@@ -500,8 +494,9 @@ subroutine test_pqm_extrema(error)
   call PQM_reconstruction(nz, h_std, u, edge, slope, coef, h_neglect)
   do k=2,nz-1
     if (((u(k)-u(k-1))*(u(k+1)-u(k)) < 0.0)) then
-      call check_real(error, coef(k,1), u(k), more="PQM extremum cell "//int_str(k)//" is flat", thr=1.0e-14)
-      call check_real(error, sum(abs(coef(k,2:5))), 0.0, more="PQM extremum cell "//int_str(k)//" is flat", thr=1.0e-13)
+      call check_real(error, coef(k,1), u(k), more="PQM extremum cell "//to_string(k)//" is flat", thr=1.0e-14)
+      call check_real(error, sum(abs(coef(k,2:5))), 0.0, more="PQM extremum cell "//to_string(k)//" is flat", &
+                      thr=1.0e-13)
     endif
   enddo
   call check_bounded(error, "PQM data with extrema", nz, u, coef, 4, .false., 1.0e-12)
@@ -532,14 +527,14 @@ subroutine test_pqm_extrap(error)
     e0(:,:) = edge(:,:)
     call PQM_boundary_extrapolation(nz, h_std, u, edge, coef)
     ! A parabola with exact neighbors is recovered in the boundary cells, so is the whole profile.
-    call check_vs_poly(error, "PQM extrapolated quadratic "//int_str(n), nz, x, p, 3, coef, 4, 1, nz, 1.0e-11)
-    call check_means(error, "PQM extrapolated quadratic "//int_str(n), nz, u, coef, 4, 1.0e-12)
+    call check_vs_poly(error, "PQM extrapolated quadratic "//to_string(n), nz, x, p, 3, coef, 4, 1, nz, 1.0e-11)
+    call check_means(error, "PQM extrapolated quadratic "//to_string(n), nz, u, coef, 4, 1.0e-12)
     call check_real(error, sum(abs(coef(1,4:5))) + sum(abs(coef(nz,4:5))), 0.0, &
-                    more="PQM boundary cells are parabolas, profile "//int_str(n), thr=0.0)
+                    more="PQM boundary cells are parabolas, profile "//to_string(n), thr=0.0)
     ! The inner edge of the boundary cells is that of the neighbor
-    call check_real(error, edge(1,2), e0(2,1), more="PQM left boundary cell right edge, profile "//int_str(n), &
+    call check_real(error, edge(1,2), e0(2,1), more="PQM left boundary cell right edge, profile "//to_string(n), &
                     thr=0.0)
-    call check_real(error, edge(nz,1), e0(nz-1,2), more="PQM right boundary cell left edge, profile "//int_str(n), &
+    call check_real(error, edge(nz,1), e0(nz-1,2), more="PQM right boundary cell left edge, profile "//to_string(n), &
                     thr=0.0)
   enddo
 
@@ -571,7 +566,7 @@ subroutine test_pqm_extrap_v1(error)
     call exact_poly_cells(nz, x, p, 2, u, edge, slope)
     call PQM_reconstruction(nz, h_std, u, edge, slope, coef, h_neglect)
     call PQM_boundary_extrapolation_v1(nz, h_std, u, edge, slope, coef, h_neglect)
-    call check_vs_poly(error, "PQM v1 extrapolated linear profile "//int_str(n), nz, x, p, 2, coef, 4, 1, nz, 1.0e-11)
+    call check_vs_poly(error, "PQM v1 extrapolated linear profile "//to_string(n), nz, x, p, 2, coef, 4, 1, nz, 1.0e-11)
   enddo
 
   ! A smooth monotone profile, the cell means of 5 + 4*tanh((x-5.5)/2)
@@ -613,17 +608,17 @@ subroutine test_build_cubic(error)
   do k=1,3
     call build_cubic_interpolant(h, k, edge, slope, coef)
     call check_real(error, evaluation_polynomial(coef(k,:), 4, 0.0), edge(k,1), &
-                    more="cubic left edge value, cell "//int_str(k), thr=1.0e-14)
+                    more="cubic left edge value, cell "//to_string(k), thr=1.0e-14)
     call check_real(error, evaluation_polynomial(coef(k,:), 4, 1.0), edge(k,2), &
-                    more="cubic right edge value, cell "//int_str(k), thr=1.0e-14)
+                    more="cubic right edge value, cell "//to_string(k), thr=1.0e-14)
     call check_real(error, first_derivative_polynomial(coef(k,:), 4, 0.0), h(k)*slope(k,1), &
-                    more="cubic left edge slope, cell "//int_str(k), thr=1.0e-14)
+                    more="cubic left edge slope, cell "//to_string(k), thr=1.0e-14)
     call check_real(error, first_derivative_polynomial(coef(k,:), 4, 1.0), h(k)*slope(k,2), &
-                    more="cubic right edge slope, cell "//int_str(k), thr=1.0e-14)
+                    more="cubic right edge slope, cell "//to_string(k), thr=1.0e-14)
     ! The mean of a cubic Hermite interpolant is (u_l+u_r)/2 + h*(s_l-s_r)/12
     mean = 0.5*(edge(k,1)+edge(k,2)) + h(k)*(slope(k,1)-slope(k,2))/12.0
     call check_real(error, integration_polynomial(0.0, 1.0, coef(k,:), 3), mean, &
-                    more="cubic mean, cell "//int_str(k), thr=1.0e-14)
+                    more="cubic mean, cell "//to_string(k), thr=1.0e-14)
   enddo
   ! A hand-computed case: edges 0 and 1 with zero slopes is the smoothstep 3 xi^2 - 2 xi^3.
   edge(1,:) = [0.0, 1.0] ; slope(1,:) = 0.0
@@ -738,8 +733,8 @@ subroutine test_p3m_cubic(error)
       call P3M_interpolation(nz, h_std, u, edge, slope, coef, h_neglect, answer_date=dates(id))
     endif
     ! The tolerance is a few hundred ulps of the profile, which is of order 40.
-    call check_vs_poly(error, "P3M cubic, date index "//int_str(id), nz, x, p, 4, coef, 3, 2, nz-1, 1.0e-11)
-    call check_means(error, "P3M cubic interior, date index "//int_str(id), nz-2, u(2:nz-1), coef(2:nz-1,:), 3, &
+    call check_vs_poly(error, "P3M cubic, date index "//to_string(id), nz, x, p, 4, coef, 3, 2, nz-1, 1.0e-11)
+    call check_means(error, "P3M cubic interior, date index "//to_string(id), nz-2, u(2:nz-1), coef(2:nz-1,:), 3, &
                      1.0e-12)
     ! The edge values of interior cells are not changed by the limiter, because the data is monotonic
     call check_real_array(error, edge(2:nz-1,1), e0(2:nz-1,1), more="P3M interior left edge values", thr=0.0)
@@ -783,11 +778,11 @@ subroutine test_p3m_monotone(error)
       call implicit_edges(nz, h_std, u, edge, slope, dates(id))
       coef(:,:) = 0.0
       call P3M_interpolation(nz, h_std, u, edge, slope, coef, h_neglect, answer_date=dates(id))
-      call check_bounded(error, "P3M profile "//int_str(n)//", date "//int_str(dates(id)), nz, u, coef, 3, .true., &
+      call check_bounded(error, "P3M profile "//to_string(n)//", date "//to_string(dates(id)), nz, u, coef, 3, .true., &
                          1.0e-12)
       do k=1,nz-1  ! The edge values are continuous
         call check_real(error, edge(k,2), edge(k+1,1), more="P3M edge value continuity at interface "// &
-                        int_str(k+1)//", profile "//int_str(n), thr=0.0)
+                        to_string(k+1)//", profile "//to_string(n), thr=0.0)
       enddo
     enddo
   enddo
@@ -812,8 +807,8 @@ subroutine test_p3m_extrap_linear(error)
     coef(:,:) = 0.0
     call P3M_interpolation(nz, h_std, u, edge, slope, coef, h_neglect)
     call P3M_boundary_extrapolation(nz, h_std, u, edge, slope, coef, h_neglect)
-    call check_vs_poly(error, "P3M extrapolated linear profile "//int_str(n), nz, x, p, 2, coef, 3, 1, nz, 1.0e-11)
-    call check_means(error, "P3M extrapolated linear profile "//int_str(n), nz, u, coef, 3, 1.0e-12)
+    call check_vs_poly(error, "P3M extrapolated linear profile "//to_string(n), nz, x, p, 2, coef, 3, 1, nz, 1.0e-11)
+    call check_means(error, "P3M extrapolated linear profile "//to_string(n), nz, u, coef, 3, 1.0e-12)
   enddo
 end subroutine test_p3m_extrap_linear
 
@@ -903,10 +898,10 @@ subroutine test_set_ppolys_degree(error)
                                slope(1:n_try(n),:), coef(1:n_try(n),:), degree, h_neglect)
     if (n_try(n) >= scheme_ncell(is)) then
       call check(error, degree, scheme_degree(is), more=trim(scheme_names(is))//" degree with "// &
-                 trim(int_str(n_try(n)))//" cells")
+                 to_string(n_try(n))//" cells")
     else
       call check(error, degree, 1, more=trim(scheme_names(is))//" falls back to P1M with "// &
-                 trim(int_str(n_try(n)))//" cells")
+                 to_string(n_try(n))//" cells")
     endif
   enddo ; enddo ; enddo
 end subroutine test_set_ppolys_degree
@@ -960,8 +955,8 @@ subroutine test_set_ppolys_mean(error)
       call setup_cs(CS, trim(scheme_names(is)), (ex==1), dates(id))
       call regridding_set_ppolys(CS, rho, nz, h_std, edge, slope, coef, degree, h_neglect)
       ! The expected differences are round-off of a few ulps of the density of order 1000.
-      call check_means(error, trim(scheme_names(is))//", extrapolation "//int_str(ex)//", date "// &
-                       int_str(dates(id)), nz, rho, coef, degree, 1.0e-10)
+      call check_means(error, trim(scheme_names(is))//", extrapolation "//to_string(ex)//", date "// &
+                       to_string(dates(id)), nz, rho, coef, degree, 1.0e-10)
     enddo ; enddo
   enddo
 end subroutine test_set_ppolys_mean
@@ -1005,8 +1000,8 @@ subroutine test_grid_linear(error)
     call build_and_interpolate_grid(CS, rho, n0, h0, x0, target_rho, n0, h1, x1, h_neglect)
     do k=1,n0+1
       if ((scheme_names(is) == "PPM_CW") .and. ((k < 4) .or. (k > n0-1)) .and. (k > 1) .and. (k < n0+1)) cycle
-      call check_real(error, x1(k), x_expect(k), more=trim(scheme_names(is))//", extrapolation "//int_str(ex)// &
-                      ", date "//int_str(dates(id))//": interface "//int_str(k), thr=1.0e-8)
+      call check_real(error, x1(k), x_expect(k), more=trim(scheme_names(is))//", extrapolation "//to_string(ex)// &
+                      ", date "//to_string(dates(id))//": interface "//to_string(k), thr=1.0e-8)
     enddo
   enddo ; enddo ; enddo
 end subroutine test_grid_linear
@@ -1042,9 +1037,9 @@ subroutine test_grid_smooth(error)
     call check_real(error, x1(n1+1), x0(nz+1), more=trim(scheme_names(is))//": bottom interface", thr=0.0)
     call check_real(error, sum(h1), x0(nz+1) - x0(1), more=trim(scheme_names(is))//": total thickness", thr=1.0e-13)
     do k=1,n1
-      call check(error, h1(k) >= 0.0, more=trim(scheme_names(is))//", extrapolation "//int_str(ex)// &
-                 ": negative thickness in layer "//int_str(k))
-      call check_real(error, h1(k), x1(k+1)-x1(k), more=trim(scheme_names(is))//": thickness of layer "//int_str(k), &
+      call check(error, h1(k) >= 0.0, more=trim(scheme_names(is))//", extrapolation "//to_string(ex)// &
+                 ": negative thickness in layer "//to_string(k))
+      call check_real(error, h1(k), x1(k+1)-x1(k), more=trim(scheme_names(is))//": thickness of layer "//to_string(k), &
                       thr=1.0e-13)
     enddo
 
@@ -1060,7 +1055,7 @@ subroutine test_grid_smooth(error)
       xi = (x1(k) - x0(j)) / h_std(j)
       rho_found = evaluation_polynomial(coef(j,:), degree+1, xi)
       call check_real(error, rho_found, target_rho(k), more=trim(scheme_names(is))//", extrapolation "// &
-                      int_str(ex)//": density at new interface "//int_str(k), thr=1.0e-9)
+                      to_string(ex)//": density at new interface "//to_string(k), thr=1.0e-9)
     enddo
   enddo ; enddo
 end subroutine test_grid_smooth
@@ -1127,8 +1122,8 @@ subroutine test_grid_answer_dates(error)
     ! The expressions differ by round-off in the edge values, which the Newton-Raphson iteration
     ! (converged to 1e-12 of a cell) maps into the interface positions, so 1e-9 is a safe tolerance.
     do id=2,size(dates)
-      call check_real_array(error, x1(:,id), x1(:,1), more=trim(scheme_names(is))//", extrapolation "//int_str(ex)// &
-                            ": answer date "//int_str(dates(id))//" vs 20180101", thr=1.0e-9)
+      call check_real_array(error, x1(:,id), x1(:,1), more=trim(scheme_names(is))//", extrapolation "//to_string(ex)// &
+                            ": answer date "//to_string(dates(id))//" vs 20180101", thr=1.0e-9)
     enddo
   enddo ; enddo
 end subroutine test_grid_answer_dates
