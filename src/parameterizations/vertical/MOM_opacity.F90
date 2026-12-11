@@ -23,6 +23,11 @@ public set_opacity, opacity_init, opacity_end
 public extract_optics_slice, extract_optics_fields, optics_nbands
 public absorbRemainingSW, sumSWoverBands
 
+! These are exposed only for the unit tests in config_src/drivers/unit_tests.
+#ifdef MOM6_UNIT_TEST
+public :: opacity_morel, SW_pen_frac_morel, init_ohlmann_table, lookup_ohlmann_swpen, lookup_ohlmann_opacity
+#endif
+
 !> This type is used to store information about ocean optical properties
 type, public :: optics_type
   integer :: nbands     !< The number of penetrating bands of SW radiation
@@ -63,7 +68,11 @@ type, public :: optics_type
 end type optics_type
 
 !> The control structure with parameters for the MOM_opacity module
+#ifdef MOM6_UNIT_TEST
+type, public :: opacity_CS ! The components are exposed only for the unit tests in config_src/drivers/unit_tests.
+#else
 type, public :: opacity_CS ; private
+#endif
   logical :: var_pen_sw      !<   If true, use one of the CHL_A schemes (specified by OPACITY_SCHEME) to
                              !! determine the e-folding depth of incoming shortwave radiation.
   integer :: opacity_scheme  !<   An integer indicating which scheme should be used to translate
