@@ -5,7 +5,7 @@
 !> 1D reconstructions using the Piecewise Constant Method (PCM)
 module Recon1d_PCM
 
-use Recon1d_type, only : Recon1d, testing
+use Recon1d_type, only : Recon1d
 
 implicit none ; private
 
@@ -21,7 +21,6 @@ public PCM
 !!   dfdx()                    *locally defined
 !! - x()                       *locally defined
 !!   check_reconstruction()    *locally defined
-!!   unit_tests()              *locally defined
 !!   destroy()                 *locally defined
 !!   remap_to_sub_grid()    -> Recon1d%remap_to_sub_grid()
 !!   init_parent()          -> init()
@@ -45,8 +44,6 @@ contains
   procedure :: destroy => destroy
   !> Implementation of check reconstruction for the PCM reconstruction
   procedure :: check_reconstruction => check_reconstruction
-  !> Implementation of unit tests for the PCM reconstruction
-  procedure :: unit_tests => unit_tests
 
   !> Duplicate interface to init()
   procedure :: init_parent => init
@@ -163,65 +160,6 @@ logical function check_reconstruction(this, h, u)
   enddo
 
 end function check_reconstruction
-
-!> Runs PCM reconstruction unit tests and returns True for any fails, False otherwise
-logical function unit_tests(this, verbose, stdout, stderr)
-  class(PCM), intent(inout) :: this    !< This reconstruction
-  logical,    intent(in)    :: verbose !< True, if verbose
-  integer,    intent(in)    :: stdout  !< I/O channel for stdout
-  integer,    intent(in)    :: stderr  !< I/O channel for stderr
-  ! Local variables
-  real, allocatable :: ul(:), ur(:), um(:) ! test values [A]
-  type(testing) :: test ! convenience functions
-  integer :: k
-
-  call test%set( stdout=stdout ) ! Sets the stdout channel in test
-  call test%set( stderr=stderr ) ! Sets the stderr channel in test
-  call test%set( verbose=verbose ) ! Sets the verbosity flag in test
-
-  call this%init(3)
-  call test%test( this%n /= 3, 'Setting number of levels')
-  allocate( um(3), ul(3), ur(3) )
-
-  call this%reconstruct( (/2.,2.,2./), (/1.,3.,5./) )
-  call test%real_arr(3, this%u_mean, (/1.,3.,5./), 'Setting cell values')
-
-  do k = 1, 3
-    ul(k) = this%f(k, 0.)
-    um(k) = this%f(k, 0.5)
-    ur(k) = this%f(k, 1.)
-  enddo
-  call test%real_arr(3, ul, (/1.,3.,5./), 'Evaluation on left edge')
-  call test%real_arr(3, um, (/1.,3.,5./), 'Evaluation in center')
-  call test%real_arr(3, ur, (/1.,3.,5./), 'Evaluation on right edge')
-
-  do k = 1, 3
-    ul(k) = this%dfdx(k, 0.)
-    um(k) = this%dfdx(k, 0.5)
-    ur(k) = this%dfdx(k, 1.)
-  enddo
-  call test%real_arr(3, ul, (/0.,0.,0./), 'dfdx on left edge')
-  call test%real_arr(3, um, (/0.,0.,0./), 'dfdx in center')
-  call test%real_arr(3, ur, (/0.,0.,0./), 'dfdx on right edge')
-
-  call test%real_scalar( this%x(1,0.), 0., 'f-1(1,0)=0')
-  call test%real_scalar( this%x(1,1.), 0.5, 'f-1(1,1)=0.5')
-  call test%real_scalar( this%x(1,3.), 1., 'f-1(1,3)=1')
-  call test%real_scalar( this%x(2,1.), 0., 'f-1(2,1)=0')
-  call test%real_scalar( this%x(2,3.), 0.5, 'f-1(2,3)=0.5')
-  call test%real_scalar( this%x(2,5.), 1., 'f-1(2,5)=1')
-  call test%real_scalar( this%x(3,3.), 0., 'f-1(3,3)=0')
-  call test%real_scalar( this%x(3,5.), 0.5, 'f-1(3,5)=0.5')
-  call test%real_scalar( this%x(3,7.), 1., 'f-1(3,7)=1')
-
-  do k = 1, 3
-    um(k) = this%average(k, 0.5, 0.75)
-  enddo
-  call test%real_arr(3, um, (/1.,3.,5./), 'Return interval average')
-
-  unit_tests = test%summarize('PCM:unit_tests')
-
-end function unit_tests
 
 !> \namespace recon1d_pcm
 !!

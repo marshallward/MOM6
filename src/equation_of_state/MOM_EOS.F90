@@ -26,7 +26,6 @@ use MOM_TFreeze,    only : calculate_TFreeze_teos10, calculate_TFreeze_TEOS_poly
 use MOM_error_handler, only : MOM_error, FATAL, WARNING, MOM_mesg
 use MOM_file_parser, only : get_param, log_version, param_file_type
 use MOM_hor_index,   only : hor_index_type
-use MOM_io,          only : stdout, stderr
 use MOM_string_functions, only : uppercase
 use MOM_unit_scaling, only : unit_scale_type
 
@@ -38,7 +37,6 @@ public EOS_manual_init
 public EOS_quadrature
 ! public EOS_use_linear
 public EOS_fit_range
-public EOS_unit_tests
 public analytic_int_density_dz
 public analytic_int_specific_vol_dp
 public average_specific_vol
@@ -60,6 +58,12 @@ public gsw_sr_from_sp
 public gsw_pt_from_ct
 public query_compressible
 public get_EOS_name
+
+#ifdef MOM6_UNIT_TEST
+! These are exposed only for the unit tests in config_src/drivers/unit_tests.
+public TFREEZE_LINEAR, TFREEZE_MILLERO, TFREEZE_TEOS10, TFREEZE_TEOSPOLY
+public EOS_set_test_options
+#endif
 
 ! A note on unit descriptions in comments: MOM6 uses units that can be rescaled for dimensional
 ! consistency testing. These are noted in comments with units like Z, H, L, and T, along with
@@ -132,11 +136,6 @@ type, public :: EOS_type ; private
                            !! need to have one True and one False.
   logical :: TFreeze_S_is_pracS =.true. !< True if the freezing point expression is formulated from practical salinity
   logical :: TFreeze_T_is_potT = .true. !< True if the freezing point expression yields a potential temperature
-
-  logical :: use_Wright_2nd_deriv_bug = .false.  !< If true, use a separate subroutine that
-                           !! retains a buggy version of the calculations of the second
-                           !! derivative of density with temperature and with temperature and
-                           !! pressure.  This bug is corrected in the default version.
 
 ! Unit conversion factors (normally used for dimensional testing but could also allow for
 ! change of units of arguments to functions)
@@ -1634,13 +1633,6 @@ subroutine EOS_init(param_file, EOS, US, use_conT_absS)
     call EOS_manual_init(EOS, form_of_EOS=EOS_LINEAR, Rho_T0_S0=EOS%Rho_T0_S0, &
                          dRho_dT=EOS%dRho_dT, dRho_dS=EOS%dRho_dS, dRho_dp=EOS%dRho_dp)
   endif
-  if (EOS%form_of_EOS == EOS_WRIGHT) then
-    call get_param(param_file, mdl, "USE_WRIGHT_2ND_DERIV_BUG", EOS%use_Wright_2nd_deriv_bug, &
-                 "If true, use a bug in the calculation of the second derivatives of density "//&
-                 "with temperature and with temperature and pressure that causes some terms "//&
-                 "to be only 2/3 of what they should be.", default=.false.)
-    call EOS_manual_init(EOS, form_of_EOS=EOS_WRIGHT, use_Wright_2nd_deriv_bug=EOS%use_Wright_2nd_deriv_bug)
-  endif
 
   if (present(use_conT_absS)) then
     EOS%use_conT_absS = use_conT_absS
@@ -1733,8 +1725,7 @@ end subroutine EOS_init
 
 !> Manually initialized an EOS type (intended for unit testing of routines which need a specific EOS)
 subroutine EOS_manual_init(EOS, form_of_EOS, form_of_TFreeze, EOS_quadrature, Compressible, &
-                           Rho_T0_S0, drho_dT, dRho_dS, dRho_dp, TFr_S0_P0, dTFr_dS, dTFr_dp, &
-                           use_Wright_2nd_deriv_bug)
+                           Rho_T0_S0, drho_dT, dRho_dS, dRho_dp, TFr_S0_P0, dTFr_dS, dTFr_dp)
   type(EOS_type),    intent(inout) :: EOS !< Equation of state structure
   integer, optional, intent(in) :: form_of_EOS !< A coded integer indicating the equation of state to use.
   integer, optional, intent(in) :: form_of_TFreeze !< A coded integer indicating the expression for
@@ -1754,7 +1745,6 @@ subroutine EOS_manual_init(EOS, form_of_EOS, form_of_TFreeze, EOS_quadrature, Co
                                              !! in [degC ppt-1]
   real   , optional, intent(in) :: dTFr_dp   !< The derivative of freezing point with pressure
                                              !! in [degC Pa-1]
-  logical, optional, intent(in) :: use_Wright_2nd_deriv_bug !< Allow the Wright 2nd deriv bug
 
   if (present(form_of_EOS)) then
     EOS%form_of_EOS     = form_of_EOS
@@ -1782,8 +1772,6 @@ subroutine EOS_manual_init(EOS, form_of_EOS, form_of_TFreeze, EOS_quadrature, Co
     select type (t => EOS%type)
       type is (linear_EOS)
         call t%set_params_linear(Rho_T0_S0, dRho_dT, dRho_dS, dRho_dp)
-      type is (buggy_Wright_EOS)
-        call t%set_params_buggy_Wright(use_Wright_2nd_deriv_bug)
     end select
   endif
   if (present(form_of_TFreeze))  EOS%form_of_TFreeze = form_of_TFreeze
@@ -1796,9 +1784,34 @@ subroutine EOS_manual_init(EOS, form_of_EOS, form_of_TFreeze, EOS_quadrature, Co
   if (present(TFr_S0_P0      ))  EOS%TFr_S0_P0       = TFr_S0_P0
   if (present(dTFr_dS        ))  EOS%dTFr_dS         = dTFr_dS
   if (present(dTFr_dp        ))  EOS%dTFr_dp         = dTFr_dp
-  if (present(use_Wright_2nd_deriv_bug)) EOS%use_Wright_2nd_deriv_bug = use_Wright_2nd_deriv_bug
 
 end subroutine EOS_manual_init
+
+#ifdef MOM6_UNIT_TEST
+!> Set the dimensional rescaling factors and the thermodynamic variable flags of an equation of state
+!! structure, which EOS_manual_init does not do.  This is exposed only for the unit tests.
+subroutine EOS_set_test_options(EOS, RL2_T2_to_Pa, S_to_ppt, degC_to_C, use_conT_absS, &
+                                TFreeze_S_is_pracS, TFreeze_T_is_potT)
+  type(EOS_type), intent(inout) :: EOS !< Equation of state structure
+  real,    optional, intent(in) :: RL2_T2_to_Pa !< Convert pressures from R L2 T-2 to Pa [Pa T2 R-1 L-2 ~> 1]
+  real,    optional, intent(in) :: S_to_ppt !< Convert salinity from S to ppt [ppt S-1 ~> 1]
+  real,    optional, intent(in) :: degC_to_C !< Convert temperature from degC to C [C degC-1 ~> 1]
+  logical, optional, intent(in) :: use_conT_absS !< True if the model uses conservative temperature
+                                       !! and absolute salinity
+  logical, optional, intent(in) :: TFreeze_S_is_pracS !< True if the freezing point expression uses
+                                       !! practical salinity
+  logical, optional, intent(in) :: TFreeze_T_is_potT !< True if the freezing point expression
+                                       !! yields a potential temperature
+
+  if (present(RL2_T2_to_Pa)) EOS%RL2_T2_to_Pa = RL2_T2_to_Pa
+  if (present(S_to_ppt)) then ; EOS%S_to_ppt = S_to_ppt ; EOS%ppt_to_S = 1.0 / S_to_ppt ; endif
+  if (present(degC_to_C)) then ; EOS%degC_to_C = degC_to_C ; EOS%C_to_degC = 1.0 / degC_to_C ; endif
+  if (present(use_conT_absS)) EOS%use_conT_absS = use_conT_absS
+  if (present(TFreeze_S_is_pracS)) EOS%TFreeze_S_is_pracS = TFreeze_S_is_pracS
+  if (present(TFreeze_T_is_potT)) EOS%TFreeze_T_is_potT = TFreeze_T_is_potT
+
+end subroutine EOS_set_test_options
+#endif
 
 ! !> Set equation of state structure (EOS) to linear with given coefficients
 ! !!
@@ -2029,630 +2042,6 @@ logical function EOS_quadrature(EOS)
   EOS_quadrature  = EOS%EOS_quadrature
 
 end function EOS_quadrature
-
-!> Runs unit tests for consistency on the equations of state.
-!! This should only be called from a single/root thread.
-!! It returns True if any test fails, otherwise it returns False.
-logical function EOS_unit_tests(verbose)
-  logical, intent(in) :: verbose !< If true, write results to stdout
-  ! Local variables
-  type(EOS_type) :: EOS_tmp
-  logical :: fail
-
-  if (verbose) write(stdout,*) '==== MOM_EOS: EOS_unit_tests ===='
-  EOS_unit_tests = .false. ! Normally return false
-
-  call EOS_manual_init(EOS_tmp, form_of_EOS=EOS_TEOS10)
-  fail = test_TS_conversion_consistency(T_cons=9.989811727177308, S_abs=35.16504, &
-                                        T_pot=10.0, S_prac=35.0, EOS=EOS_tmp, verbose=verbose)
-  if (verbose .and. fail) call MOM_error(WARNING, "Some EOS variable conversions tests have failed.")
-  EOS_unit_tests = EOS_unit_tests .or. fail
-
-  call EOS_manual_init(EOS_tmp, form_of_EOS=EOS_UNESCO)
-  fail = test_EOS_consistency(25.0, 35.0, 1.0e7, EOS_tmp, verbose, "UNESCO", &
-                              rho_check=1027.54345796120*EOS_tmp%kg_m3_to_R)
-  if (verbose .and. fail) call MOM_error(WARNING, "UNESCO EOS has failed some self-consistency tests.")
-  EOS_unit_tests = EOS_unit_tests .or. fail
-
-  call EOS_manual_init(EOS_tmp, form_of_EOS=EOS_WRIGHT_FULL)
-  fail = test_EOS_consistency(25.0, 35.0, 1.0e7, EOS_tmp, verbose, "WRIGHT_FULL", &
-                              rho_check=1027.55177447616*EOS_tmp%kg_m3_to_R, avg_Sv_check=.true.)
-  if (verbose .and. fail) call MOM_error(WARNING, "WRIGHT_FULL EOS has failed some self-consistency tests.")
-  EOS_unit_tests = EOS_unit_tests .or. fail
-
-  call EOS_manual_init(EOS_tmp, form_of_EOS=EOS_WRIGHT_REDUCED)
-  fail = test_EOS_consistency(25.0, 35.0, 1.0e7, EOS_tmp, verbose, "WRIGHT_REDUCED", &
-                              rho_check=1027.54303596346*EOS_tmp%kg_m3_to_R, avg_Sv_check=.true.)
-  if (verbose .and. fail) call MOM_error(WARNING, "WRIGHT_REDUCED EOS has failed some self-consistency tests.")
-  EOS_unit_tests = EOS_unit_tests .or. fail
-
-  ! This test is deliberately outside of the fit range for WRIGHT_REDUCED, and it results in the expected warnings.
-  ! call EOS_manual_init(EOS_tmp, form_of_EOS=EOS_WRIGHT_REDUCED)
-  ! fail = test_EOS_consistency(25.0, 15.0, 1.0e7, EOS_tmp, verbose, "WRIGHT_REDUCED", &
-  !                             rho_check=1012.625699301455*EOS_tmp%kg_m3_to_R)
-  ! if (verbose .and. fail) call MOM_error(WARNING, "WRIGHT_REDUCED EOS has failed some self-consistency tests.")
-  ! EOS_unit_tests = EOS_unit_tests .or. fail
-
-  call EOS_manual_init(EOS_tmp, form_of_EOS=EOS_WRIGHT, use_Wright_2nd_deriv_bug=.true.)
-  fail = test_EOS_consistency(25.0, 35.0, 1.0e7, EOS_tmp, verbose, "WRIGHT", &
-                              rho_check=1027.54303596346*EOS_tmp%kg_m3_to_R, avg_Sv_check=.true.)
-  ! These last test is a known failure and since MPI is not necessarily initializaed when running these tests
-  ! we need to avoid flagging the fails.
-  !if (verbose .and. fail) call MOM_error(WARNING, "WRIGHT EOS has failed some self-consistency tests.")
-  !EOS_unit_tests = EOS_unit_tests .or. fail
-
-  call EOS_manual_init(EOS_tmp, form_of_EOS=EOS_ROQUET_RHO)
-  fail = test_EOS_consistency(25.0, 35.0, 1.0e7, EOS_tmp, verbose, "ROQUET_RHO", &
-                              rho_check=1027.42385663668*EOS_tmp%kg_m3_to_R)
-  if (verbose .and. fail) call MOM_error(WARNING, "ROQUET_RHO EOS has failed some self-consistency tests.")
-  EOS_unit_tests = EOS_unit_tests .or. fail
-
-  call EOS_manual_init(EOS_tmp, form_of_EOS=EOS_ROQUET_SPV)
-  fail = test_EOS_consistency(25.0, 35.0, 1.0e7, EOS_tmp, verbose, "ROQUET_SPV", &
-                              rho_check=1027.42387475199*EOS_tmp%kg_m3_to_R)
-  if (verbose .and. fail) call MOM_error(WARNING, "ROQUET_SPV EOS has failed some self-consistency tests.")
-  EOS_unit_tests = EOS_unit_tests .or. fail
-
-  call EOS_manual_init(EOS_tmp, form_of_EOS=EOS_JACKETT06)
-  fail = test_EOS_consistency(25.0, 35.0, 1.0e7, EOS_tmp, verbose, "JACKETT06", &
-                              rho_check=1027.539690758425*EOS_tmp%kg_m3_to_R)
-  if (verbose .and. fail) call MOM_error(WARNING, "JACKETT06 EOS has failed some self-consistency tests.")
-  EOS_unit_tests = EOS_unit_tests .or. fail
-
-  ! The TEOS10 equation of state is not passing the self consistency tests for dho_dS_dp due
-  ! to a bug (a missing division by the square root of offset-salinity) on line 111 of
-  ! pkg/GSW-Fortan/toolbox/gsw_specvol_second_derivatives.f90.  This bug has been highlighted in an
-  ! issue posted to the TEOS-10/GSW-Fortran page at github.com/TEOS-10/GSW-Fortran/issues/26, and
-  ! it will be corrected by github.com/mom-ocean/GSW-Fortran/pull/1 .
-  call EOS_manual_init(EOS_tmp, form_of_EOS=EOS_TEOS10)
-  fail = test_EOS_consistency(25.0, 35.0, 1.0e7, EOS_tmp, verbose, "TEOS10", skip_2nd=.true., &
-                              rho_check=1027.42355961492*EOS_tmp%kg_m3_to_R)
-  if (verbose .and. fail) call MOM_error(WARNING, "TEOS10 EOS has failed some self-consistency tests.")
-  EOS_unit_tests = EOS_unit_tests .or. fail
-
-  call EOS_manual_init(EOS_tmp, form_of_EOS=EOS_ROQUET_RHO)
-  fail = test_EOS_consistency(10.0, 30.0, 1.0e7, EOS_tmp, verbose, "ROQUET_RHO", &
-                              rho_check=1027.45140117152*EOS_tmp%kg_m3_to_R)
-  ! The corresponding check value published by Roquet et al. (2015) is 1027.45140 [kg m-3].
-  if (verbose .and. fail) call MOM_error(WARNING, "Roquet_rho EOS has failed some self-consistency tests.")
-  EOS_unit_tests = EOS_unit_tests .or. fail
-
-  call EOS_manual_init(EOS_tmp, form_of_EOS=EOS_ROQUET_SPV)
-  fail = test_EOS_consistency(10.0, 30.0, 1.0e7, EOS_tmp, verbose, "ROQUET_SPV", &
-                              spv_check=9.73282046614623e-04*EOS_tmp%R_to_kg_m3)
-  ! The corresponding check value here published by Roquet et al. (2015) is 9.732819628e-04 [m3 kg-1],
-  ! but the order of arithmetic there was not completely specified with parentheses.
-  if (verbose .and. fail) call MOM_error(WARNING, "ROQUET_SPV EOS has failed some self-consistency tests.")
-  EOS_unit_tests = EOS_unit_tests .or. fail
-
-  call EOS_manual_init(EOS_tmp, form_of_EOS=EOS_LINEAR, Rho_T0_S0=1000.0, drho_dT=-0.2, dRho_dS=0.8, dRho_dp=5.0e-7)
-  fail = test_EOS_consistency(25.0, 35.0, 1.0e7, EOS_tmp, verbose, "LINEAR", &
-                              rho_check=1028.0*EOS_tmp%kg_m3_to_R, avg_Sv_check=.true.)
-  if (verbose .and. fail) call MOM_error(WARNING, "LINEAR EOS has failed some self-consistency tests.")
-  EOS_unit_tests = EOS_unit_tests .or. fail
-
-  ! Test the freezing point calculations
-
-  call EOS_manual_init(EOS_tmp, form_of_TFreeze=TFREEZE_LINEAR, TFr_S0_P0=0.0, dTFr_dS=-0.054, &
-                       dTFr_dP=-7.6e-8)
-  fail = test_TFr_consistency(35.0, 1.0e7, EOS_tmp, verbose, "LINEAR", TFr_check=-2.65*EOS_tmp%degC_to_C)
-  if (verbose .and. fail) call MOM_error(WARNING, "LINEAR TFr has failed some self-consistency tests.")
-  EOS_unit_tests = EOS_unit_tests .or. fail
-
-  call EOS_manual_init(EOS_tmp, form_of_TFreeze=TFREEZE_MILLERO)
-  fail = test_TFr_consistency(35.0, 1.0e7, EOS_tmp, verbose, "MILLERO_78", &
-                              TFr_check=-2.69730134114106*EOS_tmp%degC_to_C)
-  if (verbose .and. fail) call MOM_error(WARNING, "MILLERO_78 TFr has failed some self-consistency tests.")
-  EOS_unit_tests = EOS_unit_tests .or. fail
-
-  call EOS_manual_init(EOS_tmp, form_of_TFreeze=TFREEZE_TEOS10)
-  fail = test_TFr_consistency(35.0, 1.0e7, EOS_tmp, verbose, "TEOS10", &
-                              TFr_check=-2.69099996992861*EOS_tmp%degC_to_C)
-  if (verbose .and. fail) call MOM_error(WARNING, "TEOS10 TFr has failed some self-consistency tests.")
-  EOS_unit_tests = EOS_unit_tests .or. fail
-
-  call EOS_manual_init(EOS_tmp, form_of_TFreeze=TFREEZE_TEOSPOLY)
-  fail = test_TFr_consistency(35.0, 1.0e7, EOS_tmp, verbose, "TEOS_POLY", &
-                              TFr_check=-2.691165259327735*EOS_tmp%degC_to_C)
-  if (verbose .and. fail) call MOM_error(WARNING, "TEOS_POLY TFr has failed some self-consistency tests.")
-  EOS_unit_tests = EOS_unit_tests .or. fail
-
-  if (EOS_unit_tests) then
-    call MOM_error(WARNING, "EOS_unit_tests: One or more EOS tests have failed!")
-  else
-    if (verbose) call MOM_mesg("EOS_unit_tests: All EOS consistency tests have passed.")
-  endif
-
-end function EOS_unit_tests
-
-logical function test_TS_conversion_consistency(T_cons, S_abs, T_pot, S_prac, EOS, verbose) &
-                                      result(inconsistent)
-  real,              intent(in) :: T_cons    !< Conservative temperature [degC]
-  real,              intent(in) :: S_abs     !< Absolute salinity [g kg-1]
-  real,              intent(in) :: T_pot     !< Potential temperature [degC]
-  real,              intent(in) :: S_prac    !< Practical salinity [PSU]
-  type(EOS_type),    intent(in) :: EOS      !< Equation of state structure
-  logical,           intent(in) :: verbose  !< If true, write results to stdout
-
-  ! Local variables
-  real :: Sabs(1)  ! Absolute or reference salinity [g kg-1]
-  real :: Sprac(1) ! Practical salinity [PSU]
-  real :: Stest(1) ! A converted salinity [ppt]
-  real :: Tcons(1) ! Conservative temperature [degC]
-  real :: Tpot(1)  ! Potential temperature [degC]
-  real :: Ttest(1) ! A converted temperature [degC]
-  real :: Stol     ! Roundoff error on a typical value of salinities [ppt]
-  real :: Ttol     ! Roundoff error on a typical value of temperatures [degC]
-  logical :: test_OK ! True if a particular test is consistent.
-  logical :: OK      ! True if all checks so far are consistent.
-
-  OK = .true.
-
-  ! Copy scalar input values into the corresponding arrays
-  Sabs(1) = S_abs ; Sprac(1) = S_prac ; Tcons(1) = T_cons ; Tpot(1) = T_pot
-
-  ! Set tolerances for the conversions.
-  Ttol = 2.0 * 400.0*epsilon(Ttol)
-  Stol = 35.0 * 400.0*epsilon(Stol)
-
-  ! Check that the converted salinities agree
-  call abs_saln_to_prac_saln(Sabs, Stest, EOS)
-  test_OK = (abs(Stest(1) - Sprac(1)) <= Stol)
-  if (verbose) call write_check_msg("MOM6 Sprac", Stest(1), Sprac(1), Stol, test_OK)
-  OK = OK .and. test_OK
-
-  call prac_saln_to_abs_saln(Sprac, Stest, EOS)
-  test_OK = (abs(Stest(1) - Sabs(1)) <= Stol)
-  if (verbose) call write_check_msg("MOM6 Sabs", Stest(1), Sabs(1), Stol, test_OK)
-  OK = OK .and. test_OK
-
-  call cons_temp_to_pot_temp(Tcons, Sabs, Ttest, EOS)
-  test_OK = (abs(Ttest(1) - Tpot(1)) <= Ttol)
-  if (verbose) call write_check_msg("MOM6 Tpot", Ttest(1), Tpot(1), Ttol, test_OK)
-  OK = OK .and. test_OK
-
-  call pot_temp_to_cons_temp(Tpot, Sabs, Ttest, EOS)
-  test_OK = (abs(Ttest(1) - Tcons(1)) <= Ttol)
-  if (verbose) call write_check_msg("MOM6 Tcons", Ttest(1), Tcons(1), Ttol, test_OK)
-  OK = OK .and. test_OK
-
-  inconsistent = .not.OK
-end function test_TS_conversion_consistency
-
-logical function test_TFr_consistency(S_test, p_test, EOS, verbose, EOS_name, TFr_check) &
-                                      result(inconsistent)
-  real,              intent(in) :: S_test   !< Salinity or absolute salinity [S ~> ppt]
-  real,              intent(in) :: p_test   !< Pressure [R L2 T-2 ~> Pa]
-  type(EOS_type),    intent(in) :: EOS      !< Equation of state structure
-  logical,           intent(in) :: verbose  !< If true, write results to stdout
-  character(len=*),  intent(in) :: EOS_name !< A name used in error messages to describe the EoS
-  real,    optional, intent(in) :: TFr_check  !< A check value for the Freezing point [C ~> degC]
-
-  ! Local variables
-  real, dimension(-3:3,-3:3) :: S ! Salinities at the test value and perturbed points [S ~> ppt]
-  real, dimension(-3:3,-3:3) :: P ! Pressures at the test value and perturbed points [R L2 T-2 ~> Pa]
-  real, dimension(-3:3,-3:3,2) :: TFr ! Freezing point at the test value and perturbed points [C ~> degC]
-  real :: dS         ! Magnitude of salinity perturbations [S ~> ppt]
-  real :: dp         ! Magnitude of pressure perturbations [R L2 T-2 ~> Pa]
-  ! real :: tol        ! The nondimensional tolerance from roundoff [nondim]
-  real :: TFr_tol    ! Roundoff error on a typical value of TFreeze [C ~> degC]
-  logical :: test_OK ! True if a particular test is consistent.
-  logical :: OK      ! True if all checks so far are consistent.
-  integer :: i, j, n
-
-  OK = .true.
-
-  dS = 0.5*EOS%ppt_to_S      ! Salinity perturbations [S ~> ppt]
-  dp = 10.0e4 / EOS%RL2_T2_to_Pa ! Pressure perturbations [R L2 T-2 ~> Pa]
-
-  ! TEOS 10 requires a tolerance that is ~20 times larger than other freezing point
-  ! expressions because it lacks parentheses.
-  TFr_tol = 2.0*EOS%degC_to_C * 400.0*epsilon(TFr_tol)
-
-  do n=1,2
-    ! Calculate density values with a wide enough stencil to estimate first and second derivatives
-    ! with up to 6th order accuracy.  Doing this twice with different sizes of perturbations allows
-    ! the evaluation of whether the finite differences are converging to the calculated values at a
-    ! rate that is consistent with the order of accuracy of the finite difference forms, and hence
-    ! the consistency of the calculated values.
-    do j=-3,3 ; do i=-3,3
-      S(i,j) = max(S_test + n*dS*i, 0.0)
-      p(i,j) = max(p_test + n*dp*j, 0.0)
-    enddo ; enddo
-    do j=-3,3
-      call calculate_TFreeze(S(:,j), p(:,j), TFr(:,j,n), EOS)
-    enddo
-  enddo
-
-  ! Check that the freezing point agrees with the provided check value
-  if (present(TFr_check)) then
-    test_OK = (abs(TFr_check - TFr(0,0,1)) <= TFr_tol)
-    OK = OK .and. test_OK
-    if (verbose) call write_check_msg(trim(EOS_name)//" TFr", TFr(0,0,1), TFr_check, Tfr_tol, test_OK)
-  endif
-
-  inconsistent = .not.OK
-end function test_TFr_consistency
-
-!> Write a message indicating how well a value matches its check value.
-subroutine write_check_msg(var_name, val, val_chk, val_tol, test_OK)
-  character(len=*), intent(in) :: var_name !< The name of the variable being tested.
-  real,             intent(in) :: val      !< The value being checked [various]
-  real,             intent(in) :: val_chk  !< The value being checked [various]
-  real,             intent(in) :: val_tol  !< The value being checked [various]
-  logical,          intent(in) :: test_OK  !< True if the values are within their tolerance
-
-  character(len=200) :: mesg
-
-  write(mesg, '(ES24.16," vs. ",ES24.16,", diff=",ES12.4,", tol=",ES12.4)') &
-        val, val_chk, val-val_chk, val_tol
-  if (test_OK) then
-    write(stdout,*) trim(var_name)//" agrees with its check value :"//trim(mesg)
-  else
-    write(stderr,*) trim(var_name)//" disagrees with its check value :"//trim(mesg)
-  endif
-end subroutine write_check_msg
-
-!> Test an equation of state for self-consistency and consistency with check values, returning false
-!! if it is consistent by all tests, and true if it fails any test.
-logical function test_EOS_consistency(T_test, S_test, p_test, EOS, verbose, &
-                                      EOS_name, rho_check, spv_check, skip_2nd, avg_Sv_check) result(inconsistent)
-  real,             intent(in) :: T_test   !< Potential temperature or conservative temperature [C ~> degC]
-  real,             intent(in) :: S_test   !< Salinity or absolute salinity [S ~> ppt]
-  real,             intent(in) :: p_test   !< Pressure [R L2 T-2 ~> Pa]
-  type(EOS_type),   intent(in) :: EOS      !< Equation of state structure
-  logical,          intent(in) :: verbose  !< If true, write results to stdout
-  character(len=*), intent(in) :: EOS_name !< A name used in error messages to describe the EoS
-  real,   optional, intent(in) :: rho_check  !< A check value for the density [R ~> kg m-3]
-  real,   optional, intent(in) :: spv_check  !< A check value for the specific volume [R-1 ~> m3 kg-1]
-  logical, optional, intent(in) :: skip_2nd  !< If present and true, do not check the 2nd derivatives.
-  logical, optional, intent(in) :: avg_Sv_check !< If present and true, compare analytical and numerical
-                                             !! quadrature estimates of the layer-averaged specific volume.
-
-  ! Local variables
-  real, dimension(-3:3,-3:3,-3:3) :: T ! Temperatures at the test value and perturbed points [C ~> degC]
-  real, dimension(-3:3,-3:3,-3:3) :: S ! Salinities at the test value and perturbed points [S ~> ppt]
-  real, dimension(-3:3,-3:3,-3:3) :: P ! Pressures at the test value and perturbed points [R L2 T-2 ~> Pa]
-  real, dimension(-3:3,-3:3,-3:3,2) :: rho ! Densities relative to rho_ref at the test value and
-                                       ! perturbed points [R ~> kg m-3]
-  real, dimension(-3:3,-3:3,-3:3,2) :: spv ! Specific volumes relative to spv_ref at the test value and
-                                       ! perturbed points [R-1 ~> m3 kg-1]
-  real :: dT        ! Magnitude of temperature perturbations [C ~> degC]
-  real :: dS        ! Magnitude of salinity perturbations [S ~> ppt]
-  real :: dp        ! Magnitude of pressure perturbations [R L2 T-2 ~> Pa]
-  real :: rho_ref   ! A reference density that is extracted for greater accuracy [R ~> kg m-3]
-  real :: spv_ref   ! A reference specific volume that is extracted for greater accuracy [R-1 ~> m3 kg-1]
-  real :: rho_nooff ! Density with no reference offset [R ~> kg m-3]
-  real :: spv_nooff ! Specific volume with no reference offset [R-1 ~> m3 kg-1]
-  real :: drho_dT   ! The partial derivative of density with potential
-                    ! temperature [R C-1 ~> kg m-3 degC-1]
-  real :: drho_dS   ! The partial derivative of density with salinity
-                    ! in [R S-1 ~> kg m-3 ppt-1]
-  real :: drho_dp   ! The partial derivative of density with pressure (also the
-                    ! inverse of the square of sound speed) [T2 L-2 ~> s2 m-2]
-  real :: dSV_dT(1) ! The partial derivative of specific volume with potential
-                    ! temperature [R-1 C-1 ~> m3 kg-1 degC-1]
-  real :: dSV_dS(1) ! The partial derivative of specific volume with salinity
-                    ! [R-1 S-1 ~> m3 kg-1 ppt-1]
-  real :: SpV_avg_a(1) ! The pressure-averaged specific volume determined analytically [R-1 ~> m3 kg-1]
-  real :: SpV_avg_q(1) ! The pressure-averaged specific volume determined via quadrature [R-1 ~> m3 kg-1]
-  real :: drho_dS_dS ! Second derivative of density with respect to S  [R S-2 ~> kg m-3 ppt-2]
-  real :: drho_dS_dT ! Second derivative of density with respect to T and S [R S-1 C-1 ~> kg m-3 ppt-1 degC-1]
-  real :: drho_dT_dT ! Second derivative of density with respect to T [R C-2 ~> kg m-3 degC-2]
-  real :: drho_dS_dP ! Second derivative of density with respect to salinity and pressure
-                     ! [T2 S-1 L-2 ~> kg m-3 ppt-1 Pa-1]
-  real :: drho_dT_dP ! Second derivative of density with respect to temperature and pressure
-                     ! [T2 C-1 L-2 ~> kg m-3 degC-1 Pa-1]
-
-  real :: drho_dT_fd(2) ! Two 6th order finite difference estimates of the partial derivative of density
-                        ! with potential temperature [R C-1 ~> kg m-3 degC-1]
-  real :: drho_dS_fd(2) ! Two 6th order finite difference estimates of the partial derivative of density
-                        ! with salinity [R S-1 ~> kg m-3 ppt-1]
-  real :: drho_dp_fd(2) ! Two 6th order finite difference estimates of the partial derivative of density
-                        ! with pressure (also the inverse of the square of sound speed) [T2 L-2 ~> s2 m-2]
-  real :: dSV_dT_fd(2)  ! Two 6th order finite difference estimates of the partial derivative of
-                        ! specific volume with potential temperature [R-1 C-1 ~> m3 kg-1 degC-1]
-  real :: dSV_dS_fd(2)  ! Two 6th order finite difference estimates of the partial derivative of
-                        ! specific volume with salinity [R-1 S-1 ~> m3 kg-1 ppt-1]
-  real :: drho_dS_dS_fd(2)  ! Two 6th order finite difference estimates of the second derivative of
-                            ! density with respect to salinity [R S-2 ~> kg m-3 ppt-2]
-  real :: drho_dS_dT_fd(2)  ! Two 6th order finite difference estimates of the second derivative of density
-                            ! with respect to temperature and salinity [R S-1 C-1 ~> kg m-3 ppt-1 degC-1]
-  real :: drho_dT_dT_fd(2)  ! Two 6th order finite difference estimates of the second derivative of
-                            ! density with respect to temperature [R C-2 ~> kg m-3 degC-2]
-  real :: drho_dS_dP_fd(2)  ! Two 6th order finite difference estimates of the second derivative of density
-                            ! with respect to salinity and pressure [T2 S-1 L-2 ~> kg m-3 ppt-1 Pa-1]
-  real :: drho_dT_dP_fd(2)  ! Two 6th order finite difference estimates of the second derivative of density
-                            ! with respect to temperature and pressure [T2 C-1 L-2 ~> kg m-3 degC-1 Pa-1]
-  real :: rho_tmp    ! A temporary copy of the situ density [R ~> kg m-3]
-  real :: tol        ! The nondimensional tolerance from roundoff [nondim]
-  real :: r_tol      ! Roundoff error on a typical value of density anomaly [R ~> kg m-3]
-  real :: sv_tol     ! Roundoff error on a typical value of specific volume anomaly [R-1 ~> m3 kg-1]
-  real :: tol_here   ! The tolerance for each check, in various units [various]
-  real :: T_min, T_max ! The minimum and maximum temperature over which this EoS is fitted [degC]
-  real :: S_min, S_max ! The minimum and maximum temperature over which this EoS is fitted [ppt]
-  real :: p_min, p_max ! The minimum and maximum temperature over which this EoS is fitted [Pa]
-  real :: count_fac  ! A factor in the roundoff estimates based on the factors in the numerator and
-                     ! denominator in the finite difference derivative expression [nondim]
-  real :: count_fac2 ! A factor in the roundoff estimates based on the factors in the numerator and
-                     ! denominator in the finite difference second derivative expression [nondim]
-  character(len=200) :: mesg
-  type(EOS_type) :: EOS_tmp
-  logical :: test_OK ! True if a particular test is consistent.
-  logical :: OK      ! True if all checks so far are consistent.
-  logical :: test_2nd  ! If true, do tests on the 2nd derivative calculations
-  logical :: test_avg_Sv ! If true, compare numerical and analytical estimates of the vertically
-                     ! averaged specific volume
-  integer :: order   ! The order of accuracy of the centered finite difference estimates (2, 4 or 6).
-  integer :: i, j, k, n
-
-  test_2nd = .true. ; if (present(skip_2nd)) test_2nd = .not.skip_2nd
-  test_avg_Sv = .false. ; if (present(avg_Sv_check)) test_avg_Sv = avg_Sv_check
-
-  dT = 0.1*EOS%degC_to_C     ! Temperature perturbations [C ~> degC]
-  dS = 0.5*EOS%ppt_to_S      ! Salinity perturbations [S ~> ppt]
-  dp = 10.0e4 / EOS%RL2_T2_to_Pa ! Pressure perturbations [R L2 T-2 ~> Pa]
-
-  r_tol = 50.0*EOS%kg_m3_to_R * 10.*epsilon(r_tol)
-  sv_tol = 5.0e-5*EOS%R_to_kg_m3 * 10.*epsilon(sv_tol)
-  rho_ref = 1000.0*EOS%kg_m3_to_R
-  spv_ref = 1.0 / rho_ref
-
-  order = 4  ! This should be 2, 4 or 6.
-
-  ! Check whether the consistency test is being applied outside of the value range of this EoS.
-  call EoS_fit_range(EOS, T_min, T_max, S_min, S_max, p_min, p_max)
-  if ((T_test < T_min) .or. (T_test > T_max)) then
-    write(mesg, '(ES12.4," [degC] which is outside of the fit range of ",ES12.4," to ",ES12.4)') T_test, T_min, T_max
-    call MOM_error(WARNING, trim(EOS_name)//" is being evaluated at a temperature of "//trim(mesg))
-  endif
-  if ((S_test < S_min) .or. (S_test > S_max)) then
-    write(mesg, '(ES12.4," [ppt] which is outside of the fit range of ",ES12.4," to ",ES12.4)') S_test, S_min, S_max
-    call MOM_error(WARNING, trim(EOS_name)//" is being evaluated at a salinity of "//trim(mesg))
-  endif
-  if ((p_test < p_min) .or. (p_test > p_max)) then
-    write(mesg, '(ES12.4," [Pa] which is outside of the fit range of ",ES12.4," to ",ES12.4)') p_test, p_min, p_max
-    call MOM_error(WARNING, trim(EOS_name)//" is being evaluated at a pressure of "//trim(mesg))
-  endif
-
-  do n=1,2
-    ! Calculate density values with a wide enough stencil to estimate first and second derivatives
-    ! with up to 6th order accuracy.  Doing this twice with different sizes of perturbations allows
-    ! the evaluation of whether the finite differences are converging to the calculated values at a
-    ! rate that is consistent with the order of accuracy of the finite difference forms, and hence
-    ! the consistency of the calculated values.
-    do k=-3,3 ; do j=-3,3 ; do i=-3,3
-      T(i,j,k) = T_test + n*dT*i
-      S(i,j,k) = S_test + n*dS*j
-      p(i,j,k) = p_test + n*dp*k
-    enddo ; enddo ; enddo
-    do k=-3,3 ; do j=-3,3
-      call calculate_density(T(:,j,k), S(:,j,k), p(:,j,k), rho(:,j,k,n), EOS, rho_ref=rho_ref)
-      call calculate_spec_vol(T(:,j,k), S(:,j,k), p(:,j,k), spv(:,j,k,n), EOS, spv_ref=spv_ref)
-    enddo ; enddo
-
-    drho_dT_fd(n) = first_deriv(rho(:,0,0,n), n*dT, order)
-    drho_dS_fd(n) = first_deriv(rho(0,:,0,n), n*dS, order)
-    drho_dp_fd(n) = first_deriv(rho(0,0,:,n), n*dp, order)
-    dSV_dT_fd(n) = first_deriv(spv(:,0,0,n), n*dT, order)
-    dSV_dS_fd(n) = first_deriv(spv(0,:,0,n), n*dS, order)
-    if (test_2nd) then
-      drho_dT_dT_fd(n) = second_deriv(rho(:,0,0,n), n*dT, order)
-      drho_dS_dS_fd(n) = second_deriv(rho(0,:,0,n), n*dS, order)
-      drho_dS_dT_fd(n) = derivs_2d(rho(:,:,0,n), n**2*dT*dS, order)
-      drho_dT_dP_fd(n) = derivs_2d(rho(:,0,:,n), n**2*dT*dP, order)
-      drho_dS_dP_fd(n) = derivs_2d(rho(0,:,:,n), n**2*dS*dP, order)
-    endif
-  enddo
-
-  call calculate_density_derivs(T(0,0,0), S(0,0,0), p(0,0,0), drho_dT, drho_dS, EOS)
-  ! The first indices here are "0:0" because there is no scalar form of calculate_specific_vol_derivs.
-  call calculate_specific_vol_derivs(T(0:0,0,0), S(0:0,0,0), p(0:0,0,0), dSV_dT, dSV_dS, EOS)
-  if (test_2nd) &
-    call calculate_density_second_derivs(T(0,0,0), S(0,0,0), p(0,0,0), &
-                                       drho_dS_dS, drho_dS_dT, drho_dT_dT, drho_dS_dP, drho_dT_dP, EOS)
-  call calculate_compress(T(0,0,0), S(0,0,0), p(0,0,0), rho_tmp, drho_dp, EOS)
-
-  if (test_avg_Sv) then
-    EOS_tmp = EOS
-    call EOS_manual_init(EOS_tmp, EOS_quadrature=.false.)
-    call average_specific_vol(T(0:0,0,0), S(0:0,0,0), p(0:0,0,0), p(0:0,0,0), SpV_avg_a, EOS_tmp)
-    call EOS_manual_init(EOS_tmp, EOS_quadrature=.true.)
-    call average_specific_vol(T(0:0,0,0), S(0:0,0,0), p(0:0,0,0), p(0:0,0,0), SpV_avg_q, EOS_tmp)
-  endif
-
-  OK = .true.
-
-  tol = 1000.0*epsilon(tol)
-
-  ! Check that the density agrees with the provided check value
-  if (present(rho_check)) then
-    test_OK = (abs(rho_check - (rho_ref + rho(0,0,0,1))) < tol*(rho_ref + rho(0,0,0,1)))
-    OK = OK .and. test_OK
-    if (verbose) &
-      call write_check_msg(trim(EOS_name)//" rho", rho_ref+rho(0,0,0,1), rho_check, tol*rho(0,0,0,1), test_OK)
-  endif
-
-  ! Check that the specific volume agrees with the provided check value or the inverse of density
-  if (present(spv_check)) then
-    test_OK = (abs(spv_check - (spv_ref + spv(0,0,0,1))) < tol*abs(spv_ref + spv(0,0,0,1)))
-    if (verbose) &
-      call write_check_msg(trim(EOS_name)//" spv", spv_ref+spv(0,0,0,1), spv_check, tol*spv(0,0,0,1), test_OK)
-    OK = OK .and. test_OK
-  else
-    test_OK = (abs((rho_ref+rho(0,0,0,1)) * (spv_ref + spv(0,0,0,1)) - 1.0) < tol)
-    OK = OK .and. test_OK
-    if (verbose) then
-      write(mesg, '(ES16.8," and ",ES16.8,", ratio - 1 = ",ES16.8)') &
-          rho_ref+rho(0,0,0,1), 1.0/(spv_ref + spv(0,0,0,1)), &
-          (rho_ref+rho(0,0,0,1)) * (spv_ref + spv(0,0,0,1)) - 1.0
-      if (test_OK) then
-        write(stdout,*) "The values of "//trim(EOS_name)//" rho and 1/spv agree.  "//trim(mesg)
-      else
-        write(stderr,*) "The values of "//trim(EOS_name)//" rho and 1/spv disagree.  "//trim(mesg)
-      endif
-    endif
-  endif
-
-  ! Check that the densities are consistent when the reference value is extracted
-  call calculate_density(T(0,0,0), S(0,0,0), p(0,0,0), rho_nooff, EOS)
-  test_OK = (abs(rho_nooff - (rho_ref + rho(0,0,0,1))) < tol*rho_nooff)
-  OK = OK .and. test_OK
-  if (verbose .and. .not.test_OK) then
-    write(mesg, '(ES24.16," vs. ",ES24.16," with tolerance ",ES12.4)') &
-          rho_ref+rho(0,0,0,1), rho_nooff, tol*rho_nooff
-    write(stderr,*) "For "//trim(EOS_name)//&
-                   " rho with and without a reference value disagree: "//trim(mesg)
-  endif
-
-  ! Check that the specific volumes are consistent when the reference value is extracted
-  call calculate_spec_vol(T(0,0,0), S(0,0,0), p(0,0,0), spv_nooff, EOS)
-  test_OK = (abs(spv_nooff - (spv_ref + spv(0,0,0,1))) < tol*rho_nooff)
-  OK = OK .and. test_OK
-  if (verbose .and. .not.test_OK) then
-    write(mesg, '(ES24.16," vs. ",ES24.16," with tolerance ",ES12.4)') &
-          spv_ref + spv(0,0,0,1), spv_nooff, tol*spv_nooff
-    write(stderr,*) "For "//trim(EOS_name)//&
-                   " spv with and without a reference value disagree: "//trim(mesg)
-  endif
-
-  ! Account for the factors of terms in the numerator and denominator when estimating roundoff
-  if (order == 6) then
-    count_fac = 110.0/60.0 ; count_fac2 = 1088.0/180.0
-  elseif (order == 4) then ! Use values appropriate for 4th order schemes.
-    count_fac = 18.0/12.0 ; count_fac2 = 64.0/12.0
-  else ! Use values appropriate for 2nd order schemes.
-    count_fac = 2.0/2.0 ; count_fac2 = 4.0
-  endif
-
-  ! Check for the rate of convergence expected with a 4th or 6th order accurate discretization
-  ! with a 20% margin of error and a tolerance for contributions from roundoff.
-  tol_here = tol*abs(drho_dT) + count_fac*r_tol/dT
-  OK = OK .and. check_FD(drho_dT, drho_dT_fd, tol_here, verbose, trim(EOS_name)//" drho_dT", order)
-  tol_here = tol*abs(drho_dS) + count_fac*r_tol/dS
-  OK = OK .and. check_FD(drho_dS, drho_dS_fd, tol_here, verbose, trim(EOS_name)//" drho_dS", order)
-  tol_here = tol*abs(drho_dp) + count_fac*r_tol/dp
-  OK = OK .and. check_FD(drho_dp, drho_dp_fd, tol_here, verbose, trim(EOS_name)//" drho_dp", order)
-  tol_here = tol*abs(dSV_dT(1)) + count_fac*sv_tol/dT
-  OK = OK .and. check_FD(dSV_dT(1), dSV_dT_fd, tol_here, verbose, trim(EOS_name)//" dSV_dT", order)
-  tol_here = tol*abs(dSV_dS(1)) + count_fac*sv_tol/dS
-  OK = OK .and. check_FD(dSV_dS(1), dSV_dS_fd, tol_here, verbose, trim(EOS_name)//" dSV_dS", order)
-  if (test_2nd) then
-    tol_here = tol*abs(drho_dT_dT) + count_fac2*r_tol/dT**2
-    OK = OK .and. check_FD(drho_dT_dT, drho_dT_dT_fd, tol_here, verbose, trim(EOS_name)//" drho_dT_dT", order)
-    ! The curvature in salinity is relatively weak, so looser tolerances are needed for some forms of EOS?
-    tol_here = 10.0*(tol*abs(drho_dS_dS) + count_fac2*r_tol/dS**2)
-    OK = OK .and. check_FD(drho_dS_dS, drho_dS_dS_fd, tol_here, verbose, trim(EOS_name)//" drho_dS_dS", order)
-    tol_here = tol*abs(drho_dS_dT) + count_fac**2*r_tol/(dS*dT)
-    OK = OK .and. check_FD(drho_dS_dT, drho_dS_dT_fd, tol_here, verbose, trim(EOS_name)//" drho_dS_dT", order)
-    tol_here = tol*abs(drho_dT_dP) + count_fac**2*r_tol/(dT*dp)
-    OK = OK .and. check_FD(drho_dT_dP, drho_dT_dP_fd, tol_here, verbose, trim(EOS_name)//" drho_dT_dP", order)
-    tol_here = tol*abs(drho_dS_dP) + count_fac**2*r_tol/(dS*dp)
-    OK = OK .and. check_FD(drho_dS_dP, drho_dS_dP_fd, tol_here, verbose, trim(EOS_name)//" drho_dS_dP", order)
-  endif
-
-  if (test_avg_Sv) then
-    tol_here = 0.5*tol*(abs(SpV_avg_a(1)) + abs(SpV_avg_q(1)))
-    test_OK = (abs(SpV_avg_a(1) - SpV_avg_q(1)) < tol_here)
-    if (verbose) then
-      write(mesg, '(ES24.16," and ",ES24.16," differ by ",ES16.8," (",ES10.2,"), tol=",ES16.8)') &
-        SpV_avg_a(1), SpV_avg_q(1), SpV_avg_a(1) - SpV_avg_q(1), &
-        2.0*(SpV_avg_a(1) - SpV_avg_q(1)) / (abs(SpV_avg_a(1)) + abs(SpV_avg_q(1)) + tiny(SpV_avg_a(1))), &
-        tol_here
-      if (verbose .and. .not.test_OK) then
-        write(stderr,*) "The values of "//trim(EOS_name)//" SpV_avg disagree. "//trim(mesg)
-      elseif (verbose) then
-        write(stdout,*) "The values of "//trim(EOS_name)//" SpV_avg agree: "//trim(mesg)
-      endif
-    endif
-    OK = OK .and. test_OK
-  endif
-
-  inconsistent = .not.OK
-
-  contains
-
-  !> Return a finite difference estimate of the first derivative of a field in arbitrary units [A B-1]
-  real function first_deriv(R, dx, order)
-    real,    intent(in) :: R(-3:3) !< The field whose derivative is being taken, in arbitrary units [A]
-    real,    intent(in) :: dx      !< The spacing in parameter space, in different arbitrary units [B]
-    integer, intent(in) :: order   !< The order of accuracy of the centered finite difference estimates (2, 4 or 6)
-
-    if (order == 6) then  ! Find a 6th order accurate first derivative on a regular grid.
-      first_deriv = (45.0*(R(1)-R(-1)) + (-9.0*(R(2)-R(-2)) + (R(3)-R(-3))) ) / (60.0 * dx)
-    elseif (order == 4) then  ! Find a 4th order accurate first derivative on a regular grid.
-      first_deriv = (8.0*(R(1)-R(-1)) - (R(2)-R(-2)) ) / (12.0 * dx)
-    else  ! Find a 2nd order accurate first derivative on a regular grid.
-      first_deriv = (R(1)-R(-1)) / (2.0 * dx)
-    endif
-  end function first_deriv
-
-  !> Return a finite difference estimate of the second derivative of a field in arbitrary units [A B-2]
-  real function second_deriv(R, dx, order)
-    real,    intent(in) :: R(-3:3) !< The field whose derivative is being taken, in arbitrary units [A]
-    real,    intent(in) :: dx      !< The spacing in parameter space, in different arbitrary units [B]
-    integer, intent(in) :: order   !< The order of accuracy of the centered finite difference estimates (2, 4 or 6)
-
-    if (order == 6) then  ! Find a 6th order accurate second derivative on a regular grid.
-      second_deriv = ( -490.0*R(0) + (270.0*(R(1)+R(-1)) + (-27.0*(R(2)+R(-2)) + 2.0*(R(3)+R(-3))) )) / (180.0 * dx**2)
-    elseif (order == 4) then   ! Find a 4th order accurate second derivative on a regular grid.
-      second_deriv = ( -30.0*R(0) + (16.0*(R(1)+R(-1)) - (R(2)+R(-2))) ) / (12.0 * dx**2)
-    else  ! Find a 2nd order accurate second derivative on a regular grid.
-      second_deriv = ( -2.0*R(0) + (R(1)+R(-1)) ) / dx**2
-    endif
-  end function second_deriv
-
-  !> Return a finite difference estimate of the second derivative with respect to two different
-  !! parameters of a field in arbitrary units [A B-1 C-1]
-  real function derivs_2d(R, dxdy, order)
-    real,    intent(in) :: R(-3:3,-3:3) !< The field whose derivative is being taken in arbitrary units [A]
-    real,    intent(in) :: dxdy   !< The spacing in two directions in parameter space in different arbitrary units [B C]
-    integer, intent(in) :: order  !< The order of accuracy of the centered finite difference estimates (2, 4 or 6)
-
-    real :: dRdx(-3:3)  ! The first derivative in one direction times the grid spacing in that direction [A]
-    integer :: i
-
-    do i=-3,3
-      dRdx(i) = first_deriv(R(:,i), 1.0, order)
-    enddo
-    derivs_2d = first_deriv(dRdx, dxdy, order)
-
-  end function derivs_2d
-
-  !> Check for the rate of convergence expected with a finite difference discretization
-  !! with a 20% margin of error and a tolerance for contributions from roundoff.
-  logical function check_FD(val, val_fd, tol, verbose, field_name, order)
-    real, intent(in) :: val       !< The derivative being checked, in arbitrary units [arbitrary]
-    real, intent(in) :: val_fd(2) !< Two finite difference estimates of val taken with a spacing
-                                  !! in parameter space and twice this spacing, in the same
-                                  !! arbitrary units as val [arbitrary]
-    real, intent(in) :: tol       !< An estimated fractional tolerance due to roundoff [arbitrary]
-    logical, intent(in) :: verbose !< If true, write results to stdout
-    character(len=*), intent(in) :: field_name !< A name used to describe the field in error messages
-    integer, intent(in) :: order  !< The order of accuracy of the centered finite difference estimates (2, 4 or 6)
-
-    character(len=200) :: mesg
-
-    check_FD = ( abs(val_fd(1) - val) < (1.2*abs(val_fd(2) - val)/2**order + abs(tol)) )
-
-    write(mesg, '(ES24.16," and ",ES24.16," differ by ",ES16.8," (",ES10.2,"), tol=",ES16.8)') &
-          val, val_fd(1), val - val_fd(1), &
-          2.0*(val - val_fd(1)) / (abs(val) + abs(val_fd(1)) + tiny(val)), &
-          (1.2*abs(val_fd(2) - val)/2**order + abs(tol))
-    ! This message is useful for debugging the two estimates:
-    ! write(mesg, '(ES16.8," and ",ES16.8," or ",ES16.8," differ by ",2ES16.8," (",2ES10.2"), tol=",ES16.8)') &
-    !       val, val_fd(1), val_fd(2), val - val_fd(1), val - val_fd(2), &
-    !       2.0*(val - val_fd(1)) / (abs(val) + abs(val_fd(1)) + tiny(val)), &
-    !       2.0*(val - val_fd(2)) / (abs(val) + abs(val_fd(2)) + tiny(val)), &
-    !       (1.2*abs(val_fd(2) - val)/2**order + abs(tol))
-    if (verbose .and. .not.check_FD) then
-      write(stderr,*) "The values of "//trim(field_name)//" disagree. "//trim(mesg)
-    elseif (verbose) then
-      write(stdout,*) "The values of "//trim(field_name)//" agree: "//trim(mesg)
-    endif
-  end function check_FD
-
-end function test_EOS_consistency
 
 end module MOM_EOS
 

@@ -9,17 +9,18 @@
 !! first ported from Hycom as hybgen_ppm_coefs() in the mom_hybgen_remap module. This module is
 !! a refactor to facilitate more complete testing and evaluation.
 !!
-!! The mom_hybgen_remap.hybgen_ppm_coefs() function (reached with "PPM_HYGEN"),
+!! This implementation (reached with "C_PPM_HYBGEN") is equivalent to the
+!! mom_hybgen_remap.hybgen_ppm_coefs() function (reached with "PPM_HYBGEN"). The
 !! regrid_edge_values.edge_values_explicit_h4cw() function followed by ppm_functions.ppm_reconstruction()
-!! (reached with "PPM_CW"), are equivalent. Similarly recon1d_ppm_hybgen (this implementation) is equivalent also.
+!! (reached with "PPM_CW") is also equivalent except where two or more adjacent layers are vanished,
+!! because "PPM_HYBGEN" uses PCM for vanished layers whereas "PPM_CW" does not.
 module Recon1d_PPM_hybgen
 
-use Recon1d_type, only : testing
 use Recon1d_PPM_CW, only : PPM_CW
 
 implicit none ; private
 
-public PPM_hybgen, testing
+public PPM_hybgen
 
 !> PPM reconstruction following White and Adcroft, 2008
 !!
@@ -32,7 +33,6 @@ public PPM_hybgen, testing
 !! - f()                    -> recon1d_ppm_cw.f()
 !! - dfdx()                 -> recon1d_ppm_cw.dfdx()
 !! - check_reconstruction()    *locally defined
-!! - unit_tests()           -> recon1d_ppm_cw.unit_tests()
 !! - destroy()              -> recon1d_ppm_cw.destroy()
 !! - remap_to_sub_grid()    -> recon1d_type.remap_to_sub_grid()
 !! - init_parent()          -> init()
@@ -46,8 +46,6 @@ contains
   procedure :: average => average
   !> Implementation of check reconstruction for the PPM_hybgen reconstruction
   procedure :: check_reconstruction => check_reconstruction
-  !> Implementation of unit tests for the PPM_hybgen reconstruction
-  procedure :: unit_tests => unit_tests
 
 end type PPM_hybgen
 
@@ -115,9 +113,9 @@ end subroutine reconstruct
 
 !> Average between xa and xb for cell k of a PPM_hybgen reconstruction [A]
 !!
-!! Calls the parent PPM_CW average and then clamps the result to [min(ul,ur), max(ul,ur)].
-!! This replicates the force_bounds_in_subcell behavior of the equivalent old-style PPM_HYBGEN
-!! scheme.
+!! Calls the parent PPM_CW average, or the point value f() when xa=xb, and then clamps the
+!! result to [min(ul,ur), max(ul,ur)]. This replicates the evaluation and the
+!! force_bounds_in_subcell behavior of the equivalent old-style PPM_HYBGEN scheme.
 real function average(this, k, xa, xb)
   class(PPM_hybgen), intent(in) :: this !< This reconstruction
   integer,           intent(in) :: k    !< Cell number
@@ -125,7 +123,12 @@ real function average(this, k, xa, xb)
   real,              intent(in) :: xb   !< End of averaging interval on element (0 to 1) [nondim]
   real :: u_lo, u_hi ! Bounds on the sub-cell average given by the edge values [A]
 
-  average = this%PPM_CW%average(k, xa, xb)
+  if (xb > xa) then
+    average = this%PPM_CW%average(k, xa, xb)
+  else ! For a vanishing interval, use the point value. The expressions in f() are the same as
+       ! those used for this case in the OM4-era average_value_ppoly().
+    average = this%f(k, xa)
+  endif
   u_lo = min(this%ul(k), this%ur(k))
   u_hi = max(this%ul(k), this%ur(k))
   average = max(u_lo, min(u_hi, average))
@@ -178,101 +181,6 @@ logical function check_reconstruction(this, h, u)
   enddo
 
 end function check_reconstruction
-
-!> Runs PPM_hybgen reconstruction unit tests and returns True for any fails, False otherwise
-logical function unit_tests(this, verbose, stdout, stderr)
-  class(PPM_hybgen), intent(inout) :: this    !< This reconstruction
-  logical,           intent(in)    :: verbose !< True, if verbose
-  integer,           intent(in)    :: stdout  !< I/O channel for stdout
-  integer,           intent(in)    :: stderr  !< I/O channel for stderr
-  ! Local variables
-  real, allocatable :: ul(:), ur(:), um(:) ! test values [A]
-  real, allocatable :: ull(:), urr(:) ! test values [A]
-  type(testing) :: test ! convenience functions
-  integer :: k
-
-  call test%set( stdout=stdout ) ! Sets the stdout channel in test
-  call test%set( stderr=stderr ) ! Sets the stderr channel in test
-  call test%set( verbose=verbose ) ! Sets the verbosity flag in test
-
-  if (verbose) write(stdout,'(a)') 'PPM_hybgen:unit_tests testing with linear fn'
-
-  call this%init(5)
-  call test%test( this%n /= 5, 'Setting number of levels')
-  allocate( um(5), ul(5), ur(5), ull(5), urr(5) )
-
-  ! Straight line, f(x) = x , or  f(K) = 2*K
-  call this%reconstruct( (/2.,2.,2.,2.,2./), (/1.,4.,7.,10.,13./) )
-  call test%real_arr(5, this%u_mean, (/1.,4.,7.,10.,13./), 'Setting cell values')
-  !   Without PLM extrapolation we get l(2)=2 and r(4)=12 due to PLM=0 in boundary cells. -AJA
-  call test%real_arr(5, this%ul, (/1.,1.,5.5,8.5,13./), 'Left edge values')
-  call test%real_arr(5, this%ur, (/1.,5.5,8.5,13.,13./), 'Right edge values')
-
-  do k = 1, 5
-    ul(k) = this%f(k, 0.)
-    um(k) = this%f(k, 0.5)
-    ur(k) = this%f(k, 1.)
-  enddo
-  call test%real_arr(5, ul, this%ul, 'Evaluation on left edge')
-  call test%real_arr(5, um, (/1.,4.375,7.,9.625,13./), 'Evaluation in center')
-  call test%real_arr(5, ur, this%ur, 'Evaluation on right edge')
-
-  do k = 1, 5
-    ul(k) = this%dfdx(k, 0.)
-    um(k) = this%dfdx(k, 0.5)
-    ur(k) = this%dfdx(k, 1.)
-  enddo
-  ! Most of these values are affected by the PLM boundary cells
-  call test%real_arr(5, ul, (/0.,0.,3.,9.,0./), 'dfdx on left edge')
-  call test%real_arr(5, um, (/0.,4.5,3.,4.5,0./), 'dfdx in center')
-  call test%real_arr(5, ur, (/0.,9.,3.,0.,0./), 'dfdx on right edge')
-
-  do k = 1, 5
-    um(k) = this%average(k, 0.5, 0.75) ! Average from x=0.25 to 0.75 in each cell
-  enddo
-  ! Most of these values are affected by the PLM boundary cells
-  call test%real_arr(5, um, (/1.,4.84375,7.375,10.28125,13./), 'Return interval average')
-
-  if (verbose) write(stdout,'(a)') 'PPM_hybgen:unit_tests testing with parabola'
-
-  ! x = 2 i   i=0 at origin
-  ! f(x) = 3/4 x^2    = (2 i)^2
-  ! f[i] = 3/4 ( 2 i - 1 )^2 on centers
-  ! f[I] = 3/4 ( 2 I )^2 on edges
-  ! f[i] = 1/8 [ x^3 ] for means
-  ! edges:        0,  1, 12, 27, 48, 75
-  ! means:          1,  7, 19, 37, 61
-  ! cengters:      0.75, 6.75, 18.75, 36.75, 60.75
-  call this%reconstruct( (/2.,2.,2.,2.,2./), (/1.,7.,19.,37.,61./) )
-  do k = 1, 5
-    ul(k) = this%f(k, 0.)
-    um(k) = this%f(k, 0.5)
-    ur(k) = this%f(k, 1.)
-  enddo
-  call test%real_arr(5, ul, (/1.,1.,12.,27.,61./), 'Return left edge')
-  call test%real_arr(5, um, (/1.,7.25,18.75,34.5,61./), 'Return center')
-  call test%real_arr(5, ur, (/1.,12.,27.,57.,61./), 'Return right edge')
-
-  ! x = 3 i   i=0 at origin
-  ! f(x) = x^2 / 3   = 3 i^2
-  ! f[i] = [ ( 3 i )^3 - ( 3 i - 3 )^3 ]    i=1,2,3,4,5
-  ! means:   1, 7, 19, 37, 61
-  ! edges:  0, 3, 12, 27, 48, 75
-  call this%reconstruct( (/3.,3.,3.,3.,3./), (/1.,7.,19.,37.,61./) )
-  do k = 1, 5
-    ul(k) = this%f(k, 0.)
-    um(k) = this%f(k, 0.5)
-    ur(k) = this%f(k, 1.)
-  enddo
-  call test%real_arr(5, ul, (/1.,1.,12.,27.,61./), 'Return left edge')
-  call test%real_arr(5, ur, (/1.,12.,27.,57.,61./), 'Return right edge')
-
-  call this%destroy()
-  deallocate( um, ul, ur, ull, urr )
-
-  unit_tests = test%summarize('PPM_hybgen:unit_tests')
-
-end function unit_tests
 
 !> \namespace recon1d_ppm_hybgen
 !!

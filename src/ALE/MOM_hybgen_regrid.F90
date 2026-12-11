@@ -22,7 +22,11 @@ implicit none ; private
 #include <MOM_memory.h>
 
 !> Control structure containing required parameters for the hybgen coordinate generator
+#ifdef MOM6_UNIT_TEST
+type, public :: hybgen_regrid_CS ! The components are exposed only for the unit tests in config_src/drivers/unit_tests.
+#else
 type, public :: hybgen_regrid_CS ; private
+#endif
 
   real :: min_thickness !< Minimum thickness allowed for layers [H ~> m or kg m-2]
 
@@ -86,6 +90,11 @@ end type hybgen_regrid_CS
 
 public hybgen_regrid, init_hybgen_regrid, end_hybgen_regrid
 public hybgen_column_init, get_hybgen_regrid_params, write_Hybgen_coord_file
+
+! These are exposed only for the unit tests in config_src/drivers/unit_tests.
+#ifdef MOM6_UNIT_TEST
+public :: cushn, hybgen_column_regrid
+#endif
 
 contains
 

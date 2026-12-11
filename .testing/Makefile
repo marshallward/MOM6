@@ -6,7 +6,10 @@
 #
 # Usage:
 #   make -j
-#       Build the FMS library and test executables
+#       Build the FMS library, test executables, and test inputs
+#
+#   make inputs
+#       Generate test inputs before running tests on compute nodes
 #
 #   make -j test
 #       Run the test suite, defined in the `tc` directores.
@@ -224,7 +227,7 @@ endif
 ## Rules
 
 .PHONY: all
-all: $(foreach b,$(EXECS),$(BUILD)/$(b))
+all: $(foreach b,$(EXECS),$(BUILD)/$(b)) inputs
 
 # Executable
 .PRECIOUS: $(foreach b,$(EXECS),$(BUILD)/$(b))
@@ -246,6 +249,7 @@ OPT_FCFLAGS := FCFLAGS="$(FCFLAGS_OPT) $(FCFLAGS_DEPS)"
 OPENMP_FCFLAGS := FCFLAGS="$(FCFLAGS_DEBUG) $(FCFLAGS_INIT) $(FCFLAGS_DEPS)"
 TARGET_FCFLAGS := FCFLAGS="$(FCFLAGS_DEBUG) $(FCFLAGS_INIT) $(FCFLAGS_DEPS)"
 COV_FCFLAGS := FCFLAGS="$(FCFLAGS_COVERAGE) $(FCFLAGS_DEPS)"
+UNIT_FCFLAGS := FCFLAGS="$(FCFLAGS_COVERAGE) $(FCFLAGS_DEPS) -DMOM6_UNIT_TEST"
 
 # Linker flags
 MOM_LDFLAGS := LDFLAGS="$(LDFLAGS_DEPS) $(LDFLAGS_USER)"
@@ -265,7 +269,7 @@ $(BUILD)/opt_target/Makefile: MOM_ENV += $(OPT_FCFLAGS) $(MOM_LDFLAGS)
 $(BUILD)/coupled/Makefile: MOM_ENV += $(SYMMETRIC_FCFLAGS) $(MOM_LDFLAGS)
 $(BUILD)/nuopc/Makefile: MOM_ENV += $(SYMMETRIC_FCFLAGS) $(MOM_LDFLAGS)
 $(BUILD)/cov/Makefile: MOM_ENV += $(COV_FCFLAGS) $(COV_LDFLAGS)
-$(BUILD)/unit/Makefile: MOM_ENV += $(COV_FCFLAGS) $(COV_LDFLAGS)
+$(BUILD)/unit/Makefile: MOM_ENV += $(UNIT_FCFLAGS) $(COV_LDFLAGS)
 $(BUILD)/timing/Makefile: MOM_ENV += $(OPT_FCFLAGS) $(OPT_LDFLAGS)
 
 # Configure script flags
@@ -278,9 +282,20 @@ $(BUILD)/timing/Makefile: MOM_ACFLAGS += --with-driver=timing_tests
 
 
 # Build executables
+# All unit test executables may use test-drive
+TESTDRIVE_EXECS = $(UNIT_EXECS)
+$(addprefix $(BUILD)/unit/,$(TESTDRIVE_EXECS)): TESTDRIVE_BUILD = $(abspath $(BUILD)/unit/test-drive)
+$(addprefix $(BUILD)/unit/,$(TESTDRIVE_EXECS)): $(BUILD)/unit/test-drive/libtest-drive.a
+
+$(BUILD)/unit/test-drive/libtest-drive.a: $(BUILD)/unit/Makefile FORCE
+	$(MAKE) -C $(BUILD)/unit build-testdrive \
+	  TESTDRIVE_SOURCE=$(abspath $(CODEBASE)/pkg/test-drive) \
+	  TESTDRIVE_BUILD=$(abspath $(BUILD)/unit/test-drive)
+
 .NOTPARALLEL:$(foreach e,$(UNIT_EXECS),$(BUILD)/unit/$(e))
-$(BUILD)/unit/test_%: $(BUILD)/unit/Makefile FORCE
-	cd $(@D) && $(TIME) $(MAKE) $(@F)
+$(foreach e,$(UNIT_EXECS),$(BUILD)/unit/$(e)): $(BUILD)/unit/Makefile FORCE
+	cd $(@D) && $(TIME) $(MAKE) $(@F) \
+	  $(if $(TESTDRIVE_BUILD),TESTDRIVE_BUILD=$(TESTDRIVE_BUILD))
 
 $(BUILD)/unit/Makefile: \
   $(foreach e,$(UNIT_EXECS),../config_src/drivers/unit_tests/$(e).F90)
@@ -548,13 +563,23 @@ $(foreach c,$(CONFIGS),$(eval $(call CONFIG_DIM_RULE,$(c))))
 
 
 #---
-# Preprocessing
-# NOTE: This only support tc4, but can be generalized over all tests.
-.PHONY: preproc
-preproc: tc4/Makefile
-	cd tc4 && $(MAKE) LAUNCHER="$(MPIRUN)"
-preproc-compile: tc4/Makefile
-	cd tc4 && $(MAKE) executables
+# Generated test inputs are build products, prepared before running tests.
+TC4_INPUTS = $(addprefix tc4/,ocean_hgrid.nc topog.nc temp_salt_ic.nc sponge.nc)
+
+.PHONY: inputs inputs.tc4
+inputs: inputs.tc4
+inputs.tc4: tc4/Makefile
+	cd tc4 && $(MAKE)
+
+# Check only for prepared files: test jobs must not configure or build generators.
+.PHONY: check.inputs
+check.inputs:
+	@for f in $(TC4_INPUTS); do \
+	  test -f "$$f" || { \
+	    echo "Missing input $$f; run 'make -C .testing inputs' before testing." >&2; \
+	    exit 1; \
+	  }; \
+	done
 
 tc4/Makefile: tc4/configure tc4/Makefile.in
 	cd $(@D) && ./configure || (cat config.log && false)
@@ -575,7 +600,7 @@ tc4/configure: tc4/configure.ac
 # $(6): Number of MPI ranks
 
 define STAT_RULE
-$(WORK)/%/$(1)/ocean.stats $(WORK)/%/$(1)/chksum_diag: $(BUILD)/$(2)/MOM6 | preproc
+$(WORK)/%/$(1)/ocean.stats $(WORK)/%/$(1)/chksum_diag: $(BUILD)/$(2)/MOM6 | check.inputs
 	@echo "Running test $$*.$(1)..."
 	mkdir -p $$(@D)
 	cp -RL $$*/* $$(@D)
@@ -650,7 +675,7 @@ $(eval $(call STAT_RULE,cov,cov,true,,,1))
 #  2. Convert DAYMAX from TIMEUNIT to seconds
 #  3. Apply seconds to `ocean_solo_nml` inside input.nml.
 # NOTE: Assumes that runtime set by DAYMAX, will fail if set by input.nml
-$(WORK)/%/restart/ocean.stats: $(BUILD)/symmetric/MOM6 | preproc
+$(WORK)/%/restart/ocean.stats: $(BUILD)/symmetric/MOM6 | check.inputs
 	rm -rf $(@D)
 	mkdir -p $(@D)
 	cp -RL $*/* $(@D)
@@ -698,6 +723,9 @@ test.summary:
 
 # NOTE: Using file parser gcov report as a proxy for test completion
 .PHONY: run.cov.unit
+# Unit tests share input.nml in $(WORK)/unit and the .gcda/.gcov files in
+# $(BUILD)/unit, so they should be run serially
+.NOTPARALLEL: run.cov.unit run.unit report.cov.unit
 run.cov.unit: $(foreach t,$(UNIT_EXECS),$(BUILD)/unit/$(t).F90.gcov)
 
 .PHONY: build.unit
@@ -758,9 +786,6 @@ $(WORK)/unit/%.out: $(BUILD)/unit/%
 
 # The file parser uses a separate rule to support two-core tests.
 $(WORK)/unit/test_MOM_file_parser.out: $(BUILD)/unit/test_MOM_file_parser
-	if [ $(REPORT_COVERAGE) ]; then \
-	  find $(BUILD)/unit -name *.gcda -exec rm -f '{}' \; ; \
-	fi
 	mkdir -p $(@D)
 	cd $(@D) \
 	  && rm -f input.nml logfile.0000*.out *_input MOM_parameter_doc.* \
@@ -776,7 +801,7 @@ $(WORK)/unit/test_MOM_file_parser.out: $(BUILD)/unit/test_MOM_file_parser
 	    cat p2.test_MOM_file_parser.err | tail -n 100 ; \
 	  )
 
-$(BUILD)/unit/test_%.F90.gcov: $(WORK)/unit/test_%.out
+$(foreach t,$(UNIT_EXECS),$(BUILD)/unit/$(t).F90.gcov): $(BUILD)/unit/%.F90.gcov: $(WORK)/unit/%.out
 	cd $(@D) \
 	  && gcov -b *.gcda > gcov.unit.out
 	find $(@D) -name "*.gcov" -exec sed -i -r 's/^( *[0-9]*)\*:/ \1:/g' {} \;
@@ -879,8 +904,6 @@ clean.stats:
 	rm -rf $(WORK)
 
 
-.PHONY: clean.preproc
-clean.preproc:
-	@if [ -f tc4/Makefile ] ; then \
-	  cd tc4 && make clean ; \
-	fi
+.PHONY: clean.inputs
+clean.inputs:
+	rm -f $(TC4_INPUTS) tc4/gen_grid tc4/gen_data

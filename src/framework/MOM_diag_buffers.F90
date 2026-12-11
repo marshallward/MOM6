@@ -2,13 +2,9 @@
 !! diagnostics which need to store intermediate or partial states of state variables
 module MOM_diag_buffers
 
-use MOM_io, only : stdout, stderr
-
 ! This file is part of MOM6. See LICENSE.md for the license.
 
 implicit none ; private
-
-public :: diag_buffer_unit_tests_2d, diag_buffer_unit_tests_3d
 
 type, abstract :: buffer_base
 end type buffer_base
@@ -31,8 +27,15 @@ type, abstract :: diag_buffer_base ; private
   integer :: je !< The end slot of the array j-direction
   real :: fill_value = 0. !< Set the fill value to use when growing the buffer [arbitrary]
 
+#ifdef MOM6_UNIT_TEST
+  ! These are exposed only for the unit tests in config_src/drivers/unit_tests.
+  integer, public, allocatable, dimension(:) :: ids  !< List of diagnostic ids whose slot corresponds to the row
+                                                     !! in the buffer
+  integer, public :: length = 0 !< The number of slots in the buffer
+#else
   integer, allocatable, dimension(:) :: ids  !< List of diagnostic ids whose slot corresponds to the row in the buffer
   integer :: length = 0 !< The number of slots in the buffer
+#endif
 
   contains
 
@@ -265,283 +268,6 @@ subroutine store_3d(this, data, id)
   slot = this%check_capacity_by_id(id)
   this%buffer(slot)%field(:,:,:) = data(:,:,:)
 end subroutine store_3d
-
-!> Unit tests for the 2d version of the diag buffer
-function diag_buffer_unit_tests_2d(verbose) result(fail)
-  logical, intent(in) :: verbose !< If true, write results to stdout
-  logical :: fail !< True if any of the unit tests fail
-
-  fail = .false.
-  write(stdout,*) '==== MOM_diag_buffers: diag_buffers_unit_tests_2d ==='
-  fail = fail .or. new_buffer_2d()
-  fail = fail .or. grow_buffer_2d()
-  fail = fail .or. fill_value_2d()
-  fail = fail .or. store_buffer_2d()
-  fail = fail .or. reuse_buffer_2d()
-
-  contains
-
-  !> Ensure properties of a newly initialized buffer
-  function new_buffer_2d() result(local_fail)
-    type(diag_buffer_2d) :: buffer
-    logical :: local_fail !< True if any of the unit tests fail
-    local_fail = .false.
-    local_fail = local_fail .or. allocated(buffer%buffer)
-    if (verbose) write(stdout,*) "new_buffer_2d: ", local_fail
-    local_fail = local_fail .or. allocated(buffer%ids)
-    if (verbose) write(stdout,*) "new_buffer_2d: ", local_fail
-    local_fail = local_fail .or. buffer%length /= 0
-    if (verbose) write(stdout,*) "new_buffer_2d: ", local_fail
-  end function new_buffer_2d
-
-  !> Test the growing of a buffer
-  function grow_buffer_2d() result(local_fail)
-    type(diag_buffer_2d) :: buffer
-    logical :: local_fail !< True if any of the unit tests fail
-    integer, parameter :: is=1, ie=2, js=3, je=6
-    integer :: i
-
-    local_fail = .false.
-
-    call buffer%set_horizontal_extents(is=is, ie=ie, js=js, je=je)
-    ! Grow the buffer 3 times
-    do i=1,3
-      call buffer%grow()
-      local_fail = local_fail .or. (buffer%length /= i)
-      local_fail = local_fail .or. (lbound(buffer%buffer(i)%field, 1) /= is)
-      local_fail = local_fail .or. (ubound(buffer%buffer(i)%field, 1) /= ie)
-      local_fail = local_fail .or. (lbound(buffer%buffer(i)%field, 2) /= js)
-      local_fail = local_fail .or. (ubound(buffer%buffer(i)%field, 2) /= je)
-    enddo
-    if (verbose) write(stdout,*) "grow_buffer_2d: ", local_fail
-  end function grow_buffer_2d
-
-  !> Test that growing new buffer fills the array with a set fill value
-  function fill_value_2d() result(local_fail)
-    type(diag_buffer_2d) :: buffer
-    logical :: local_fail !< True if any of the unit tests fail
-    integer, parameter :: is=1, ie=2, js=3, je=6
-    real, parameter :: fill_value = -123.456 ! An arbitrary fill value [arbitrary]
-
-
-    local_fail = .false.
-
-    call buffer%set_horizontal_extents(is=is, ie=ie, js=js, je=je)
-    call buffer%set_fill_value(fill_value)
-    call buffer%grow()
-    if (any(buffer%buffer(1)%field(:,:) /= fill_value)) local_fail = .true.
-    if (verbose) write(stdout,*) "fill_value_2d: ", local_fail
-  end function fill_value_2d
-
-  !> Test storing a buffer based on a unique id
-  function store_buffer_2d() result(local_fail)
-    type(diag_buffer_2d) :: buffer
-    logical :: local_fail !< True if any of the unit tests fail
-
-    integer, parameter :: is=1, ie=2, js=3, je=6, nlen=3
-    integer :: i, slot
-    real, allocatable, dimension(:,:,:) :: test_2d  ! A test array [arbitrary]
-
-    local_fail = .false.
-
-    allocate(test_2d(nlen, is:ie, js:je))
-    call random_number(test_2d)
-    buffer%is = is
-    buffer%ie = ie
-    buffer%js = js
-    buffer%je = je
-
-    do i=1,nlen
-      call buffer%store(test_2d(i,:,:), i*3)
-      slot = buffer%find_buffer_slot(i*3)
-      local_fail = local_fail .or. ANY(buffer%buffer(slot)%field(:,:) /= test_2d(i,:,:))
-    enddo
-
-    if (verbose) write(stdout,*) "store_buffer_2d: ", local_fail
-  end function store_buffer_2d
-
-  !> Test the reuse of a buffer. Fill it first like store_buffer_2d. Then,
-  !! loop through again, but use the slots of the buffer in the following
-  !! order: 2, 1, 3
-  function reuse_buffer_2d() result(local_fail)
-    type(diag_buffer_2d) :: buffer
-    logical :: local_fail !< True if any of the unit tests fail
-
-    integer, parameter :: is=1, ie=2, js=3, je=6, nlen=3
-    integer :: i, new_i, id, new_id
-    real, dimension(nlen, is:ie, js:je) :: test_2d_first, test_2d_second ! Two test arrays [arbitrary]
-    integer, parameter :: reorder(3) = [2,1,3]
-
-    local_fail = .false.
-    call random_number(test_2d_first)
-    call random_number(test_2d_second)
-
-    call buffer%set_horizontal_extents(is=is, ie=ie, js=js, je=je)
-
-    do i=1,nlen
-      call buffer%store(test_2d_first(i,:,:), id=i*3)
-    enddo
-
-    do i=1,nlen
-      new_i = reorder(i)
-      ! id and new_id are multiplied by primes to make sure they are unique
-      id = reorder(i)*3
-      new_id = i*7
-      call buffer%mark_available(id=reorder(i)*3)
-      call buffer%store(test_2d_second(i,:,:), id=new_id)
-      local_fail = local_fail .or. buffer%find_buffer_slot(new_id) /= new_i
-      test_2d_first(new_i,:,:) = test_2d_second(i,:,:)
-    enddo
-    local_fail = local_fail .or. any(buffer%ids /= [14, 7, 21])
-    do i=1,nlen
-      local_fail = local_fail .or. any(buffer%buffer(i)%field(:,:) /= test_2d_first(i,:,:))
-    enddo
-    if (verbose) write(stdout,*) "reuse_buffer_2d: ", local_fail
-  end function reuse_buffer_2d
-
-end function diag_buffer_unit_tests_2d
-
-!> Test the 3d version of the buffer
-function diag_buffer_unit_tests_3d(verbose) result(fail)
-  logical, intent(in) :: verbose !< If true, write results to stdout
-  logical :: fail !< True if any of the unit tests fail
-
-  fail = .false.
-  write(stdout,*) '==== MOM_diag_buffers: diag_buffers_unit_tests_3d ==='
-  fail = fail .or. new_buffer_3d()
-  fail = fail .or. grow_buffer_3d()
-  fail = fail .or. fill_value_3d()
-  fail = fail .or. store_buffer_3d()
-  fail = fail .or. reuse_buffer_3d()
-
-  contains
-
-  !> Ensure properties of a newly initialized buffer
-  function new_buffer_3d() result(local_fail)
-    type(diag_buffer_3d) :: buffer
-    logical :: local_fail !< True if any of the unit tests fail
-    local_fail = .false.
-    local_fail = local_fail .or. allocated(buffer%buffer)
-    local_fail = local_fail .or. allocated(buffer%ids)
-    local_fail = local_fail .or. buffer%length /= 0
-    if (verbose) write(stdout,*) "new_buffer_3d: ", local_fail
-  end function new_buffer_3d
-
-  !> Test the growing of a buffer
-  function grow_buffer_3d() result(local_fail)
-    type(diag_buffer_3d) :: buffer
-    logical :: local_fail !< True if any of the unit tests fail
-    integer, parameter :: is=1, ie=2, js=3, je=6, ks=1, ke=10
-    integer :: i
-
-    local_fail = .false.
-
-    call buffer%set_horizontal_extents(is=is, ie=ie, js=js, je=je)
-    call buffer%set_vertical_extent(ks=ks, ke=ke)
-    ! Grow the buffer 3 times
-    do i=1,3
-      call buffer%grow()
-      local_fail = local_fail .or. (buffer%length /= i)
-      local_fail = local_fail .or. (lbound(buffer%buffer(i)%field, 1) /= is)
-      local_fail = local_fail .or. (ubound(buffer%buffer(i)%field, 1) /= ie)
-      local_fail = local_fail .or. (lbound(buffer%buffer(i)%field, 2) /= js)
-      local_fail = local_fail .or. (ubound(buffer%buffer(i)%field, 2) /= je)
-      local_fail = local_fail .or. (lbound(buffer%buffer(i)%field, 3) /= ks)
-      local_fail = local_fail .or. (ubound(buffer%buffer(i)%field, 3) /= ke)
-    if (verbose) write(stdout,*) "grow_buffer_3d: ", local_fail
-    enddo
-    if (verbose) write(stdout,*) "grow_buffer_3d: ", local_fail
-  end function grow_buffer_3d
-
-  !> Test that growing new buffer fills the array with a set fill value
-  function fill_value_3d() result(local_fail)
-    type(diag_buffer_3d) :: buffer
-    logical :: local_fail !< True if any of the unit tests fail
-    integer, parameter :: is=1, ie=2, js=3, je=6, ks=1, ke=10
-    real, parameter :: fill_value = -123.456 ! An arbitrary fill value [arbitrary]
-
-    local_fail = .false.
-
-    call buffer%set_horizontal_extents(is=is, ie=ie, js=js, je=je)
-    call buffer%set_vertical_extent(ks=ks, ke=ke)
-    call buffer%set_fill_value(fill_value)
-    call buffer%grow()
-    if (any(buffer%buffer(1)%field(:,:,:) /= fill_value)) local_fail = .true.
-    if (verbose) write(stdout,*) "fill_value_3d: ", local_fail
-  end function fill_value_3d
-
-  !> Test storing a buffer based on a unique id
-  function store_buffer_3d() result(local_fail)
-    type(diag_buffer_3d) :: buffer
-    logical :: local_fail !< True if any of the unit tests fail
-
-    integer, parameter :: is=1, ie=2, js=3, je=6, ks=1, ke=10, nlen=3
-    integer :: i, slot
-    real, dimension(nlen,is:ie,js:je,ks:ke) :: test_3d ! A test array [arbitrary]
-
-    local_fail = .false.
-    call random_number(test_3d)
-    buffer%is = is
-    buffer%ie = ie
-    buffer%js = js
-    buffer%je = je
-    buffer%ks = ks
-    buffer%ke = ke
-
-    do i=1,nlen
-      call buffer%store(test_3d(i,:,:,:), i*3)
-      slot = buffer%find_buffer_slot(i*3)
-      local_fail = local_fail .or. ANY(buffer%buffer(slot)%field(:,:,:) /= test_3d(i,:,:,:))
-    enddo
-
-    if (verbose) write(stdout,*) "store_buffer_3d: ", local_fail
-  end function store_buffer_3d
-
-  !> Test the reuse of a buffer. Fill it first like store_buffer_3d. Then,
-  !! loop through again, but use the slots of the buffer in the following
-  !! order: 2, 1, 3
-  function reuse_buffer_3d() result(local_fail)
-    type(diag_buffer_3d) :: buffer
-    logical :: local_fail !< True if any of the unit tests fail
-
-    integer, parameter :: is=1, ie=2, js=3, je=6, ks=1, ke=10, nlen=3
-    integer :: i, new_i, id, new_id
-    real, dimension(nlen, is:ie, js:je, ks:ke) :: test_3d_first, test_3d_second ! Two test arrays [arbitrary]
-    integer, parameter :: reorder(3) = [2,1,3]
-
-    local_fail = .false.
-    call random_number(test_3d_first)
-    call random_number(test_3d_second)
-
-    buffer%is = is
-    buffer%ie = ie
-    buffer%js = js
-    buffer%je = je
-    buffer%ks = ks
-    buffer%ke = ke
-
-    do i=1,nlen
-      call buffer%store(test_3d_first(i,:,:,:), id=i*3)
-    enddo
-
-    do i=1,nlen
-      new_i = reorder(i)
-      ! id and new_id are multiplied by primes to make sure they are unique
-      id = reorder(i)*3
-      new_id = i*7
-      call buffer%mark_available(id=reorder(i)*3)
-      call buffer%store(test_3d_second(i,:,:,:), id=new_id)
-      local_fail = local_fail .or. buffer%find_buffer_slot(new_id) /= new_i
-      test_3d_first(new_i,:,:,:) = test_3d_second(i,:,:,:)
-    enddo
-    local_fail = local_fail .or. any(buffer%ids /= [14, 7, 21])
-    do i=1,nlen
-      local_fail = local_fail .or. any(buffer%buffer(i)%field(:,:,:) /= test_3d_first(i,:,:,:))
-    enddo
-    if (verbose) write(stdout,*) "reuse_buffer_3d: ", local_fail
-  end function reuse_buffer_3d
-
-end function diag_buffer_unit_tests_3d
 
 end module MOM_diag_buffers
 

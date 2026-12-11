@@ -22,6 +22,11 @@ implicit none ; private
 
 public wave_speed, wave_speeds, wave_speed_init, wave_speed_set_param
 
+#ifdef MOM6_UNIT_TEST
+! These are exposed only for the unit tests in config_src/drivers/unit_tests.
+public tridiag_det, bracketed_newton_step
+#endif
+
 ! A note on unit descriptions in comments: MOM6 uses units that can be rescaled for dimensional
 ! consistency testing. These are noted in comments with units like Z, H, L, and T, along with
 ! their mks counterparts with notation like "a velocity [Z T-1 ~> m s-1]".  If the units
@@ -53,6 +58,12 @@ type, public :: wave_speed_CS ; private
                                        !! are simply reported as 0 [L T-1 ~> m s-1].  A non-negative
                                        !! value must be specified via a call to wave_speed_init for
                                        !! the subroutine wave_speeds to be used (but not wave_speed).
+  logical :: wave_speeds_indexing_bug = .false. !< If true, recover a bug in wave_speeds where
+                                       !! higher-mode outputs (u_struct_bot, u_struct_max, int_U2,
+                                       !! int_w2, int_N2w2) are stored at index m instead of m+1.
+  logical :: wave_speeds_newton_bug = .false. !< If true, recover a bug in wave_speeds where
+                                       !! Newton iteration for higher-mode eigenvalues (m >= 2) is
+                                       !! unsafeguarded and can escape the bracket [xbl, xbr].
   type(remapping_CS) :: remap_2018_CS  !< Used for vertical remapping when calculating equivalent barotropic
                                        !! mode structure for answer dates below 20190101.
   type(remapping_CS) :: remap_CS       !< Used for vertical remapping when calculating equivalent barotropic
@@ -204,7 +215,13 @@ subroutine wave_speed(h, tv, G, GV, US, cg1, CS, halo_size, use_ebt_mode, mono_N
   nonBous = .not.(GV%Boussinesq .or. GV%semi_Boussinesq)
   H_to_pres = GV%H_to_RZ * GV%g_Earth
   ! Note that g_Rho0 = H_to_pres / GV%Rho0**2
-  if (.not.nonBous) g_Rho0 = GV%g_Earth*GV%H_to_Z / GV%Rho0
+  if (GV%Boussinesq) then
+    g_Rho0 = GV%g_Earth_rho_Bous * GV%H_to_Z
+  elseif (GV%semi_Boussinesq) then
+    ! This is mathematically equivalent to the expression above but could differ at roundoff,
+    ! and it is also equivalent to GV%H_to_RZ * GV%g_Earth / GV%Rho0**2.
+    g_Rho0 = GV%g_Earth*GV%H_to_Z / GV%Rho0
+  endif
   use_EOS = associated(tv%eqn_of_state)
 
   better_est = CS%better_cg1_est
@@ -837,6 +854,9 @@ subroutine wave_speeds(h, tv, G, GV, US, nmodes, cn, CS, w_struct, u_struct, u_s
   real :: xl_sub          ! lam guess at left of subinterval window [T2 L-2 ~> s2 m-2]
   real, dimension(nmodes) :: &
           xbl, xbr        ! lam guesses bracketing a zero-crossing (root) [T2 L-2 ~> s2 m-2]
+  logical, dimension(nmodes) :: &
+          det_bl_pos      ! True if det(xbl) > 0 at the left endpoint of each root bracket
+  real :: xl_b, xr_b      ! Active left and right bracket endpoints during root refinement [T2 L-2 ~> s2 m-2]
   integer :: numint       ! number of widows (intervals) in root searching range
   integer :: nrootsfound  ! number of extra roots found (not including 1st root)
   real :: H_to_pres ! A conversion factor from thicknesses to pressure [R L2 T-2 H-1 ~> Pa m-1 or Pa m2 kg-1]
@@ -876,7 +896,7 @@ subroutine wave_speeds(h, tv, G, GV, US, nmodes, cn, CS, w_struct, u_struct, u_s
   logical :: sub_rootfound ! if true, subdivision has located root
   integer :: kc         ! The number of layers in the column after merging
   integer :: sub, sub_it
-  integer :: i, j, k, k2, itt, is, ie, js, je, nz, iint, m, halo
+  integer :: i, j, k, k2, itt, is, ie, js, je, nz, iint, m, m_idx, halo
   real, dimension(SZK_(GV)+1) ::  modal_structure !< Normalized model structure [nondim]
   real, dimension(SZK_(GV)) ::  modal_structure_fder !< Normalized model structure [Z-1 ~> m-1]
   real :: mode_struct(SZK_(GV)+1) ! The mode structure [nondim], but it is also temporarily
@@ -902,7 +922,13 @@ subroutine wave_speeds(h, tv, G, GV, US, nmodes, cn, CS, w_struct, u_struct, u_s
 
   nonBous = .not.(GV%Boussinesq .or. GV%semi_Boussinesq)
   H_to_pres = GV%H_to_RZ * GV%g_Earth
-  if (.not.nonBous) g_Rho0 = GV%g_Earth * GV%H_to_Z / GV%Rho0
+  if (GV%Boussinesq) then
+    g_Rho0 = GV%g_Earth_rho_Bous * GV%H_to_Z
+  elseif (GV%semi_Boussinesq) then
+    ! This is mathematically equivalent to the expression above but could differ at roundoff,
+    ! and it is also equivalent to GV%H_to_RZ * GV%g_Earth / GV%Rho0**2.
+    g_Rho0 = GV%g_Earth*GV%H_to_Z / GV%Rho0
+  endif
   use_EOS = associated(tv%eqn_of_state)
 
   if (CS%c1_thresh < 0.0) &
@@ -932,9 +958,11 @@ subroutine wave_speeds(h, tv, G, GV, US, nmodes, cn, CS, w_struct, u_struct, u_s
   w_struct(:,:,:,:) = 0.0
 
   min_h_frac = tol_Hfrac / real(nz)
-  !$OMP parallel do default(private) shared(is,ie,js,je,nz,h,G,GV,US,CS,use_EOS,nonBous, &
-  !$OMP                                     min_h_frac,H_to_pres,tv,cn,g_Rho0,nmodes,cg1_min2, &
-  !$OMP                                     better_est,tol_solve,tol_merge,c2_scale)
+  !$OMP parallel do default(private) shared(is,ie,js,je,nz,halo,h,G,GV,US,CS,use_EOS,nonBous, &
+  !$OMP                                     min_h_frac,H_to_pres,tv,cn,w_struct,u_struct, &
+  !$OMP                                     u_struct_max,u_struct_bot,Nb,int_w2,int_U2,int_N2w2, &
+  !$OMP                                     g_Rho0,nmodes,cg1_min2,better_est,tol_solve, &
+  !$OMP                                     tol_merge,c2_scale)
   do j=js,je
     !   First merge very thin layers with the one above (or below if they are
     ! at the top).  This also transposes the row order so that columns can
@@ -1398,6 +1426,7 @@ subroutine wave_speeds(h, tv, G, GV, US, nmodes, cn, CS, w_struct, u_struct, u_s
                     nrootsfound = nrootsfound + 1
                     xbl(nrootsfound) = xl
                     xbr(nrootsfound) = xr
+                    det_bl_pos(nrootsfound) = (det_l > 0.0)
                   else
                     !   function changes sign but has a local max/min in interval,
                     ! try subdividing interval as many times as necessary (or sub_it_max).
@@ -1420,6 +1449,7 @@ subroutine wave_speeds(h, tv, G, GV, US, nmodes, cn, CS, w_struct, u_struct, u_s
                             nrootsfound = nrootsfound + 1
                             xbl(nrootsfound) = xl_sub
                             xbr(nrootsfound) = xr
+                            det_bl_pos(nrootsfound) = (det_sub > 0.0)
                             exit ! exit sub loop
                           endif ! headed toward zero
                         endif ! sign change
@@ -1450,9 +1480,11 @@ subroutine wave_speeds(h, tv, G, GV, US, nmodes, cn, CS, w_struct, u_struct, u_s
                 endif
               enddo ! iint-loop
 
-              ! Use Newton's method to find the roots within the identified windows
-              do m=1,nrootsfound ! loop over the root-containing widows (excluding 1st mode)
+              ! Use safeguarded Newton-bisection to find the roots within the identified windows
+              do m=1,nrootsfound ! loop over the root-containing windows (excluding 1st mode)
                 lam_n = xbl(m) ! first guess is left edge of window
+                xl_b = xbl(m)
+                xr_b = xbr(m)
 
                 ! init and first guess for mode structure
                 mode_struct(:) = 0.
@@ -1464,9 +1496,14 @@ subroutine wave_speeds(h, tv, G, GV, US, nmodes, cn, CS, w_struct, u_struct, u_s
                 do itt=1,max_itt
                   ! calculate the determinant of (A-lam_n*I)
                   call tridiag_det(Igu, Igl, 2, kc, lam_n, det, ddet, row_scale=c2_scale)
-                  ! Use Newton's method to find a new estimate of lam_n
-                  dlam = - det / ddet
-                  lam_n = lam_n + dlam
+                  if (CS%wave_speeds_newton_bug) then
+                    ! Use unsafeguarded Newton's method (legacy buggy behavior)
+                    dlam = - det / ddet
+                    lam_n = lam_n + dlam
+                  else
+                    ! Use safeguarded Newton-bisection confined to [xl_b, xr_b]
+                    call bracketed_newton_step(lam_n, det, ddet, det_bl_pos(m), itt, xl_b, xr_b, dlam)
+                  endif
 
                   call tdma6(kc-1, Igu(2:kc), Igl(2:kc), lam_n, mode_struct(2:kc))
                   ! Note that tdma6 changes the units of mode_struct to [L2 T-2 ~> m2 s-2]
@@ -1503,9 +1540,15 @@ subroutine wave_speeds(h, tv, G, GV, US, nmodes, cn, CS, w_struct, u_struct, u_s
                   mode_struct_fder(k) = mode_struct_fder(kc)
                 enddo
 
+                if (CS%wave_speeds_indexing_bug) then
+                  m_idx = m
+                else
+                  m_idx = m + 1
+                endif
+
                 ! now save maximum value and bottom value
-                u_struct_bot(i,j,m) = mode_struct_fder(kc)
-                u_struct_max(i,j,m) = maxval(abs(mode_struct_fder(1:kc)))
+                u_struct_bot(i,j,m_idx) = mode_struct_fder(kc)
+                u_struct_max(i,j,m_idx) = maxval(abs(mode_struct_fder(1:kc)))
 
                 ! Calculate terms for vertically integrated energy equation
                 do k=1,kc
@@ -1517,14 +1560,14 @@ subroutine wave_speeds(h, tv, G, GV, US, nmodes, cn, CS, w_struct, u_struct, u_s
 
                 ! sum over layers for integral of quantities defined at layer points
                 do k=1,kc
-                  int_U2(i,j,m) = int_U2(i,j,m) + mode_struct_fder_sq(k) * Hc(k)
+                  int_U2(i,j,m_idx) = int_U2(i,j,m_idx) + mode_struct_fder_sq(k) * Hc(k)
                 enddo
 
                 ! vertical integration with Trapezoidal rule for quantities on interfaces
                 do K=1,kc
-                  int_w2(i,j,m) = int_w2(i,j,m) + 0.5*(mode_struct_sq(K)+mode_struct_sq(K+1)) * Hc(k)
-                  int_N2w2(i,j,m) = int_N2w2(i,j,m) + 0.5*(mode_struct_sq(K)*N2(K) + &
-                                                           mode_struct_sq(K+1)*N2(K+1)) * Hc(k)
+                  int_w2(i,j,m_idx) = int_w2(i,j,m_idx) + 0.5*(mode_struct_sq(K)+mode_struct_sq(K+1)) * Hc(k)
+                  int_N2w2(i,j,m_idx) = int_N2w2(i,j,m_idx) + 0.5*(mode_struct_sq(K)*N2(K) + &
+                                                                   mode_struct_sq(K+1)*N2(K+1)) * Hc(k)
                 enddo
 
                 ! for w (diag) interpolate onto all interfaces
@@ -1607,10 +1650,68 @@ subroutine tridiag_det(a, c, ks, ke, lam, det, ddet, row_scale)
 
 end subroutine tridiag_det
 
+!> Performs one step of a safeguarded Newton-bisection root refinement within an active
+!! sign-change bracket [xl_b, xr_b] for the eigenvalue determinant det(lam) = 0.
+subroutine bracketed_newton_step(lam_n, det, ddet, det_bl_pos, itt, xl_b, xr_b, dlam)
+  real,    intent(inout) :: lam_n      !< Current eigenvalue estimate on entry, updated estimate
+                                       !! on exit [T2 L-2 ~> s2 m-2]
+  real,    intent(in)    :: det        !< Determinant of (A - lam_n*I) in dynamically rescaled units [A]
+  real,    intent(in)    :: ddet       !< Derivative of det with respect to lam_n in dynamically rescaled
+                                       !! units [A L2 T-2 ~> a m2 s-2]
+  logical, intent(in)    :: det_bl_pos !< True if det(xl_b) > 0 at the left bracket endpoint
+  integer, intent(in)    :: itt        !< Current iteration counter (1-based)
+  real,    intent(inout) :: xl_b       !< Active left bracket endpoint [T2 L-2 ~> s2 m-2]
+  real,    intent(inout) :: xr_b       !< Active right bracket endpoint [T2 L-2 ~> s2 m-2]
+  real,    intent(out)   :: dlam       !< Step taken from the input lam_n [T2 L-2 ~> s2 m-2]
+
+  ! Local variables
+  real :: lam_new            ! Candidate updated eigenvalue estimate [T2 L-2 ~> s2 m-2]
+  real :: f_l, f_r           ! Linearized determinant estimates at xl_b and xr_b in the same
+                             ! dynamically rescaled units as det [A]
+  logical :: newton_in_bracket ! True if the Newton step lands strictly inside (xl_b, xr_b)
+
+  if (det == 0.0) then
+    xl_b = lam_n
+    xr_b = lam_n
+    dlam = 0.0
+    return
+  endif
+
+  if (itt > 1) then
+    if ((det > 0.0) .eqv. det_bl_pos) then
+      xl_b = lam_n
+    else
+      xr_b = lam_n
+    endif
+  endif
+
+  ! Test whether lam_n - det/ddet stays strictly inside (xl_b, xr_b) using sign comparisons
+  ! alone so ddet == 0 cannot divide by zero and large rescaled det/ddet cannot overflow.
+  f_l = ((lam_n - xl_b) * ddet) - det
+  f_r = ((lam_n - xr_b) * ddet) - det
+  newton_in_bracket = ((f_l > 0.0) .and. (f_r < 0.0)) .or. ((f_l < 0.0) .and. (f_r > 0.0))
+
+  if (newton_in_bracket) then
+    dlam = - det / ddet
+    lam_new = lam_n + dlam
+    if ((lam_new > xl_b) .and. (lam_new < xr_b)) then
+      lam_n = lam_new
+      return
+    endif
+  endif
+
+  ! Fall back to bisection when the Newton step is undefined or leaves (xl_b, xr_b).
+  lam_new = 0.5 * (xl_b + xr_b)
+  dlam = lam_new - lam_n
+  lam_n = lam_new
+
+end subroutine bracketed_newton_step
+
 !> Initialize control structure for MOM_wave_speed
 subroutine wave_speed_init(CS, GV, use_ebt_mode, mono_N2_column_fraction, mono_N2_depth, remap_answers_2018, &
                            remap_answer_date, better_speed_est, om4_remap_via_sub_cells, &
-                           min_speed, wave_speed_tol, c1_thresh)
+                           min_speed, wave_speed_tol, c1_thresh, wave_speeds_indexing_bug, &
+                           wave_speeds_newton_bug)
   type(wave_speed_CS), intent(inout) :: CS  !< Wave speed control struct
   type(verticalGrid_type), intent(in) :: GV !< Vertical grid structure
   logical, optional, intent(in) :: use_ebt_mode  !< If true, use the equivalent
@@ -1640,6 +1741,12 @@ subroutine wave_speed_init(CS, GV, use_ebt_mode, mono_N2_column_fraction, mono_N
                                        !! below which all higher mode speeds are not calculated but are
                                        !! simply reported as 0 [L T-1 ~> m s-1].  A non-negative value
                                        !! must be specified for wave_speeds to be used (but not wave_speed).
+  logical, optional, intent(in) :: wave_speeds_indexing_bug !< If true, recover a bug in wave_speeds
+                                       !! where higher-mode outputs (u_struct_bot, u_struct_max, int_U2,
+                                       !! int_w2, int_N2w2) are stored at index m instead of m+1.
+  logical, optional, intent(in) :: wave_speeds_newton_bug !< If true, recover a bug in wave_speeds
+                                       !! where Newton iteration for higher-mode eigenvalues (m >= 2) is
+                                       !! unsafeguarded and can escape the bracket [xbl, xbr].
 
   ! This include declares and sets the variable "version".
 # include "version_variable.h"
@@ -1654,7 +1761,8 @@ subroutine wave_speed_init(CS, GV, use_ebt_mode, mono_N2_column_fraction, mono_N
                             mono_N2_depth=mono_N2_depth, better_speed_est=better_speed_est, &
                             min_speed=min_speed, wave_speed_tol=wave_speed_tol, &
                             remap_answers_2018=remap_answers_2018, remap_answer_date=remap_answer_date, &
-                            c1_thresh=c1_thresh)
+                            c1_thresh=c1_thresh, wave_speeds_indexing_bug=wave_speeds_indexing_bug, &
+                            wave_speeds_newton_bug=wave_speeds_newton_bug)
 
   ! The following remapping is only used for wave_speed with pre-2019 answers.
   if (CS%remap_answer_date < 20190101) &
@@ -1673,7 +1781,8 @@ end subroutine wave_speed_init
 
 !> Sets internal parameters for MOM_wave_speed
 subroutine wave_speed_set_param(CS, use_ebt_mode, mono_N2_column_fraction, mono_N2_depth, remap_answers_2018, &
-                                remap_answer_date, better_speed_est, min_speed, wave_speed_tol, c1_thresh)
+                                remap_answer_date, better_speed_est, min_speed, wave_speed_tol, c1_thresh, &
+                                wave_speeds_indexing_bug, wave_speeds_newton_bug)
   type(wave_speed_CS), intent(inout)  :: CS
                                       !< Control structure for MOM_wave_speed
   logical, optional, intent(in) :: use_ebt_mode  !< If true, use the equivalent
@@ -1701,6 +1810,12 @@ subroutine wave_speed_set_param(CS, use_ebt_mode, mono_N2_column_fraction, mono_
                                        !! below which all higher mode speeds are not calculated but are
                                        !! simply reported as 0 [L T-1 ~> m s-1].  A non-negative value
                                        !! must be specified for wave_speeds to be used (but not wave_speed).
+  logical, optional, intent(in) :: wave_speeds_indexing_bug !< If true, recover a bug in wave_speeds
+                                       !! where higher-mode outputs (u_struct_bot, u_struct_max, int_U2,
+                                       !! int_w2, int_N2w2) are stored at index m instead of m+1.
+  logical, optional, intent(in) :: wave_speeds_newton_bug !< If true, recover a bug in wave_speeds
+                                       !! where Newton iteration for higher-mode eigenvalues (m >= 2) is
+                                       !! unsafeguarded and can escape the bracket [xbl, xbr].
 
   if (present(use_ebt_mode)) CS%use_ebt_mode = use_ebt_mode
   if (present(mono_N2_column_fraction)) CS%mono_N2_column_fraction = mono_N2_column_fraction
@@ -1717,6 +1832,8 @@ subroutine wave_speed_set_param(CS, use_ebt_mode, mono_N2_column_fraction, mono_
   if (present(min_speed)) CS%min_speed2 = min_speed**2
   if (present(wave_speed_tol)) CS%wave_speed_tol = wave_speed_tol
   if (present(c1_thresh)) CS%c1_thresh = c1_thresh
+  if (present(wave_speeds_indexing_bug)) CS%wave_speeds_indexing_bug = wave_speeds_indexing_bug
+  if (present(wave_speeds_newton_bug)) CS%wave_speeds_newton_bug = wave_speeds_newton_bug
 
 end subroutine wave_speed_set_param
 

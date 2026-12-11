@@ -5,12 +5,9 @@
 !> A generic type for vertical 1D reconstructions
 module Recon1d_type
 
-use numerical_testing_type, only : testing
-
 implicit none ; private
 
 public Recon1d
-public testing
 
 !> The base class for implementations of 1D reconstructions
 type, abstract :: Recon1d
@@ -42,11 +39,6 @@ contains
   !! Checks are about internal, or inferred, state for arbitrary inputs.
   !! Checks should cover all the expected properties of a reconstruction.
   procedure(i_check_reconstruction), deferred :: check_reconstruction
-  !> Deferred implementation of unit tests for the reconstruction
-  !!
-  !! Returns True if a test fails. Returns False if all tests pass.
-  !! Tests in unit_tests() are usually checks against known (e.g. analytic) solutions.
-  procedure(i_unit_tests), deferred :: unit_tests
   !> Deferred implementation of deallocation
   procedure(i_destroy), deferred :: destroy
 
@@ -165,17 +157,6 @@ interface
     real,           intent(in)    :: h(*) !< Grid spacing (thickness), typically in [H]
     real,           intent(in)    :: u(*) !< Cell mean values [A]
   end subroutine i_reconstruct_parent
-
-  !> Runs reconstruction unit tests and returns True for any fails, False otherwise
-  !!
-  !! Assumes single process/thread context
-  logical function i_unit_tests(this, verbose, stdout, stderr)
-    import :: Recon1d
-    class(Recon1d), intent(inout) :: this    !< This reconstruction
-    logical,        intent(in)    :: verbose !< True, if verbose
-    integer,        intent(in)    :: stdout  !< I/O channel for stdout
-    integer,        intent(in)    :: stderr  !< I/O channel for stderr
-  end function i_unit_tests
 
 end interface
 
