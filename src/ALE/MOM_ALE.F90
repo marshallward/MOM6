@@ -157,6 +157,9 @@ public pre_ALE_adjustments
 public ALE_remap_init_conds
 public ALE_register_diags
 public ALE_set_extrap_boundaries
+#ifdef MOM6_UNIT_TEST
+public ALE_set_OM4_remap_algorithm
+#endif
 
 ! A note on unit descriptions in comments: MOM6 uses units that can be rescaled for dimensional
 ! consistency testing. These are noted in comments with units like Z, H, L, and T, along with
