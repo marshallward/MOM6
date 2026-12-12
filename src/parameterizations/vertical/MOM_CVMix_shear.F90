@@ -232,7 +232,7 @@ logical function CVMix_shear_init(Time, G, GV, US, param_file, diag, CS)
   type(diag_ctrl), target, intent(inout) :: diag !< Diagnostics control structure.
   type(CVMix_shear_cs),    pointer       :: CS !< This module's control structure.
   ! Local variables
-  integer :: NumberTrue=0
+  integer :: NumberTrue ! The number of shear-driven mixing schemes that are selected
   logical :: use_JHL
   logical :: use_LMD94
   logical :: use_PP81
@@ -247,6 +247,7 @@ logical function CVMix_shear_init(Time, G, GV, US, param_file, diag, CS)
   endif
 
 ! Set default, read and log parameters
+  NumberTrue = 0
   call get_param(param_file, mdl, "USE_LMD94", use_LMD94, default=.false., do_not_log=.true.)
   call get_param(param_file, mdl, "USE_PP81", use_PP81, default=.false., do_not_log=.true.)
   call log_version(param_file, mdl, version, &
