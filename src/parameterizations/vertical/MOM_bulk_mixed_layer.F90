@@ -26,6 +26,9 @@ implicit none ; private
 #include <MOM_memory.h>
 
 public bulkmixedlayer, bulkmixedlayer_init
+#ifdef MOM6_UNIT_TEST
+public :: convective_adjustment, sort_ML, EF4
+#endif
 
 ! A note on unit descriptions in comments: MOM6 uses units that can be rescaled for dimensional
 ! consistency testing. These are noted in comments with units like Z, H, L, and T, along with
@@ -33,7 +36,11 @@ public bulkmixedlayer, bulkmixedlayer_init
 ! vary with the Boussinesq approximation, the Boussinesq variant is given first.
 
 !> The control structure with parameters for the MOM_bulk_mixed_layer module
+#ifdef MOM6_UNIT_TEST
+type, public :: bulkmixedlayer_CS ! The components are exposed only for the unit tests.
+#else
 type, public :: bulkmixedlayer_CS ; private
+#endif
   logical :: initialized = .false. !< True if this control structure has been initialized.
   integer :: nkml            !< The number of layers in the mixed layer.
   integer :: nkbl            !< The number of buffer layers.
