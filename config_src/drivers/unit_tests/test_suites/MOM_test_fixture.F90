@@ -1,0 +1,222 @@
+! This file is part of MOM6, the Modular Ocean Model version 6.
+! See the LICENSE file for licensing information.
+! SPDX-License-Identifier: Apache-2.0
+
+!> A small model setup for unit tests of routines that need a parameter file, a grid, a
+!! vertical grid, unit scaling or a diagnostic handle.
+!!
+!! A test writes its runtime parameters as lines of text.  test_fixture_init writes them to a
+!! parameter file for that test, together with the grid parameters and any defaults that the
+!! test does not set, opens it, and points the fixture at a grid that is shared by all of the
+!! tests in a program.  The shared grid is built from the grid parameters the first time that it
+!! is needed, in the same way that the model builds its grid at startup, and is a single-PE,
+!! flat-bottomed 4 x 3 x 5 Cartesian grid unless the driver sets other grid parameters with
+!! set_test_grid_params before running the tests.  The grid is shared because the diagnostic
+!! axes that go with it can only be registered once in a program.  The infrastructure (MPI and
+!! FMS) is started when the first fixture is built, and stopped by test_infra_end, which a
+!! driver that uses fixtures calls once its tests have run.
+module MOM_test_fixture
+
+use MOM_coms, only : MOM_infra_init, MOM_infra_end
+use MOM_diag_mediator, only : diag_ctrl, diag_mediator_init, diag_mediator_infrastructure_init
+use MOM_diag_mediator, only : set_axes_info, diag_masks_set, set_masks_for_axes
+use MOM_domains, only : MOM_domains_init, clone_MOM_domain
+use MOM_dyn_horgrid, only : dyn_horgrid_type, create_dyn_horgrid, destroy_dyn_horgrid
+use MOM_file_parser, only : param_file_type, open_param_file, close_param_file
+use MOM_fixed_initialization, only : MOM_initialize_fixed
+use MOM_grid, only : ocean_grid_type, MOM_grid_init
+use MOM_hor_index, only : hor_index_type, hor_index_init
+use MOM_open_boundary, only : ocean_OBC_type
+use MOM_time_manager, only : time_type, set_time
+use MOM_transcribe_grid, only : copy_dyngrid_to_MOM_grid
+use MOM_unit_scaling, only : unit_scale_type, unit_scaling_init
+use MOM_verticalGrid, only : verticalGrid_type, verticalGridInit
+
+implicit none ; private
+
+#include <MOM_memory.h>
+
+public :: test_fixture_type, test_fixture_init, test_fixture_end, set_test_grid_params, test_infra_end
+
+!> The parameters and model structures for a test
+type :: test_fixture_type
+  type(param_file_type) :: PF                       !< The test's runtime parameters, open for reading
+  type(ocean_grid_type),   pointer :: G => NULL()   !< The shared horizontal grid
+  type(verticalGrid_type), pointer :: GV => NULL()  !< The shared vertical grid
+  type(unit_scale_type),   pointer :: US => NULL()  !< The shared dimensional unit scaling
+  type(diag_ctrl),         pointer :: diag => NULL() !< The shared diagnostic handle, with no
+                                                    !! diagnostics requested
+  type(time_type) :: Time                           !< A model time for registering diagnostics
+end type test_fixture_type
+
+!> The default parameters, which are used unless the grid parameters or a test set them
+character(len=*), parameter :: default_params(16) = [ character(len=40) :: &
+    'NIGLOBAL = 4', 'NJGLOBAL = 3', 'NK = 5', 'NIHALO = 2', 'NJHALO = 2', &
+    'GRID_CONFIG = "cartesian"', 'AXIS_UNITS = "k"', 'SOUTHLAT = 0.0', 'LENLAT = 300.0', &
+    'WESTLON = 0.0', 'LENLON = 400.0', 'TOPO_CONFIG = "flat"', 'MAXIMUM_DEPTH = 1000.0', &
+    'ROTATION = "beta"', 'DOCUMENT_FILE = ""', 'NUM_DIAG_COORDS = 0' ]
+
+character(len=200), allocatable :: grid_params(:) !< Parameters for the shared grid, set by the driver
+logical :: infra_started = .false. !< True once MPI and FMS have been started
+logical :: grid_built = .false.    !< True once the shared grid has been built
+type(ocean_grid_type),   target  :: shared_G         !< The shared horizontal grid
+type(verticalGrid_type), pointer :: shared_GV => NULL() !< The shared vertical grid
+type(unit_scale_type),   pointer :: shared_US => NULL() !< The shared unit scaling
+type(diag_ctrl),         pointer :: shared_diag => NULL() !< The shared diagnostic handle
+
+contains
+
+!> Set the parameters for the grid that the tests in a program share, in place of the defaults.
+!! This is called by a driver before its tests run.
+subroutine set_test_grid_params(params)
+  character(len=*), intent(in) :: params(:) !< Lines of MOM_input text for the grid
+
+  grid_params = params
+end subroutine set_test_grid_params
+
+!> Start MPI and FMS if they have not been started.  FMS needs input.nml and diag_table files
+!! in the working directory, so minimal ones are written if they are not there.
+subroutine start_infra()
+  logical :: exists ! True if a file exists
+  integer :: unit, ios ! A file unit and I/O status
+
+  if (infra_started) return
+  inquire(file='input.nml', exist=exists)
+  if (.not.exists) then
+    open(newunit=unit, file='input.nml', status='new', action='write', iostat=ios)
+    if (ios == 0) close(unit)
+  endif
+  inquire(file='diag_table', exist=exists)
+  if (.not.exists) then
+    open(newunit=unit, file='diag_table', status='new', action='write', iostat=ios)
+    if (ios == 0) then
+      write(unit, '(a)') 'MOM6 unit tests'
+      write(unit, '(a)') '1 1 1 0 0 0'
+      close(unit)
+    endif
+  endif
+  call MOM_infra_init()
+  call diag_mediator_infrastructure_init()
+  infra_started = .true.
+end subroutine start_infra
+
+!> Stop MPI and FMS if they were started.  A driver that uses fixtures calls this once
+!! its tests have run.
+subroutine test_infra_end()
+  if (infra_started) call MOM_infra_end()
+  infra_started = .false.
+end subroutine test_infra_end
+
+!> Write a parameter file for a test with the given parameter lines, the grid parameters and
+!! any defaults that these do not set, and open it.
+subroutine open_test_params(PF, name, params)
+  type(param_file_type),      intent(out) :: PF        !< The opened parameter file
+  character(len=*),           intent(in)  :: name      !< A name for the test, used for the file name
+  character(len=*), optional, intent(in)  :: params(:) !< Lines of MOM_input text for this test
+  ! Local variables
+  character(len=200), allocatable :: lines(:) ! The test and grid parameters
+  character(len=:), allocatable :: filename ! The name of the parameter file
+  integer :: unit, n ! A file unit and a line index
+
+  call start_infra()
+  allocate(lines(0))
+  if (present(params)) lines = [ lines, [ character(len=200) :: params ] ]
+  if (allocated(grid_params)) then
+    do n = 1, size(grid_params)
+      if (.not.sets_param(lines, grid_params(n))) lines = [ lines, grid_params(n) ]
+    enddo
+  endif
+  do n = 1, size(default_params)
+    if (.not.sets_param(lines, default_params(n))) lines = [ lines, [ character(len=200) :: default_params(n) ] ]
+  enddo
+
+  filename = trim(name)//'_input'
+  open(newunit=unit, file=filename, status='replace', action='write')
+  do n = 1, size(lines)
+    write(unit, '(a)') trim(lines(n))
+  enddo
+  close(unit)
+  call open_param_file(filename, PF)
+end subroutine open_test_params
+
+!> Return true if any of the lines of MOM_input text set the same parameter as another line
+logical function sets_param(lines, line)
+  character(len=*), intent(in) :: lines(:) !< Lines of MOM_input text
+  character(len=*), intent(in) :: line     !< The line setting the parameter to look for
+  integer :: m ! A line index
+
+  sets_param = .false.
+  do m = 1, size(lines)
+    if (param_key(lines(m)) == param_key(line)) sets_param = .true.
+  enddo
+end function sets_param
+
+!> The name of the parameter set by a line of MOM_input text
+function param_key(line) result(key)
+  character(len=*), intent(in)  :: line !< A line of MOM_input text
+  character(len=:), allocatable :: key  !< The parameter name, or the whole line if there is no '='
+  integer :: n ! The position of the '='
+
+  n = index(line, '=')
+  if (n > 0) then
+    key = trim(adjustl(line(1:n-1)))
+  else
+    key = trim(adjustl(line))
+  endif
+end function param_key
+
+!> Build the grid, vertical grid, unit scaling and diagnostic handle that the tests share.
+subroutine build_shared_grid()
+  ! Local variables
+  type(param_file_type) :: PF ! The grid parameters
+  type(hor_index_type) :: HI ! The horizontal index ranges
+  type(dyn_horgrid_type), pointer :: dG => NULL() ! The dynamic horizontal grid
+  type(ocean_OBC_type), pointer :: OBC => NULL() ! No open boundaries
+
+  if (grid_built) return
+  call open_test_params(PF, "shared_grid")
+  call unit_scaling_init(PF, shared_US)
+
+  call MOM_domains_init(shared_G%domain, PF, symmetric=.true.)
+  call hor_index_init(shared_G%Domain, HI, PF)
+  call create_dyn_horgrid(dG, HI)
+  call clone_MOM_domain(shared_G%Domain, dG%Domain)
+  call MOM_grid_init(shared_G, PF, shared_US, HI)
+  call MOM_initialize_fixed(dG, shared_US, OBC, PF)
+  call copy_dyngrid_to_MOM_grid(dG, shared_G, shared_US)
+  call destroy_dyn_horgrid(dG)
+
+  call verticalGridInit(PF, shared_GV, shared_US)
+
+  allocate(shared_diag)
+  call diag_mediator_init(shared_G, shared_GV, shared_US, shared_GV%ke, PF, shared_diag)
+  call diag_masks_set(shared_G, shared_GV%ke, shared_diag)
+  call set_axes_info(shared_G, shared_GV, shared_US, PF, shared_diag)
+  call set_masks_for_axes(shared_G, shared_diag)
+  call close_param_file(PF, quiet_close=.true.)
+  grid_built = .true.
+end subroutine build_shared_grid
+
+!> Open the parameters for a test and point the fixture at the shared grid, building the grid if
+!! this is the first test to use it.  Any grid parameters that the test sets are in its parameter
+!! file but do not change the shared grid.
+subroutine test_fixture_init(fx, name, params)
+  type(test_fixture_type),    intent(inout) :: fx        !< The fixture to set up
+  character(len=*),           intent(in)    :: name      !< A name for the test
+  character(len=*), optional, intent(in)    :: params(:) !< Lines of MOM_input text for this test
+
+  call build_shared_grid()
+  call open_test_params(fx%PF, name, params)
+  fx%G => shared_G ; fx%GV => shared_GV ; fx%US => shared_US ; fx%diag => shared_diag
+  fx%Time = set_time(0)
+end subroutine test_fixture_init
+
+!> Close the parameter file for a test.
+subroutine test_fixture_end(fx)
+  type(test_fixture_type), intent(inout) :: fx !< The fixture to release
+
+  call close_param_file(fx%PF, quiet_close=.true.)
+  fx%G => NULL() ; fx%GV => NULL() ; fx%US => NULL() ; fx%diag => NULL()
+end subroutine test_fixture_end
+
+end module MOM_test_fixture

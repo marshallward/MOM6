@@ -780,9 +780,11 @@ $(TARGET_CODEBASE)/.testing/%: | $(TARGET_CODEBASE)
 
 # General rule to run a unit test executable
 # Pattern is to run $(BUILD)/unit/executable and direct output to executable.out
+# Each test program runs in its own directory, since programs that use the test fixture write
+# FMS and parameter files to their working directory.
 $(WORK)/unit/%.out: $(BUILD)/unit/%
-	@mkdir -p $(@D)
-	cd $(@D) ; $(TIME) $(MPIRUN) -n 1 $(abspath $<) 2> >(tee $*.err) > $*.out
+	@mkdir -p $(@D)/$*
+	cd $(@D)/$* ; $(TIME) $(MPIRUN) -n 1 $(abspath $<) 2> >(tee ../$*.err) > ../$*.out
 
 # The file parser uses a separate rule to support two-core tests.
 $(WORK)/unit/test_MOM_file_parser.out: $(BUILD)/unit/test_MOM_file_parser
