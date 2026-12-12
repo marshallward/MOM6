@@ -39,8 +39,16 @@ implicit none ; private
 
 public horizontal_viscosity, hor_visc_init, hor_visc_end, hor_visc_vel_stencil
 
+#ifdef MOM6_UNIT_TEST
+public :: smooth_GME
+#endif
+
 !> Control structure for horizontal viscosity
+#ifdef MOM6_UNIT_TEST
+type, public :: hor_visc_CS ! The components are public so that unit tests can set the diagnostic ids
+#else
 type, public :: hor_visc_CS ; private
+#endif
   logical :: initialized = .false. !< True if this control structure has been initialized.
   logical :: Laplacian       !< Use a Laplacian horizontal viscosity if true.
   logical :: biharmonic      !< Use a biharmonic horizontal viscosity if true.
