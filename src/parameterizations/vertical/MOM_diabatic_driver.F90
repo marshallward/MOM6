@@ -96,7 +96,12 @@ public register_diabatic_restarts
 ! vary with the Boussinesq approximation, the Boussinesq variant is given first.
 
 !> Control structure for this module
+#ifdef MOM6_UNIT_TEST
+! The components are exposed only for the unit tests in config_src/drivers/unit_tests.
+type, public :: diabatic_CS
+#else
 type, public :: diabatic_CS ; private
+#endif
   logical :: initialized = .false.   !< True if this control structure has been initialized.
 
   logical :: use_legacy_diabatic     !< If true (default), use a legacy version of the diabatic
