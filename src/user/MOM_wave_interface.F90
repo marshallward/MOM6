@@ -49,13 +49,24 @@ public Waves_end ! public interface to deallocate and free wave related memory.
 public get_wave_method ! public interface to obtain the wave method string
 public waves_register_restarts ! public interface to register wave restart fields
 
+#ifdef MOM6_UNIT_TEST
+! These routines and the components of the control structure are exposed only for the unit tests
+! in config_src/drivers/unit_tests.
+public :: get_StokesSL_LiFoxKemper, Get_SL_Average_Prof, Get_SL_Average_Band, DHH85_mid
+public :: ust_2_u10_coare3p5, one_minus_exp_x, one_minus_exp
+#endif
+
 ! A note on unit descriptions in comments: MOM6 uses units that can be rescaled for dimensional
 ! consistency testing. These are noted in comments with units like Z, H, L, and T, along with
 ! their mks counterparts with notation like "a velocity [Z T-1 ~> m s-1]".  If the units
 ! vary with the Boussinesq approximation, the Boussinesq variant is given first.
 
 !> Container for all surface wave related parameters
+#ifdef MOM6_UNIT_TEST
+type, public :: wave_parameters_CS ! The components are exposed only for the unit tests in config_src/drivers/unit_tests
+#else
 type, public :: wave_parameters_CS ; private
+#endif
 
   ! Main surface wave options and publicly visible variables
   logical, public :: UseWaves = .false.     !< Flag to enable surface gravity wave feature
