@@ -25,7 +25,11 @@ implicit none ; private
 public geothermal_entraining, geothermal_in_place, geothermal_init, geothermal_end
 
 !> Control structure for geothermal heating
+#ifdef MOM6_UNIT_TEST
+type, public :: geothermal_CS ! The components are exposed only for the unit tests in config_src/drivers/unit_tests.
+#else
 type, public :: geothermal_CS ; private
+#endif
   logical :: initialized = .false. !< True if this control structure has been initialized.
   real    :: dRcv_dT_inplace  !< The value of dRcv_dT above which (dRcv_dT is negative) the
                               !! water is heated in place instead of moving upward between
