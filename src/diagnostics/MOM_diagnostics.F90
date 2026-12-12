@@ -46,6 +46,9 @@ public calculate_diagnostic_fields, register_time_deriv, write_static_fields
 public register_surface_diags, post_surface_dyn_diags, post_surface_thermo_diags
 public register_transport_diags, post_transport_diagnostics
 public MOM_diagnostics_init, MOM_diagnostics_end
+#ifdef MOM6_UNIT_TEST
+public :: find_weights
+#endif
 
 ! A note on unit descriptions in comments: MOM6 uses units that can be rescaled for dimensional
 ! consistency testing. These are noted in comments with units like Z, H, L, and T, along with
