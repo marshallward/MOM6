@@ -45,7 +45,11 @@ public tidal_mixing_end
 ! vary with the Boussinesq approximation, the Boussinesq variant is given first.
 
 !> Containers for tidal mixing diagnostics
+#ifdef MOM6_UNIT_TEST
+type, public :: tidal_mixing_diags ! The components are exposed only for the unit tests.
+#else
 type, public :: tidal_mixing_diags ; private
+#endif
   real, allocatable :: Kd_itidal(:,:,:)       !< internal tide diffusivity at interfaces
                                               !! [H Z T-1 ~> m2 s-1 or kg m-1 s-1]
   real, allocatable :: Fl_itidal(:,:,:)       !< vertical flux of tidal turbulent dissipation
@@ -72,7 +76,11 @@ type, public :: tidal_mixing_diags ; private
 end type
 
 !> Control structure with parameters for the tidal mixing module.
+#ifdef MOM6_UNIT_TEST
+type, public :: tidal_mixing_cs ! The components are exposed only for the unit tests.
+#else
 type, public :: tidal_mixing_cs ; private
+#endif
   logical :: debug = .true.   !< If true, do more extensive debugging checks.  This is hard-coded.
 
   ! Parameters

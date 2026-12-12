@@ -27,7 +27,11 @@ public diapyc_energy_req_init, diapyc_energy_req_calc, diapyc_energy_req_test, d
 ! vary with the Boussinesq approximation, the Boussinesq variant is given first.
 
 !> This control structure holds parameters for the MOM_diapyc_energy_req module
+#ifdef MOM6_UNIT_TEST
+type, public :: diapyc_energy_req_CS ! The components are exposed only for the unit tests.
+#else
 type, public :: diapyc_energy_req_CS ; private
+#endif
   logical :: initialized = .false. !< A variable that is here because empty
                                !! structures are not permitted by some compilers.
   real :: test_Kh_scaling      !< A scaling factor for the diapycnal diffusivity [nondim]
