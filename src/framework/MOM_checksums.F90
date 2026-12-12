@@ -24,6 +24,11 @@ public :: hchksum, Bchksum, uchksum, vchksum, qchksum, is_NaN, chksum
 public :: hchksum_pair, uvchksum, Bchksum_pair
 public :: MOM_checksums_init
 
+#ifdef MOM6_UNIT_TEST
+! These are exposed only for the unit tests in config_src/drivers/unit_tests.
+public :: chksum_error, chk_sum_msg
+#endif
+
 ! A note on unit descriptions in comments: MOM6 uses units that can be rescaled for dimensional
 ! consistency testing. These are noted in comments with units like Z, H, L, and T, along with
 ! their mks counterparts with notation like "a velocity [Z T-1 ~> m s-1]".  If the units

@@ -20,10 +20,12 @@ module MOM_checksums_tests
 use MOM_array_transform, only : rotate_array
 use MOM_checksums, only : chksum0, zchksum, chksum, hchksum, Bchksum, uchksum, vchksum, qchksum
 use MOM_checksums, only : hchksum_pair, Bchksum_pair, uvchksum, is_NaN, field_checksum
+use MOM_checksums, only : MOM_checksums_init, chksum_error, chk_sum_msg
 use MOM_coms, only : PE_here, root_PE, num_PEs, sum_across_PEs
 use MOM_domains, only : MOM_domain_type, create_MOM_domain, MOM_infra_init, MOM_infra_end
 use MOM_domains, only : MOM_define_layout
-use MOM_error_handler, only : MOM_set_verbosity, is_root_pe
+use MOM_error_handler, only : MOM_set_verbosity, is_root_pe, WARNING
+use MOM_file_parser, only : param_file_type, open_param_file, close_param_file, get_param
 use MOM_hor_index, only : hor_index_type, hor_index_init, rotate_hor_index
 use testdrive, only : error_type, new_unittest, unittest_type
 use MOM_testdrive_utils, only : check, check_real
@@ -73,7 +75,17 @@ subroutine collect_tests(tests)
     new_unittest("legacy chksum1d compares PEs", test_chksum1d_compare), &
     new_unittest("is_NaN", test_is_NaN), &
     new_unittest("NaN in halo is tolerated", test_nan_in_halo), &
-    new_unittest("field_checksum properties", test_field_checksum) ]
+    new_unittest("field_checksum properties", test_field_checksum), &
+    new_unittest("q-point 3-d checksums", test_B_3d), &
+    new_unittest("u-point 3-d checksums", test_u_3d), &
+    new_unittest("v-point 3-d checksums", test_v_3d), &
+    new_unittest("staggered 3-d halo shifts and omitted corners", test_staggered_3d_shifts), &
+    new_unittest("staggered 3-d scale and unscale", test_staggered_3d_scale), &
+    new_unittest("staggered 3-d checksum is the sum over layers", test_staggered_3d_layers), &
+    new_unittest("staggered 3-d checksums of rotated arrays", test_rotated_3d), &
+    new_unittest("3-d pair checksums match individual ones", test_pairs_3d), &
+    new_unittest("4-d field_checksum properties", test_field_checksum_4d), &
+    new_unittest("checksum module initialization and messages", test_init_and_messages) ]
 end subroutine collect_tests
 
 !> Initialize FMS and MPI and create the domain used by the tests.
@@ -987,5 +999,434 @@ subroutine test_field_checksum(error)
   s = 0.0
   call check(error, field_checksum(s) /= ck, .true., more="zero array has a different checksum")
 end subroutine test_field_checksum
+
+!> The expected bitcount of the 3-d test field over the global i-range 1+si:ni+si and j-range 1+sj:nj+sj,
+!! which is the h-point domain shifted by si and sj points, for all layers and a scale factor s.
+integer function sbc(si, sj, s)
+  integer, intent(in) :: si !< The shift in the i-direction [nondim]
+  integer, intent(in) :: sj !< The shift in the j-direction [nondim]
+  real, optional, intent(in) :: s !< The scale factor applied to the field, by default 1 [nondim]
+  real :: sc ! The scale factor [nondim]
+
+  sc = 1.0 ; if (present(s)) sc = s
+  sbc = ebc(1+si, n_global(1)+si, 1+sj, n_global(2)+sj, sc, 1, nk)
+end function sbc
+
+!> Fill a 3-d q-, u-, v- or h-point array over its whole data domain with the test field in layers 1 to nk.
+subroutine fill3(a, di, dj)
+  real, intent(out) :: a(:,:,:) !< The array to fill, with lower bounds given by di and dj [A]
+  integer, intent(in) :: di !< Local i-index of the first column of a [nondim]
+  integer, intent(in) :: dj !< Local j-index of the first row of a [nondim]
+  integer :: k
+
+  do k=1,size(a,3) ; call fill2(a(:,:,k), k, di, dj) ; enddo
+end subroutine fill3
+
+!> Check the unshifted bitcount, the bitcount in the one-point-shifted domain that the symmetric option
+!! adds, and the statistics of a 3-d array on the B (q), u or v points.  The plain checksum covers the
+!! h-point computational domain in all layers, with statistics that ignore the extra row or column of
+!! points on the western and southern boundaries, which a symmetric checksum adds.  An extreme value
+!! (1000) is put into layer 2 on that boundary, so that it is seen only by the symmetric statistics,
+!! and in the shifted bitcount in place of the value that would otherwise be there.
+subroutine check_staggered_3d(error, kind, a, di, dj, ig, jg, shifted_key, si, sj)
+  type(error_type), allocatable, intent(inout) :: error !< All failures, if any
+  character(len=*), intent(in) :: kind !< The point type, "B", "u" or "v"
+  real, intent(inout) :: a(:,:,:) !< The test field with the extreme value placed in it [A]
+  integer, intent(in) :: di !< Local i-index of the first column of a [nondim]
+  integer, intent(in) :: dj !< Local j-index of the first row of a [nondim]
+  integer, intent(in) :: ig !< Global i-index of the extreme value [nondim]
+  integer, intent(in) :: jg !< Global j-index of the extreme value [nondim]
+  character(len=*), intent(in) :: shifted_key !< The key of the shifted bitcount in a symmetric checksum
+                                              !! of this kind with no halo shift ("W=", "S=", or "sw=")
+  integer, intent(in) :: si !< The i-shift of that bitcount [nondim]
+  integer, intent(in) :: sj !< The j-shift of that bitcount [nondim]
+  character(len=line_len) :: lines(max_lines), lines0(max_lines)
+  integer :: u, nl, bc
+  real :: mean, vmin, vmax, mean1, vmin1, vmax1
+
+  call fill3(a, di, dj)
+  call set_global(a(:,:,2), ig, jg, 1000.0, di, dj)
+  call expected(1, n_global(1), 1, n_global(2), 1.0, bc, mean, vmin, vmax, 1, nk)
+  ! The symmetric statistics also cover the global index 0 (the extra row or column of points).
+  call expected(merge(0, 1, kind /= "v"), n_global(1), merge(0, 1, kind /= "u"), n_global(2), 1.0, bc, mean1, &
+                vmin1, vmax1, 1, nk)
+
+  u = open_log()
+  select case (kind)
+    case ("B") ; call Bchksum(a, "B3", HI, logunit=u)
+    case ("u") ; call uchksum(a, "u3", HI, logunit=u)
+    case default ; call vchksum(a, "v3", HI, logunit=u)
+  end select
+  call read_log(u, lines0, nl)
+  call check(error, total_lines(nl), 2, more=kind//" 3-d: two lines of output in total")
+  call check(error, get_int(lines0, 2, "c="), sbc(0, 0), more=kind//" 3-d: bitcount is the sum over layers")
+  call check_stats(error, lines0, 1, mean, vmin, vmax, kind//" 3-d: plain statistics ignore the boundary points")
+
+  u = open_log()
+  select case (kind)
+    case ("B") ; call Bchksum(a, "B3", HI, logunit=u, symmetric=.true.)
+    case ("u") ; call uchksum(a, "u3", HI, logunit=u, symmetric=.true.)
+    case default ; call vchksum(a, "v3", HI, logunit=u, symmetric=.true.)
+  end select
+  call read_log(u, lines, nl)
+  call check(error, get_int(lines, 2, "c="), sbc(0, 0), more=kind//" 3-d symmetric: unshifted bitcount")
+  call check(error, get_int(lines, 2, shifted_key), sbc(si, sj) - bits(fval(ig, jg, 2)) + bits(1000.0), &
+             more=kind//" 3-d symmetric: shifted bitcount includes the extreme boundary value")
+  call check_real(error, get_real(lines, 1, "max="), 1000.0, thr=0.0, &
+                  more=kind//" 3-d symmetric: maximum is the boundary value")
+  call check_real(error, get_real(lines, 1, "min="), vmin1, thr=0.0, &
+                  more=kind//" 3-d symmetric: minimum over the symmetric domain")
+  call check_real(error, get_real(lines, 1, " mean="), mean, thr=stat_tol, &
+                  more=kind//" 3-d symmetric: the mean is over the h-point domain")
+end subroutine check_staggered_3d
+
+!> Bchksum and qchksum of 3-d q-point arrays
+subroutine test_B_3d(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  real :: a(HI%IsdB:HI%IedB, HI%JsdB:HI%JedB, nk) ! The test field at q-points [A]
+  character(len=line_len) :: lines(max_lines), lines0(max_lines)
+  integer :: u, nl
+
+  call check_staggered_3d(error, "B", a, HI%IsdB, HI%JsdB, 0, 0, "sw=", -1, -1)
+  ! The symmetric checksum also reports the shifts that the corners of the domain need
+  u = open_log() ; call Bchksum(a, "B3", HI, logunit=u, symmetric=.true.) ; call read_log(u, lines, nl)
+  call check(error, get_int(lines, 2, "se="), sbc(0, -1), more="B 3-d symmetric se")
+  call check(error, get_int(lines, 2, "nw="), sbc(-1, 0), more="B 3-d symmetric nw")
+  call check(error, get_int(lines, 2, "ne="), sbc(0, 0), more="B 3-d symmetric ne")
+  u = open_log() ; call Bchksum(a, "B3", HI, logunit=u) ; call read_log(u, lines0, nl)
+  u = open_log() ; call qchksum(a, "B3", HI, logunit=u) ; call read_log(u, lines, nl)
+  call check(error, same_lines(lines, lines0, 2), more="qchksum 3-d is the same as Bchksum 3-d")
+end subroutine test_B_3d
+
+!> uchksum of 3-d u-point arrays
+subroutine test_u_3d(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  real :: a(HI%IsdB:HI%IedB, HI%jsd:HI%jed, nk) ! The test field at u-points [A]
+
+  call check_staggered_3d(error, "u", a, HI%IsdB, HI%jsd, 0, 3, "W=", -1, 0)
+end subroutine test_u_3d
+
+!> vchksum of 3-d v-point arrays
+subroutine test_v_3d(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  real :: a(HI%isd:HI%ied, HI%JsdB:HI%JedB, nk) ! The test field at v-points [A]
+
+  call check_staggered_3d(error, "v", a, HI%isd, HI%JsdB, 3, 0, "S=", 0, -1)
+end subroutine test_v_3d
+
+!> The shifted checksums of 3-d staggered arrays with a halo shift, with and without the corners and the
+!! symmetric option.  The shifted domain is the h-point domain moved by the shift, which for the symmetric
+!! option is one point larger to the south for v and B points and to the west for u and B points.
+subroutine test_staggered_3d_shifts(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  real :: q(HI%IsdB:HI%IedB, HI%JsdB:HI%JedB, nk) ! The test field at q-points [A]
+  real :: au(HI%IsdB:HI%IedB, HI%jsd:HI%jed, nk) ! The test field at u-points [A]
+  real :: av(HI%isd:HI%ied, HI%JsdB:HI%JedB, nk) ! The test field at v-points [A]
+  real :: ah(HI%isd:HI%ied, HI%jsd:HI%jed, nk) ! The test field at h-points [A]
+  character(len=line_len) :: lines(max_lines)
+  integer :: u, nl, h, ks
+  logical :: sym
+
+  call fill3(q, HI%IsdB, HI%JsdB) ; call fill3(au, HI%IsdB, HI%jsd) ; call fill3(av, HI%isd, HI%JsdB)
+  call fill3(ah, HI%isd, HI%jsd)
+
+  do h=1,2 ; do ks=0,1
+    sym = (ks == 1)
+    ! ks is the extra shift (a point further to the south or west) that the symmetric option adds
+
+    ! B points, corners
+    u = open_log() ; call Bchksum(q, "B3", HI, logunit=u, haloshift=h, symmetric=sym) ; call read_log(u, lines, nl)
+    call check(error, get_int(lines, 2, "c="), sbc(0, 0), more="B 3-d unshifted")
+    call check(error, get_int(lines, 2, "ne="), sbc(h, h), more="B 3-d ne, corners")
+    ! The shifts to the south and west of the 3-d B-point routine are one point larger than those of the 2-d
+    ! routine even without the symmetric option, so only the symmetric case is checked against the layout of
+    ! the 2-d routine.
+    if (sym) then
+      call check(error, get_int(lines, 2, "sw="), sbc(-h-1, -h-1), more="B 3-d sw, corners")
+      call check(error, get_int(lines, 2, "se="), sbc(h, -h-1), more="B 3-d se, corners")
+      call check(error, get_int(lines, 2, "nw="), sbc(-h-1, h), more="B 3-d nw, corners")
+    endif
+    ! B points, no corners
+    u = open_log()
+    call Bchksum(q, "B3", HI, logunit=u, haloshift=h, symmetric=sym, omit_corners=.true.) ; call read_log(u, lines, nl)
+    call check(error, get_int(lines, 2, "S="), sbc(0, -h-ks), more="B 3-d S, no corners")
+    call check(error, get_int(lines, 2, "W="), sbc(-h-ks, 0), more="B 3-d W, no corners")
+    call check(error, get_int(lines, 2, "N="), sbc(0, h), more="B 3-d N, no corners")
+    call check(error, get_int(lines, 2, "E="), sbc(h, 0), more="B 3-d E, no corners")
+
+    ! u points
+    u = open_log() ; call uchksum(au, "u3", HI, logunit=u, haloshift=h, symmetric=sym) ; call read_log(u, lines, nl)
+    call check(error, get_int(lines, 2, "sw="), sbc(-h-ks, -h), more="u 3-d sw, corners")
+    call check(error, get_int(lines, 2, "se="), sbc(h, -h), more="u 3-d se, corners")
+    call check(error, get_int(lines, 2, "nw="), sbc(-h-ks, h), more="u 3-d nw, corners")
+    call check(error, get_int(lines, 2, "ne="), sbc(h, h), more="u 3-d ne, corners")
+    u = open_log()
+    call uchksum(au, "u3", HI, logunit=u, haloshift=h, symmetric=sym, omit_corners=.true.) ; call read_log(u, lines, nl)
+    call check(error, get_int(lines, 2, "S="), sbc(0, -h), more="u 3-d S, no corners")
+    call check(error, get_int(lines, 2, "W="), sbc(-h-ks, 0), more="u 3-d W, no corners")
+    call check(error, get_int(lines, 2, "N="), sbc(0, h), more="u 3-d N, no corners")
+    call check(error, get_int(lines, 2, "E="), sbc(h, 0), more="u 3-d E, no corners")
+
+    ! v points
+    u = open_log() ; call vchksum(av, "v3", HI, logunit=u, haloshift=h, symmetric=sym) ; call read_log(u, lines, nl)
+    call check(error, get_int(lines, 2, "sw="), sbc(-h, -h-ks), more="v 3-d sw, corners")
+    call check(error, get_int(lines, 2, "se="), sbc(h, -h-ks), more="v 3-d se, corners")
+    call check(error, get_int(lines, 2, "nw="), sbc(-h, h), more="v 3-d nw, corners")
+    call check(error, get_int(lines, 2, "ne="), sbc(h, h), more="v 3-d ne, corners")
+    u = open_log()
+    call vchksum(av, "v3", HI, logunit=u, haloshift=h, symmetric=sym, omit_corners=.true.) ; call read_log(u, lines, nl)
+    call check(error, get_int(lines, 2, "S="), sbc(0, -h-ks), more="v 3-d S, no corners")
+    call check(error, get_int(lines, 2, "W="), sbc(-h, 0), more="v 3-d W, no corners")
+    call check(error, get_int(lines, 2, "N="), sbc(0, h), more="v 3-d N, no corners")
+    call check(error, get_int(lines, 2, "E="), sbc(h, 0), more="v 3-d E, no corners")
+
+    ! h points, which have no symmetric option
+    if (.not.sym) then
+      u = open_log() ; call hchksum(ah, "h3", HI, logunit=u, haloshift=h) ; call read_log(u, lines, nl)
+      call check(error, get_int(lines, 2, "sw="), sbc(-h, -h), more="h 3-d sw, corners")
+      call check(error, get_int(lines, 2, "se="), sbc(h, -h), more="h 3-d se, corners")
+      call check(error, get_int(lines, 2, "nw="), sbc(-h, h), more="h 3-d nw, corners")
+      call check(error, get_int(lines, 2, "ne="), sbc(h, h), more="h 3-d ne, corners")
+      u = open_log() ; call hchksum(ah, "h3", HI, logunit=u, haloshift=h, omit_corners=.true.)
+      call read_log(u, lines, nl)
+      call check(error, get_int(lines, 2, "S="), sbc(0, -h), more="h 3-d S, no corners")
+      call check(error, get_int(lines, 2, "W="), sbc(-h, 0), more="h 3-d W, no corners")
+      call check(error, get_int(lines, 2, "N="), sbc(0, h), more="h 3-d N, no corners")
+      call check(error, get_int(lines, 2, "E="), sbc(h, 0), more="h 3-d E, no corners")
+    endif
+  enddo ; enddo
+end subroutine test_staggered_3d_shifts
+
+!> Scaling a 3-d staggered array by s before the checksum is the same as checksumming the array multiplied
+!! by s, unscale is a synonym of scale and takes precedence over it, and the statistics are scaled.
+subroutine test_staggered_3d_scale(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  real :: q(HI%IsdB:HI%IedB, HI%JsdB:HI%JedB, nk) ! The test field at q-points [A]
+  real :: au(HI%IsdB:HI%IedB, HI%jsd:HI%jed, nk) ! The test field at u-points [A]
+  real :: av(HI%isd:HI%ied, HI%JsdB:HI%JedB, nk) ! The test field at v-points [A]
+  character(len=line_len) :: lines(max_lines), lines2(max_lines), lines3(max_lines)
+  integer :: u, nl, bc, kind
+  real :: mean, vmin, vmax
+  real, parameter :: s = 3.0 ! A scale factor, for which scaling multiples of 1/8 is exact [nondim]
+
+  call fill3(q, HI%IsdB, HI%JsdB) ; call fill3(au, HI%IsdB, HI%jsd) ; call fill3(av, HI%isd, HI%JsdB)
+  call expected(1, n_global(1), 1, n_global(2), s, bc, mean, vmin, vmax, 1, nk)
+
+  do kind=1,3
+    u = open_log()
+    if (kind == 1) call Bchksum(q, "s", HI, logunit=u, scale=s)
+    if (kind == 2) call uchksum(au, "s", HI, logunit=u, scale=s)
+    if (kind == 3) call vchksum(av, "s", HI, logunit=u, scale=s)
+    call read_log(u, lines, nl)
+    call check(error, get_int(lines, 2, "c="), bc, more="3-d bitcount of the scaled values")
+    call check_stats(error, lines, 1, mean, vmin, vmax, "3-d scaled statistics")
+
+    u = open_log()
+    if (kind == 1) call Bchksum(q, "s", HI, logunit=u, unscale=s)
+    if (kind == 2) call uchksum(au, "s", HI, logunit=u, unscale=s)
+    if (kind == 3) call vchksum(av, "s", HI, logunit=u, unscale=s)
+    call read_log(u, lines2, nl)
+    call check(error, same_lines(lines, lines2, 2), more="3-d unscale is a synonym of scale")
+
+    u = open_log()
+    if (kind == 1) call Bchksum(q, "s", HI, logunit=u, scale=7.0, unscale=s)
+    if (kind == 2) call uchksum(au, "s", HI, logunit=u, scale=7.0, unscale=s)
+    if (kind == 3) call vchksum(av, "s", HI, logunit=u, scale=7.0, unscale=s)
+    call read_log(u, lines3, nl)
+    call check(error, same_lines(lines, lines3, 2), more="3-d unscale takes precedence over scale")
+  enddo
+
+  ! Scaling is the same as multiplying the array
+  q(:,:,:) = s * q(:,:,:) ; au(:,:,:) = s * au(:,:,:) ; av(:,:,:) = s * av(:,:,:)
+  u = open_log() ; call Bchksum(q, "s", HI, logunit=u) ; call read_log(u, lines2, nl)
+  call check(error, get_int(lines2, 2, "c="), bc, more="3-d B scaling equals multiplying the array")
+  u = open_log() ; call uchksum(au, "s", HI, logunit=u) ; call read_log(u, lines2, nl)
+  call check(error, get_int(lines2, 2, "c="), bc, more="3-d u scaling equals multiplying the array")
+  u = open_log() ; call vchksum(av, "s", HI, logunit=u) ; call read_log(u, lines2, nl)
+  call check(error, get_int(lines2, 2, "c="), bc, more="3-d v scaling equals multiplying the array")
+end subroutine test_staggered_3d_scale
+
+!> The bitcount of a 3-d array is the sum of the bitcounts of its layers computed with the 2-d routines, for
+!! the unshifted and shifted domains of each kind of point.
+subroutine test_staggered_3d_layers(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  real :: q(HI%IsdB:HI%IedB, HI%JsdB:HI%JedB, nk) ! The test field at q-points [A]
+  real :: au(HI%IsdB:HI%IedB, HI%jsd:HI%jed, nk) ! The test field at u-points [A]
+  real :: av(HI%isd:HI%ied, HI%JsdB:HI%JedB, nk) ! The test field at v-points [A]
+  character(len=line_len) :: lines(max_lines), lines2(max_lines)
+  integer :: u, nl, k, kind, tot_c, tot_sw, tot_ne
+  character(len=2) :: names(3) = [ "B ", "u ", "v " ]
+
+  call fill3(q, HI%IsdB, HI%JsdB) ; call fill3(au, HI%IsdB, HI%jsd) ; call fill3(av, HI%isd, HI%JsdB)
+  do kind=1,3
+    u = open_log()
+    if (kind == 1) call Bchksum(q, "L", HI, logunit=u, haloshift=1, symmetric=.true.)
+    if (kind == 2) call uchksum(au, "L", HI, logunit=u, haloshift=1, symmetric=.true.)
+    if (kind == 3) call vchksum(av, "L", HI, logunit=u, haloshift=1, symmetric=.true.)
+    call read_log(u, lines, nl)
+    tot_c = 0 ; tot_sw = 0 ; tot_ne = 0
+    do k=1,nk
+      u = open_log()
+      if (kind == 1) call Bchksum(q(:,:,k), "L", HI, logunit=u, haloshift=1, symmetric=.true.)
+      if (kind == 2) call uchksum(au(:,:,k), "L", HI, logunit=u, haloshift=1, symmetric=.true.)
+      if (kind == 3) call vchksum(av(:,:,k), "L", HI, logunit=u, haloshift=1, symmetric=.true.)
+      call read_log(u, lines2, nl)
+      tot_c = tot_c + get_int(lines2, 2, "c=")
+      tot_sw = tot_sw + get_int(lines2, 2, "sw=")
+      tot_ne = tot_ne + get_int(lines2, 2, "ne=")
+    enddo
+    call check(error, get_int(lines, 2, "c="), tot_c, more=trim(names(kind))//" 3-d bitcount is the sum of the layers")
+    call check(error, get_int(lines, 2, "sw="), tot_sw, more=trim(names(kind))//" 3-d sw is the sum of the layers")
+    call check(error, get_int(lines, 2, "ne="), tot_ne, more=trim(names(kind))//" 3-d ne is the sum of the layers")
+  enddo
+end subroutine test_staggered_3d_layers
+
+!> Arrays of the model rotated by quarter turns (with HI%turns set) are checksummed as the unrotated arrays,
+!! for 3-d arrays at h and q-points for each rotation, and at u and v points for a half turn, which keeps the
+!! points of the same kind.
+subroutine test_rotated_3d(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(hor_index_type) :: HIr ! Horizontal indices of the rotated array
+  real :: q(HI%IsdB:HI%IedB, HI%JsdB:HI%JedB, nk) ! The test field at q-points [A]
+  real :: au(HI%IsdB:HI%IedB, HI%jsd:HI%jed, nk) ! The test field at u-points [A]
+  real :: av(HI%isd:HI%ied, HI%JsdB:HI%JedB, nk) ! The test field at v-points [A]
+  real :: ah(HI%isd:HI%ied, HI%jsd:HI%jed, nk) ! The test field at h-points [A]
+  real, allocatable :: qr(:,:,:), ur(:,:,:), vr(:,:,:), hr(:,:,:) ! The rotated fields [A]
+  character(len=line_len) :: lines(max_lines), lines2(max_lines)
+  integer :: u, nl, turns
+
+  call fill3(q, HI%IsdB, HI%JsdB) ; call fill3(au, HI%IsdB, HI%jsd) ; call fill3(av, HI%isd, HI%JsdB)
+  call fill3(ah, HI%isd, HI%jsd)
+
+  u = open_log() ; call hchksum(ah, "h", HI, logunit=u, haloshift=1) ; call read_log(u, lines, nl)
+  do turns=1,3
+    call rotate_hor_index(HI, turns, HIr)
+    allocate(hr(HIr%isd:HIr%ied, HIr%jsd:HIr%jed, nk)) ; call rotate_array(ah, turns, hr)
+    u = open_log() ; call hchksum(hr, "h", HIr, logunit=u, haloshift=1) ; call read_log(u, lines2, nl)
+    call check(error, same_lines(lines, lines2, 2), more="3-d h-point checksum of a rotated array")
+    deallocate(hr)
+  enddo
+
+  u = open_log() ; call Bchksum(q, "B", HI, logunit=u, haloshift=1, symmetric=.true.) ; call read_log(u, lines, nl)
+  do turns=1,3
+    call rotate_hor_index(HI, turns, HIr)
+    allocate(qr(HIr%IsdB:HIr%IedB, HIr%JsdB:HIr%JedB, nk)) ; call rotate_array(q, turns, qr)
+    u = open_log() ; call Bchksum(qr, "B", HIr, logunit=u, haloshift=1, symmetric=.true.) ; call read_log(u, lines2, nl)
+    call check(error, same_lines(lines, lines2, 2), more="3-d q-point checksum of a rotated array")
+    deallocate(qr)
+  enddo
+
+  call rotate_hor_index(HI, 2, HIr)
+  u = open_log() ; call uchksum(au, "u", HI, logunit=u, haloshift=1, symmetric=.true.) ; call read_log(u, lines, nl)
+  allocate(ur(HIr%IsdB:HIr%IedB, HIr%jsd:HIr%jed, nk)) ; call rotate_array(au, 2, ur)
+  u = open_log() ; call uchksum(ur, "u", HIr, logunit=u, haloshift=1, symmetric=.true.) ; call read_log(u, lines2, nl)
+  call check(error, same_lines(lines, lines2, 2), more="3-d u-point checksum of an array rotated by a half turn")
+  deallocate(ur)
+
+  u = open_log() ; call vchksum(av, "v", HI, logunit=u, haloshift=1, symmetric=.true.) ; call read_log(u, lines, nl)
+  allocate(vr(HIr%isd:HIr%ied, HIr%JsdB:HIr%JedB, nk)) ; call rotate_array(av, 2, vr)
+  u = open_log() ; call vchksum(vr, "v", HIr, logunit=u, haloshift=1, symmetric=.true.) ; call read_log(u, lines2, nl)
+  call check(error, same_lines(lines, lines2, 2), more="3-d v-point checksum of an array rotated by a half turn")
+  deallocate(vr)
+end subroutine test_rotated_3d
+
+!> The 3-d pair routines write the same lines as the 3-d individual routines, with the messages prefixed.
+subroutine test_pairs_3d(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  real :: q1(HI%IsdB:HI%IedB, HI%JsdB:HI%JedB, nk), q2(HI%IsdB:HI%IedB, HI%JsdB:HI%JedB, nk) ! 3-d q-point fields [A]
+  real :: au(HI%IsdB:HI%IedB, HI%jsd:HI%jed, nk) ! The test field at u-points [A]
+  real :: av(HI%isd:HI%ied, HI%JsdB:HI%JedB, nk) ! The test field at v-points [A]
+  character(len=line_len) :: pair(max_lines), x(max_lines), y(max_lines), tmp(max_lines)
+  integer :: u, nl
+
+  call fill3(q1, HI%IsdB, HI%JsdB)
+  q2 = 2.0 * q1 + 0.5
+  call fill3(au, HI%IsdB, HI%jsd) ; call fill3(av, HI%isd, HI%JsdB)
+  av = av - 1.5
+
+  u = open_log() ; call Bchksum_pair("p", q1, q2, HI, logunit=u, symmetric=.true., haloshift=1, scale=2.0)
+  call read_log(u, pair, nl)
+  u = open_log() ; call Bchksum(q1, "x p", HI, logunit=u, symmetric=.true., haloshift=1, scale=2.0)
+  call read_log(u, x, nl)
+  u = open_log() ; call Bchksum(q2, "y p", HI, logunit=u, symmetric=.true., haloshift=1, scale=2.0)
+  call read_log(u, y, nl)
+  call join_lines(x, y, tmp)
+  call check(error, same_lines(pair, tmp, 4), more="Bchksum_pair 3-d is the x and y checksums")
+  call check(error, get_int(pair, 2, "c="), sbc(0, 0, 2.0), more="Bchksum_pair 3-d bitcount of the scaled field")
+
+  u = open_log() ; call uvchksum("p", au, av, HI, logunit=u, symmetric=.true., haloshift=1, omit_corners=.true.)
+  call read_log(u, pair, nl)
+  u = open_log() ; call uchksum(au, "u p", HI, logunit=u, symmetric=.true., haloshift=1, omit_corners=.true.)
+  call read_log(u, x, nl)
+  u = open_log() ; call vchksum(av, "v p", HI, logunit=u, symmetric=.true., haloshift=1, omit_corners=.true.)
+  call read_log(u, y, nl)
+  call join_lines(x, y, tmp)
+  call check(error, same_lines(pair, tmp, 4), more="uvchksum 3-d is the u and v checksums")
+  call check(error, get_int(pair, 2, "c="), sbc(0, 0), more="uvchksum 3-d u bitcount")
+end subroutine test_pairs_3d
+
+!> The 4-d field checksum has the same properties as the field checksums of other ranks.
+subroutine test_field_checksum_4d(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  real :: a(3,4,2,2), b(3,4,2,2), c(3,4,2,2) ! Test arrays [A]
+  real, allocatable :: r(:,:,:,:) ! A rotated array [A]
+  integer(kind=int64) :: ck
+  integer :: i, j, k, m
+
+  do m=1,2 ; do k=1,2 ; do j=1,4 ; do i=1,3
+    a(i,j,k,m) = fval(i, j, k) + 4.0 + 0.5*m
+  enddo ; enddo ; enddo ; enddo
+
+  ck = field_checksum(a)
+  call check(error, field_checksum(a) == ck, .true., more="4-d field checksum is deterministic")
+  b = a ; b(2,3,1,2) = b(2,3,1,2) + 1.0
+  call check(error, field_checksum(b) /= ck, .true., more="changing one value changes the 4-d field checksum")
+  c = 3.0 * a
+  call check(error, field_checksum(a, unscale=3.0) == field_checksum(c), .true., &
+             more="4-d unscale equals pre-multiplying")
+  call check(error, field_checksum(a, unscale=1.0) == ck, .true., more="4-d unscale=1 is the identity")
+  call check(error, field_checksum(a, turns=0) == ck, .true., more="4-d zero turns is the identity")
+  call check(error, field_checksum(a, turns=4) == ck, .true., more="4-d four quarter turns is the identity")
+
+  allocate(r(4,3,2,2)) ; call rotate_array(a, 1, r)
+  call check(error, field_checksum(a, turns=1) == field_checksum(r), .true., &
+             more="4-d turns=1 checksums the rotated array")
+  call check(error, field_checksum(a, turns=1, unscale=3.0) == field_checksum(3.0*r), .true., &
+             more="4-d rotation and unscaling together")
+  deallocate(r)
+end subroutine test_field_checksum_4d
+
+!> MOM_checksums_init only logs the module version, which is not observable when the model log unit is not
+!! open as in these tests, so it is a check that it runs and leaves the parameter file usable.  chksum_error
+!! passes a message on to the error handler (here at the non-fatal WARNING level), and the two-value message
+!! writes the bitcount of the array and of the south-west shifted array.
+subroutine test_init_and_messages(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(param_file_type) :: PF ! A parameter file
+  character(len=line_len) :: lines(max_lines)
+  integer :: u, nl, io
+  real :: x ! A parameter read back from the file [nondim]
+
+  open(newunit=io, file="checksums_input", status="replace", action="write")
+  write(io, '(a)') 'DOCUMENT_FILE = ""'
+  write(io, '(a)') 'CHKSUM_TEST_PARAM = 2.5'
+  close(io)
+  call open_param_file("checksums_input", PF)
+  call MOM_checksums_init(PF)
+  call get_param(PF, "MOM_checksums_tests", "CHKSUM_TEST_PARAM", x, units="nondim", default=0.0, do_not_log=.true.)
+  call check_real(error, x, 2.5, more="the parameter file is still readable after MOM_checksums_init")
+  call close_param_file(PF, quiet_close=.true.)
+
+  ! A warning is reported by the error handler and does not stop the run
+  call chksum_error(WARNING, "checksum unit test of a non-fatal warning")
+
+  ! The two-value message writes the unshifted and south-west shifted bitcounts, on the root PE only
+  u = open_log()
+  call chk_sum_msg("x-point:", 12345, 678, "msg2", u)
+  call read_log(u, lines, nl)
+  call check(error, total_lines(nl), 1, more="one line is written in total")
+  call check(error, get_int(lines, 1, "c="), 12345, more="bitcount of the array")
+  call check(error, get_int(lines, 1, "s/w="), 678, more="bitcount of the shifted array")
+end subroutine test_init_and_messages
 
 end module MOM_checksums_tests
