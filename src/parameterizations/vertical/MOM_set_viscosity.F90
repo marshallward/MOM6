@@ -43,13 +43,22 @@ public set_viscous_BBL, set_viscous_ML, set_visc_init, set_visc_end
 public set_visc_register_restarts, set_u_at_v, set_v_at_u
 public remap_vertvisc_aux_vars
 
+#ifdef MOM6_UNIT_TEST
+public :: find_L_open_uniform_slope, find_L_open_concave_trigonometric, find_L_open_concave_iterative
+public :: find_L_open_convex, test_L_open_concave
+#endif
+
 ! A note on unit descriptions in comments: MOM6 uses units that can be rescaled for dimensional
 ! consistency testing. These are noted in comments with units like Z, H, L, and T, along with
 ! their mks counterparts with notation like "a velocity [Z T-1 ~> m s-1]".  If the units
 ! vary with the Boussinesq approximation, the Boussinesq variant is given first.
 
 !> Control structure for MOM_set_visc
+#ifdef MOM6_UNIT_TEST
+type, public :: set_visc_CS ! The components are public so that unit tests can read them
+#else
 type, public :: set_visc_CS ; private
+#endif
   logical :: initialized = .false. !< True if this control structure has been initialized.
   real    :: Hbbl           !< The static bottom boundary layer thickness [H ~> m or kg m-2].
                             !! Runtime parameter `HBBL`.
