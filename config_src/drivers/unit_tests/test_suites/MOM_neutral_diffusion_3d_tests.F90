@@ -139,7 +139,6 @@ subroutine case_init(nc, name, ic, extra, ok, underflow)
   write(full_name, '(a,"_",i0)') trim(name), ic
   call test_fixture_init(nc%fx, trim(full_name), lines)
   call EOS_init(nc%fx%PF, nc%EOS, nc%fx%US)
-  nc%fx%G%ke = nc%fx%GV%ke ! The model sets this after reading the vertical grid; the fixture does not.
   ok = neutral_diffusion_init(nc%fx%Time, nc%fx%G, nc%fx%GV, nc%fx%US, nc%fx%PF, nc%fx%diag, nc%EOS, &
                               diabatic_CSp, nc%CS)
 

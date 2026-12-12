@@ -190,6 +190,7 @@ subroutine build_shared_grid()
   call destroy_dyn_horgrid(dG)
 
   call verticalGridInit(PF, shared_GV, shared_US)
+  shared_G%ke = shared_GV%ke
 
   allocate(shared_diag)
   call diag_mediator_init(shared_G, shared_GV, shared_US, shared_GV%ke, PF, shared_diag)
