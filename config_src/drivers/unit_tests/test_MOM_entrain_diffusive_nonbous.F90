@@ -1,0 +1,20 @@
+! This file is part of MOM6, the Modular Ocean Model version 6.
+! See the LICENSE file for licensing information.
+! SPDX-License-Identifier: Apache-2.0
+
+!> Driver for the unit tests of the diffusive entrainment in isopycnal mode with the fully non-Boussinesq equations.
+program test_MOM_entrain_diffusive_nonbous
+
+use MOM_entrain_diffusive_tests, only : collect_tests
+use MOM_test_fixture, only : set_test_grid_params, test_infra_end, test_infra_init
+use MOM_testdrive_utils, only : run_unit_test_driver
+
+implicit none
+
+call test_infra_init()
+call set_test_grid_params([character(len=40) :: 'COORD_CONFIG = "layer_ref"', 'BOUSSINESQ = False', &
+                          'SEMI_BOUSSINESQ = False'])
+call run_unit_test_driver(collect_tests, "test_MOM_entrain_diffusive_nonbous")
+call test_infra_end()
+
+end program test_MOM_entrain_diffusive_nonbous
