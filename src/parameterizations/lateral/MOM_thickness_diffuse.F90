@@ -33,6 +33,9 @@ implicit none ; private
 
 public thickness_diffuse, thickness_diffuse_init, thickness_diffuse_end
 public thickness_diffuse_get_KH
+#ifdef MOM6_UNIT_TEST
+public :: streamfn_solver
+#endif
 
 ! A note on unit descriptions in comments: MOM6 uses units that can be rescaled for dimensional
 ! consistency testing. These are noted in comments with units like Z, H, L, and T, along with
@@ -40,7 +43,11 @@ public thickness_diffuse_get_KH
 ! vary with the Boussinesq approximation, the Boussinesq variant is given first.
 
 !> Control structure for thickness_diffuse
+#ifdef MOM6_UNIT_TEST
+type, public :: thickness_diffuse_CS ! Components are public for the unit tests
+#else
 type, public :: thickness_diffuse_CS ; private
+#endif
   logical :: initialized = .false. !< True if this control structure has been initialized.
   real    :: Khth                !< Background isopycnal depth diffusivity [L2 T-1 ~> m2 s-1]
   real    :: Khth_Slope_Cff      !< Slope dependence coefficient of Khth [nondim]
