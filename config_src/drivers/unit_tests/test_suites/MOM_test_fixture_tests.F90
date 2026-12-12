@@ -9,6 +9,7 @@ use testdrive, only : error_type, new_unittest, unittest_type
 use MOM_testdrive_utils, only : check, check_real
 use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end
 use MOM_file_parser, only : get_param
+use MOM_diag_mediator, only : register_diag_field, post_data
 
 implicit none ; private
 
@@ -23,7 +24,8 @@ subroutine collect_tests(testsuite)
   testsuite = [ &
       new_unittest("default grid", test_default_grid), &
       new_unittest("test parameters", test_overrides), &
-      new_unittest("physical values", test_rescaling) &
+      new_unittest("physical values", test_rescaling), &
+      new_unittest("requested diagnostics", test_diagnostics) &
       ]
 end subroutine collect_tests
 
@@ -73,5 +75,25 @@ subroutine test_rescaling(error)
   call check_real(error, fx%GV%H_to_m * fx%GV%m_to_H, 1.0, more="thickness unit round trip")
   call test_fixture_end(fx)
 end subroutine test_rescaling
+
+!> A diagnostic requested by the driver is registered with a positive id, and one that is not
+!! requested is not registered
+subroutine test_diagnostics(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type) :: fx ! The model setup
+  real, allocatable :: field(:,:) ! A field to post [arbitrary]
+  integer :: id, id_other ! Diagnostic ids
+
+  call test_fixture_init(fx, "diagnostics")
+  allocate(field(fx%G%isd:fx%G%ied, fx%G%jsd:fx%G%jed), source=1.0)
+  id = register_diag_field('ocean_model', 'fixture_test_field', fx%diag%axesT1, fx%Time, &
+                           'A field requested by the test driver', 'nondim')
+  call check(error, id > 0, more="a requested diagnostic has a positive id")
+  if (id > 0) call post_data(id, field, fx%diag)
+  id_other = register_diag_field('ocean_model', 'fixture_unrequested_field', fx%diag%axesT1, fx%Time, &
+                                 'A field that is not requested', 'nondim')
+  call check(error, id_other <= 0, more="a diagnostic that is not requested has no positive id")
+  call test_fixture_end(fx)
+end subroutine test_diagnostics
 
 end module MOM_test_fixture_tests

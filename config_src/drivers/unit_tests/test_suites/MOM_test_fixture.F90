@@ -37,7 +37,7 @@ implicit none ; private
 #include <MOM_memory.h>
 
 public :: test_fixture_type, test_fixture_init, test_fixture_end, set_test_grid_params
-public :: test_infra_init, test_infra_end
+public :: test_infra_init, test_infra_end, set_test_diagnostics
 
 !> The parameters and model structures for a test
 type :: test_fixture_type
@@ -58,6 +58,7 @@ character(len=*), parameter :: default_params(16) = [ character(len=40) :: &
     'ROTATION = "beta"', 'DOCUMENT_FILE = ""', 'NUM_DIAG_COORDS = 0' ]
 
 character(len=200), allocatable :: grid_params(:) !< Parameters for the shared grid, set by the driver
+character(len=200), allocatable :: diag_fields(:) !< Diagnostics to request, as module:field, set by the driver
 logical :: infra_started = .false. !< True once MPI and FMS have been started
 logical :: grid_built = .false.    !< True once the shared grid has been built
 type(ocean_grid_type),   target  :: shared_G         !< The shared horizontal grid
@@ -75,6 +76,18 @@ subroutine set_test_grid_params(params)
   grid_params = params
 end subroutine set_test_grid_params
 
+!> Set the diagnostics that the tests in a program request, each given as "module:field" (for
+!! example "ocean_model:Kd_shear").  Requested diagnostics are registered with positive ids, so
+!! the code that posts them runs, although nothing is written unless averaging is enabled.  This
+!! is called by a driver before test_infra_init.  FMS stops the program if a requested diagnostic
+!! is registered a second time, so a program that requests a module's diagnostics should
+!! initialize that module only once, typically in a driver with a single test.
+subroutine set_test_diagnostics(fields)
+  character(len=*), intent(in) :: fields(:) !< The diagnostics to request, as module:field
+
+  diag_fields = fields
+end subroutine set_test_diagnostics
+
 !> Start MPI and FMS if they have not been started.  FMS needs input.nml and diag_table files
 !! in the working directory, so minimal ones are written if they are not there.  A driver that
 !! uses fixtures calls this before its tests run, so that FMS is available to anything that the
@@ -82,6 +95,7 @@ end subroutine set_test_grid_params
 subroutine test_infra_init()
   logical :: exists ! True if a file exists
   integer :: unit, ios ! A file unit and I/O status
+  integer :: n, m ! A diagnostic index and the position of the ':' in its name
 
   if (infra_started) return
   inquire(file='input.nml', exist=exists)
@@ -89,14 +103,20 @@ subroutine test_infra_init()
     open(newunit=unit, file='input.nml', status='new', action='write', iostat=ios)
     if (ios == 0) close(unit)
   endif
-  inquire(file='diag_table', exist=exists)
-  if (.not.exists) then
-    open(newunit=unit, file='diag_table', status='new', action='write', iostat=ios)
-    if (ios == 0) then
-      write(unit, '(a)') 'MOM6 unit tests'
-      write(unit, '(a)') '1 1 1 0 0 0'
-      close(unit)
+  ! The diagnostic table is always rewritten, as it lists the diagnostics that this program requests.
+  open(newunit=unit, file='diag_table', status='replace', action='write', iostat=ios)
+  if (ios == 0) then
+    write(unit, '(a)') 'MOM6 unit tests'
+    write(unit, '(a)') '1 1 1 0 0 0'
+    if (allocated(diag_fields)) then
+      write(unit, '(a)') '"unit_test_diags", 1, "days", 1, "days", "time"'
+      do n = 1, size(diag_fields)
+        m = index(diag_fields(n), ':')
+        write(unit, '(a)') '"'//diag_fields(n)(1:m-1)//'", "'//trim(diag_fields(n)(m+1:))//'", "'// &
+                           trim(diag_fields(n)(m+1:))//'", "unit_test_diags", "all", .false., "none", 2'
+      enddo
     endif
+    close(unit)
   endif
   call MOM_infra_init()
   call diag_mediator_infrastructure_init()
