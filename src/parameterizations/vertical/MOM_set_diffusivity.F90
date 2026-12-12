@@ -59,7 +59,11 @@ public set_diffusivity_end
 ! vary with the Boussinesq approximation, the Boussinesq variant is given first.
 
 !> This control structure contains parameters for MOM_set_diffusivity.
+#ifdef MOM6_UNIT_TEST
+type, public :: set_diffusivity_CS ! The components are exposed only for the unit tests.
+#else
 type, public :: set_diffusivity_CS ; private
+#endif
   logical :: initialized = .false. !< True if this control structure has been initialized.
   logical :: debug           !< If true, write verbose checksums for debugging.
 

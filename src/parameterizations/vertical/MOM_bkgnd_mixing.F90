@@ -30,6 +30,11 @@ public bkgnd_mixing_init
 public bkgnd_mixing_end
 public calculate_bkgnd_mixing
 
+! These are exposed only for the unit tests in config_src/drivers/unit_tests.
+#ifdef MOM6_UNIT_TEST
+public :: CVMix_bkgnd_is_used, check_bkgnd_scheme
+#endif
+
 ! A note on unit descriptions in comments: MOM6 uses units that can be rescaled for dimensional
 ! consistency testing. These are noted in comments with units like Z, H, L, and T, along with
 ! their mks counterparts with notation like "a velocity [Z T-1 ~> m s-1]".  If the units
