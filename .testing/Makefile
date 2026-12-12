@@ -786,21 +786,22 @@ $(WORK)/unit/%.out: $(BUILD)/unit/%
 	@mkdir -p $(@D)/$*
 	cd $(@D)/$* ; $(TIME) $(MPIRUN) -n 1 $(abspath $<) 2> >(tee ../$*.err) > ../$*.out
 
-# The file parser uses a separate rule to support two-core tests.
+# The file parser uses a separate rule to support two-core tests.  Like the other programs, it
+# runs in its own directory, so that removing its old input files cannot touch other runs.
 $(WORK)/unit/test_MOM_file_parser.out: $(BUILD)/unit/test_MOM_file_parser
-	mkdir -p $(@D)
-	cd $(@D) \
+	mkdir -p $(@D)/test_MOM_file_parser
+	cd $(@D)/test_MOM_file_parser \
 	  && rm -f input.nml logfile.0000*.out *_input MOM_parameter_doc.* \
-	  && $(TIME) $(MPIRUN) -n 1 $(abspath $<) 2> test_MOM_file_parser.err > test_MOM_file_parser.out \
+	  && $(TIME) $(MPIRUN) -n 1 $(abspath $<) 2> ../test_MOM_file_parser.err > ../test_MOM_file_parser.out \
 	  || !( \
-	    cat test_MOM_file_parser.out | tail -n 100 ; \
-	    cat test_MOM_file_parser.err | tail -n 100 ; \
+	    cat ../test_MOM_file_parser.out | tail -n 100 ; \
+	    cat ../test_MOM_file_parser.err | tail -n 100 ; \
 	  )
-	cd $(@D) \
-	  && $(TIME) $(MPIRUN) -n 2 $(abspath $<) 2> p2.test_MOM_file_parser.err > p2.test_MOM_file_parser.out \
+	cd $(@D)/test_MOM_file_parser \
+	  && $(TIME) $(MPIRUN) -n 2 $(abspath $<) 2> ../p2.test_MOM_file_parser.err > ../p2.test_MOM_file_parser.out \
 	  || !( \
-	    cat p2.test_MOM_file_parser.out | tail -n 100 ; \
-	    cat p2.test_MOM_file_parser.err | tail -n 100 ; \
+	    cat ../p2.test_MOM_file_parser.out | tail -n 100 ; \
+	    cat ../p2.test_MOM_file_parser.err | tail -n 100 ; \
 	  )
 
 $(foreach t,$(UNIT_EXECS),$(BUILD)/unit/$(t).F90.gcov): $(BUILD)/unit/%.F90.gcov: $(WORK)/unit/%.out
