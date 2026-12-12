@@ -11,8 +11,9 @@
 !! tests in a program.  The shared grid is built from the grid parameters the first time that it
 !! is needed, in the same way that the model builds its grid at startup, and is a single-PE,
 !! flat-bottomed 4 x 3 x 5 Cartesian grid unless the driver sets other grid parameters with
-!! set_test_grid_params before running the tests.  The grid is shared because the diagnostic
-!! axes that go with it can only be registered once in a program.  The infrastructure (MPI and
+!! set_test_grid_params before running the tests.  As in the model by default, the grid is
+!! zonally reentrant (periodic in x) and has walls to the north and south.  The grid is shared
+!! because the diagnostic axes that go with it can only be registered once in a program.  The infrastructure (MPI and
 !! FMS) is started by test_infra_init, which a driver that uses fixtures calls before its tests
 !! run, and stopped by test_infra_end, which it calls once they have run.
 module MOM_test_fixture
@@ -23,6 +24,7 @@ use MOM_diag_mediator, only : set_axes_info, diag_masks_set, set_masks_for_axes
 use MOM_domains, only : MOM_domains_init, clone_MOM_domain
 use MOM_dyn_horgrid, only : dyn_horgrid_type, create_dyn_horgrid, destroy_dyn_horgrid
 use MOM_file_parser, only : param_file_type, open_param_file, close_param_file
+use MOM_coord_initialization, only : MOM_initialize_coord
 use MOM_fixed_initialization, only : MOM_initialize_fixed
 use MOM_grid, only : ocean_grid_type, MOM_grid_init
 use MOM_hor_index, only : hor_index_type, hor_index_init
@@ -30,6 +32,7 @@ use MOM_open_boundary, only : ocean_OBC_type
 use MOM_time_manager, only : time_type, set_time
 use MOM_transcribe_grid, only : copy_dyngrid_to_MOM_grid
 use MOM_unit_scaling, only : unit_scale_type, unit_scaling_init
+use MOM_variables, only : thermo_var_ptrs
 use MOM_verticalGrid, only : verticalGrid_type, verticalGridInit
 
 implicit none ; private
@@ -195,6 +198,7 @@ subroutine build_shared_grid()
   type(hor_index_type) :: HI ! The horizontal index ranges
   type(dyn_horgrid_type), pointer :: dG => NULL() ! The dynamic horizontal grid
   type(ocean_OBC_type), pointer :: OBC => NULL() ! No open boundaries
+  type(thermo_var_ptrs) :: tv ! An empty thermodynamic state, for setting the layer coordinates
 
   if (grid_built) return
   call open_test_params(PF, "shared_grid")
@@ -211,6 +215,10 @@ subroutine build_shared_grid()
 
   call verticalGridInit(PF, shared_GV, shared_US)
   shared_G%ke = shared_GV%ke
+  ! As in the model, this sets GV%max_depth and the layer densities and reduced gravities from
+  ! COORD_CONFIG, which is "none" by default.  Settings that need an equation of state, such as
+  ! "ts_ref", are not supported, as the thermodynamic state here has none.
+  call MOM_initialize_coord(shared_GV, shared_US, PF, tv, shared_G%max_depth)
 
   allocate(shared_diag)
   call diag_mediator_init(shared_G, shared_GV, shared_US, shared_GV%ke, PF, shared_diag)
