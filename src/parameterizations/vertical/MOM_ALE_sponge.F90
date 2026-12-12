@@ -81,7 +81,11 @@ type :: p3d ; private
 end type p3d
 
 !> A structure for creating arrays of pointers to 2D arrays with extra gridding information
+#ifdef MOM6_UNIT_TEST
+type :: p2d ! The components are public to unit tests
+#else
 type :: p2d ; private
+#endif
   type(external_field) :: field !< Time interpolator field handle
   integer :: nz_data !< The number of vertical levels in the input field
   integer :: num_tlevs !< The number of time records contained in the file
@@ -95,7 +99,11 @@ type :: p2d ; private
 end type p2d
 
 !> ALE sponge control structure
+#ifdef MOM6_UNIT_TEST
+type, public :: ALE_sponge_CS ! The components are public to unit tests
+#else
 type, public :: ALE_sponge_CS ; private
+#endif
   integer :: nz        !< The total number of layers.
   integer :: nz_data   !< The total number of arbitrary layers (used by older code).
   integer :: num_col   !< The number of sponge tracer points within the computational domain.
