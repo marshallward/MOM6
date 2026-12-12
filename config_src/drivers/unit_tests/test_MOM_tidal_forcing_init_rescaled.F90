@@ -8,11 +8,12 @@
 program test_MOM_tidal_forcing_init_rescaled
 
 use MOM_tidal_forcing_init_tests, only : collect_tests
-use MOM_test_fixture, only : set_test_grid_params, test_infra_end
+use MOM_test_fixture, only : set_test_grid_params, test_infra_end, test_infra_init
 use MOM_testdrive_utils, only : run_unit_test_driver
 
 implicit none
 
+call test_infra_init()
 call set_test_grid_params([character(len=40) :: 'GRID_CONFIG = "spherical"', 'AXIS_UNITS = "degrees"', &
                           'SOUTHLAT = 10.0', 'LENLAT = 36.0', 'WESTLON = -25.0', 'LENLON = 80.0', &
                           'Z_RESCALE_POWER = 11', 'L_RESCALE_POWER = -7', 'T_RESCALE_POWER = 5', &

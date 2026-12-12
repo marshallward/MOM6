@@ -13,8 +13,8 @@
 !! flat-bottomed 4 x 3 x 5 Cartesian grid unless the driver sets other grid parameters with
 !! set_test_grid_params before running the tests.  The grid is shared because the diagnostic
 !! axes that go with it can only be registered once in a program.  The infrastructure (MPI and
-!! FMS) is started when the first fixture is built, and stopped by test_infra_end, which a
-!! driver that uses fixtures calls once its tests have run.
+!! FMS) is started by test_infra_init, which a driver that uses fixtures calls before its tests
+!! run, and stopped by test_infra_end, which it calls once they have run.
 module MOM_test_fixture
 
 use MOM_coms, only : MOM_infra_init, MOM_infra_end
@@ -36,7 +36,8 @@ implicit none ; private
 
 #include <MOM_memory.h>
 
-public :: test_fixture_type, test_fixture_init, test_fixture_end, set_test_grid_params, test_infra_end
+public :: test_fixture_type, test_fixture_init, test_fixture_end, set_test_grid_params
+public :: test_infra_init, test_infra_end
 
 !> The parameters and model structures for a test
 type :: test_fixture_type
@@ -75,8 +76,10 @@ subroutine set_test_grid_params(params)
 end subroutine set_test_grid_params
 
 !> Start MPI and FMS if they have not been started.  FMS needs input.nml and diag_table files
-!! in the working directory, so minimal ones are written if they are not there.
-subroutine start_infra()
+!! in the working directory, so minimal ones are written if they are not there.  A driver that
+!! uses fixtures calls this before its tests run, so that FMS is available to anything that the
+!! tests call before they set up a fixture, such as the time manager.
+subroutine test_infra_init()
   logical :: exists ! True if a file exists
   integer :: unit, ios ! A file unit and I/O status
 
@@ -98,7 +101,7 @@ subroutine start_infra()
   call MOM_infra_init()
   call diag_mediator_infrastructure_init()
   infra_started = .true.
-end subroutine start_infra
+end subroutine test_infra_init
 
 !> Stop MPI and FMS if they were started.  A driver that uses fixtures calls this once
 !! its tests have run.
@@ -118,7 +121,7 @@ subroutine open_test_params(PF, name, params)
   character(len=:), allocatable :: filename ! The name of the parameter file
   integer :: unit, n ! A file unit and a line index
 
-  call start_infra()
+  call test_infra_init()
   allocate(lines(0))
   if (present(params)) lines = [ lines, [ character(len=200) :: params ] ]
   if (allocated(grid_params)) then
