@@ -35,7 +35,11 @@ type, public :: astro_longitudes
 end type astro_longitudes
 
 !> The control structure for the MOM_tidal_forcing module
+#ifdef MOM6_UNIT_TEST
+type, public :: tidal_forcing_CS ! The components are exposed only for the unit tests in config_src/drivers/unit_tests.
+#else
 type, public :: tidal_forcing_CS ; private
+#endif
   logical :: use_tidal_sal_file !< If true, Read the tidal self-attraction
                       !! and loading from input files, specified
                       !! by TIDAL_INPUT_FILE.
