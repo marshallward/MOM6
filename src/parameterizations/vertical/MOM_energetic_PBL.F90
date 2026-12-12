@@ -37,6 +37,7 @@ public energetic_PBL_get_MLD
 public :: find_mstar, find_PE_chg, find_Kd_from_PE_chg, exp_decay_TKE_adjust, ePBL_column
 public :: Use_Fixed_mstar, mstar_from_Ekman, mstar_from_RH18, No_Langmuir, Langmuir_rescale, Langmuir_add
 public :: wT_from_cRoot_TKE, wT_from_RH18
+public :: kappa_eqdisc, get_eqdisc_v0, get_eqdisc_v0h
 #endif
 
 ! A note on unit descriptions in comments: MOM6 uses units that can be rescaled for dimensional
