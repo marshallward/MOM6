@@ -38,7 +38,7 @@ public mixedlayer_restrat_register_restarts
 
 #ifdef MOM6_UNIT_TEST
 ! These are exposed only for the unit tests in config_src/drivers/unit_tests.
-public mu, xi, rmean2ts
+public mu, xi, rmean2ts, detect_mld, growth_time, get_restrat_scheme
 #endif
 
 ! A note on unit descriptions in comments: MOM6 uses units that can be rescaled for dimensional
@@ -47,7 +47,11 @@ public mu, xi, rmean2ts
 ! vary with the Boussinesq approximation, the Boussinesq variant is given first.
 
 !> Control structure for mom_mixed_layer_restrat
+#ifdef MOM6_UNIT_TEST
+type, public :: mixedlayer_restrat_CS ! The components are exposed only for the unit tests.
+#else
 type, public :: mixedlayer_restrat_CS ; private
+#endif
   logical :: initialized = .false. !< True if this control structure has been initialized.
   character(len=32) :: restrat_scheme !< Mixed-layer restratification scheme from RESTRAT_SCHEME:
                                    !! FOX-KEMPER, BODNER23 or ZHANG23.
