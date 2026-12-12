@@ -29,7 +29,11 @@ public interface_filter, interface_filter_init, interface_filter_end
 ! vary with the Boussinesq approximation, the Boussinesq variant is given first.
 
 !> Control structure for interface height filtering
+#ifdef MOM6_UNIT_TEST
+type, public :: interface_filter_CS ! The components are public so that unit tests can set the diagnostic ids
+#else
 type, public :: interface_filter_CS ; private
+#endif
   logical :: initialized = .false. !< True if this control structure has been initialized.
   real    :: max_smoothing_CFL   !< Maximum value of the smoothing CFL for interface height filtering [nondim]
   real    :: filter_rate         !< The rate at which grid-scale anomalies are damped away [T-1 ~> s-1]
