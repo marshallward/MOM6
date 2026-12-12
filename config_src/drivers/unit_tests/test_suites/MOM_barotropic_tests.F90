@@ -44,7 +44,8 @@ use MOM_restart, only : MOM_restart_CS, restart_init, restart_end, set_initializ
 use MOM_time_manager, only : set_calendar_type, GREGORIAN
 use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end
 use MOM_testdrive_utils, only : check, check_real
-use MOM_variables, only : BT_cont_type, accel_diag_ptrs, dealloc_BT_cont_type
+use MOM_self_attr_load, only : SAL_CS, SAL_init, SAL_end
+use MOM_variables, only : BT_cont_type, accel_diag_ptrs, dealloc_BT_cont_type, thermo_var_ptrs
 use testdrive, only : error_type, new_unittest, unittest_type
 
 implicit none ; private
@@ -78,6 +79,9 @@ type :: bt_state
   real, pointer :: v_vh0(:,:,:) => NULL()       !< Not associated [L T-1 ~> m s-1]
   logical :: calc_dtbt = .false.            !< True if barotropic_init requests a new time step calculation
   logical :: ready = .false.                !< True if the solver has been initialized
+  logical :: use_sal = .false.              !< True if the solver is given a self-attraction and loading structure
+  type(SAL_CS) :: SAL                       !< The self-attraction and loading control structure
+  type(thermo_var_ptrs) :: tv               !< The thermodynamic variables, which are not used
   real, allocatable :: u(:,:,:)             !< Zonal velocity [L T-1 ~> m s-1]
   real, allocatable :: v(:,:,:)             !< Meridional velocity [L T-1 ~> m s-1]
   real, allocatable :: h(:,:,:)             !< Layer thicknesses [H ~> m or kg m-2]
@@ -124,6 +128,7 @@ subroutine collect_tests(tests)
     new_unittest("uniform BT_cont_type gives the same wave", test_standing_wave_cont), &
     new_unittest("wave with options that do not change it", test_standing_wave_options), &
     new_unittest("geostrophic flow on an f-plane is steady", test_geostrophic), &
+    new_unittest("excessive velocities are clipped", test_clip), &
     new_unittest("specified transports through open boundaries", test_obc_specified), &
     new_unittest("Flather and gradient open boundaries keep a fluid at rest", test_obc_rest) ]
 end subroutine collect_tests
@@ -254,8 +259,14 @@ subroutine start_bt(fx, st)
   type(test_fixture_type), target, intent(inout) :: fx !< The model setup
   type(bt_state),          intent(inout) :: st    !< The state
 
-  call barotropic_init(st%u, st%v, st%h, fx%Time, fx%G, fx%GV, fx%US, fx%PF, fx%diag, st%CS, st%restart_CS, &
-                       st%calc_dtbt, st%BT_cont, st%OBC)
+  if (st%use_sal) then
+    call SAL_init(st%h, st%tv, fx%G, fx%GV, fx%US, fx%PF, st%SAL)
+    call barotropic_init(st%u, st%v, st%h, fx%Time, fx%G, fx%GV, fx%US, fx%PF, fx%diag, st%CS, st%restart_CS, &
+                         st%calc_dtbt, st%BT_cont, st%OBC, SAL_CSp=st%SAL)
+  else
+    call barotropic_init(st%u, st%v, st%h, fx%Time, fx%G, fx%GV, fx%US, fx%PF, fx%diag, st%CS, st%restart_CS, &
+                         st%calc_dtbt, st%BT_cont, st%OBC)
+  endif
   st%ready = .true.
 end subroutine start_bt
 
@@ -296,6 +307,7 @@ subroutine end_bt(fx, st)
 
   call set_coriolis(fx%G, 0.0) ! The shared grid has no rotation
   if (st%ready) call barotropic_end(st%CS)
+  if (st%use_sal) call SAL_end(st%SAL)
   call dealloc_BT_cont_type(st%BT_cont)
   call restart_end(st%restart_CS)
   call test_fixture_end(fx)
@@ -947,19 +959,28 @@ subroutine test_uniform_accel(error)
 
   nstep = nint(dt_s / dtbt_s)
   is = 0 ; js = 0
-  do mode=1,3
+  do mode=1,4
     params(1:2) = [character(len=60) :: 'USE_BT_CONT_TYPE = False', 'BT_THICK_SCHEME = ARITHMETIC']
     params(3) = 'DTBT = 300.0'
     select case (mode)
       case (1) ; params(4) = 'DT_BT_FILTER = 0.0' ; rem = 1.0
       case (2) ; params(4) = 'DT_BT_FILTER = 0.0' ; rem = 0.5
-      case default ; params(4) = 'BT_STRONG_DRAG = True' ; rem = 0.5
+      case (3) ; params(4) = 'BT_STRONG_DRAG = True' ; rem = 0.5
+      case default ; params(4) = 'DT_BT_FILTER = 0.0' ; rem = 1.0
     end select
     call init_bt(fx, st, "bt_uniform_accel", params)
     call start_bt(fx, st)
     is = fx%G%isc ; js = fx%G%jsc
     a = 2.0e-4 / fx%US%L_T2_to_m_s2
     st%bc_u(:,:,:) = a
+    if (mode == 4) then
+      ! A bottom stress of 0.1 Pa, which the baroclinic solver has not applied to the lowest layer, decelerates the
+      ! barotropic flow by the stress over the mass per unit area of the column.
+      allocate(st%taux_bot(fx%G%IsdB:fx%G%IedB,fx%G%jsd:fx%G%jed), source=0.1*fx%US%Pa_to_RLZ_T2)
+      allocate(st%tauy_bot(fx%G%isd:fx%G%ied,fx%G%JsdB:fx%G%JedB), source=0.0)
+      a = -0.1 * fx%US%Pa_to_RLZ_T2 * fx%GV%RZ_to_H / (fx%G%bathyT(is,js) * fx%GV%Z_to_H)
+      st%bc_u(:,:,:) = 0.0
+    endif
     st%vr_u(:,:,:) = rem ; st%vr_v(:,:,:) = rem
     call step_bt(fx, st)
     dtbt = dtbt_s * fx%US%s_to_T
@@ -978,9 +999,10 @@ subroutine test_uniform_accel(error)
                     thr=1.0e-8, more="transport is the velocity times the depth and the width")
     call check_real(error, maxval(abs(st%eta_out(is:fx%G%iec,js:fx%G%jec))), 0.0, thr=1.0e-12, &
                     more="a uniform zonal flow does not change the sea surface height")
-    if (mode /= 3) &
+    if (mode < 3) &
       call check_real(error, maxval(abs(st%acc_u(is-1:fx%G%iec,js:fx%G%jec,:))) * fx%US%L_T2_to_m_s2, 0.0, &
                       thr=1.0e-12, more="the barotropic solver adds no acceleration to a uniform forcing")
+    if (mode == 4) deallocate(st%taux_bot, st%tauy_bot)
     call end_bt(fx, st)
   enddo
 end subroutine test_uniform_accel
@@ -1017,7 +1039,8 @@ end subroutine average_with_filter
 
 !> The common part of the tests of a standing gravity wave in the zonal direction, which compares the solver
 !! with the 2 x 2 recurrence
-subroutine standing_wave(error, name, extra, be, project, filtered, cont_mode, tol, averaging, dyn_frac)
+subroutine standing_wave(error, name, extra, be, project, filtered, cont_mode, tol, averaging, dyn_frac, dgeo_de, &
+                         pf_amp)
   type(error_type), allocatable, intent(inout) :: error !< All failures, if any
   character(len=*), intent(in) :: name     !< A name for the test
   character(len=*), intent(in) :: extra(:) !< Lines of MOM_input text for the test
@@ -1034,6 +1057,10 @@ subroutine standing_wave(error, name, extra, be, project, filtered, cont_mode, t
   real,    optional, intent(in) :: dyn_frac !< If present, the solver has a dynamic surface pressure under a rigid
                                   !! ice cover with a coefficient of this fraction of the gravitational
                                   !! acceleration, and the lines must turn on DYNAMIC_SURFACE_PRESSURE [nondim]
+  real,    optional, intent(in) :: dgeo_de !< If present, the factor by which the geopotential responds to the sea
+                                  !! surface height with the scalar self-attraction and loading in the lines [nondim]
+  real,    optional, intent(in) :: pf_amp(2) !< If present, the amplitudes of the sea surface height that the pressure
+                                  !! force of the baroclinic solver used at the start and end of the step [m]
   ! Local variables
   type(test_fixture_type), target :: fx ! The model setup
   type(bt_state) :: st ! The barotropic solver and its state
@@ -1046,6 +1073,8 @@ subroutine standing_wave(error, name, extra, be, project, filtered, cont_mode, t
   real :: xc, xf ! The positions of a tracer point and of the face to its east [L]
   real :: tl ! The relative tolerance of the comparisons [nondim]
   real :: dyn ! The coefficient of the dynamic surface pressure [L2 T-2 H-1 ~> m s-2]
+  real :: pf0, pf1 ! The amplitudes of the sea surface height of the pressure force at the start and end [H ~> m]
+  real :: gfac ! The factor that multiplies the gravitational acceleration [nondim]
   real :: e_ref ! The sea surface height of the fluid at rest [H ~> m or kg m-2]
   integer :: i, j, kk, n, nstep, nfilter, nt, is, ie, js, je, cm
   character(len=60), allocatable :: lines(:)
@@ -1059,6 +1088,8 @@ subroutine standing_wave(error, name, extra, be, project, filtered, cont_mode, t
   write(lines(4), '("BEBT = ",F6.3)') be
   lines(5:) = extra
   call init_bt(fx, st, name, lines)
+  gfac = 1.0 ; if (present(dgeo_de)) gfac = dgeo_de
+  st%use_sal = present(dgeo_de)
   call start_bt(fx, st)
   is = fx%G%isc ; ie = fx%G%iec ; js = fx%G%jsc ; je = fx%G%jec
   if (cm > 0) call fill_BT_cont(fx, st, cm == 2)
@@ -1073,6 +1104,16 @@ subroutine standing_wave(error, name, extra, be, project, filtered, cont_mode, t
     st%forces%rigidity_ice_v(:,:) = st%forces%rigidity_ice_u(1,1)
   endif
   call set_eta(fx, st, 1)
+  pf0 = 0.0 ; pf1 = 0.0
+  if (present(pf_amp)) then
+    ! The pressure force at the start and end of the step used different sea surface heights.
+    pf0 = pf_amp(1) * fx%GV%m_to_H ; pf1 = pf_amp(2) * fx%GV%m_to_H
+    allocate(st%eta_PF_start(fx%G%isd:fx%G%ied,fx%G%jsd:fx%G%jed))
+    do j=fx%G%jsd,fx%G%jed ; do i=fx%G%isd,fx%G%ied
+      st%eta_PF_start(i,j) = pf0 * cos(wave_number(fx%G) * (real(iw(fx%G,i) - is) + 0.5) * fx%G%dxT(is,js))
+      st%eta_PF(i,j) = pf1 * cos(wave_number(fx%G) * (real(iw(fx%G,i) - is) + 0.5) * fx%G%dxT(is,js))
+    enddo ; enddo
+  endif
   call step_bt(fx, st, averaging=averaging)
   e_ref = eta_ref(fx)
 
@@ -1086,7 +1127,7 @@ subroutine standing_wave(error, name, extra, be, project, filtered, cont_mode, t
   nt = nstep + nfilter
   allocate(a(0:nt), U(0:nt), a_pred(nt), wt_eta(nt), wt_accel(nt+1), wt_trans(nt+1))
   a(0) = amp_m * fx%GV%m_to_H ; U(0) = 0.0
-  call wave_recurrence(nt, nstep, dtbt, K, D, g, be, project, a, U, a_pred, 0.0, 0.0, dyn)
+  call wave_recurrence(nt, nstep, dtbt, K, D, gfac*g, be, project, a, U, a_pred, pf0, pf1, dyn)
   ! The weights of the time steps are those of the filter, and the time-means are accumulated from the ends.
   do n=1,nt ; wt_eta(n) = filter_weight(n, nstep, dtbt, dt_filt) ; enddo
   wt_accel(nt+1) = 0.0 ; wt_trans(nt+1) = 0.0
@@ -1138,6 +1179,7 @@ subroutine standing_wave(error, name, extra, be, project, filtered, cont_mode, t
   deallocate(a, U, a_pred, wt_eta, wt_accel, wt_trans, lines)
   if (associated(st%uh0)) deallocate(st%uh0, st%vh0, st%u_uh0, st%v_vh0)
   if (associated(st%forces%rigidity_ice_u)) deallocate(st%forces%rigidity_ice_u, st%forces%rigidity_ice_v)
+  if (associated(st%eta_PF_start)) deallocate(st%eta_PF_start)
   call end_bt(fx, st)
 end subroutine standing_wave
 
@@ -1257,6 +1299,17 @@ subroutine test_standing_wave_options(error)
   ! The non-Boussinesq equations use the column mass, with the same wave.
   call standing_wave(error, "bt_wave_nonbous", [character(len=60) :: 'DT_BT_FILTER = 0.0', &
                      'BT_PROJECT_VELOCITY = False', 'BOUSSINESQ = False'], 0.2, .false., .false.)
+  ! A scalar self-attraction and loading of 0.1 reduces the geopotential response to the sea surface height by a
+  ! tenth, or increases it by a tenth with the sign convention that the parameter BAROTROPIC_TIDAL_SAL_BUG retains.
+  call standing_wave(error, "bt_wave_sal", [character(len=60) :: 'DT_BT_FILTER = 0.0', 'BT_PROJECT_VELOCITY = False', &
+                     'CALCULATE_SAL = True', 'SAL_SCALAR_APPROX = True', 'SAL_SCALAR_VALUE = 0.1', &
+                     'BAROTROPIC_TIDAL_SAL_BUG = False'], 0.2, .false., .false., dgeo_de=0.9)
+  call standing_wave(error, "bt_wave_sal_bug", [character(len=60) :: 'DT_BT_FILTER = 0.0', &
+                     'BT_PROJECT_VELOCITY = False', 'CALCULATE_SAL = True', 'SAL_SCALAR_APPROX = True', &
+                     'SAL_SCALAR_VALUE = 0.1', 'BAROTROPIC_TIDAL_SAL_BUG = True'], 0.2, .false., .false., dgeo_de=1.1)
+  ! The pressure force of the baroclinic solver changes from the start to the end of the step.
+  call standing_wave(error, "bt_wave_pf", [character(len=60) :: 'DT_BT_FILTER = 0.0', 'BT_PROJECT_VELOCITY = False'], &
+                     0.2, .false., .false., pf_amp=[0.1, 0.3])
   call standing_wave(error, "bt_wave_visc_rem", [character(len=60) :: 'DT_BT_FILTER = 0.0', &
                      'BT_USE_VISC_REM_U_UH0 = True', 'ADJUST_BT_CONT = True', 'BT_PROJECT_VELOCITY = False'], &
                      0.2, .false., .false., 2)
@@ -1540,5 +1593,29 @@ subroutine test_obc_rest(error)
   nullify(st%OBC)
   call end_bt(fx, st)
 end subroutine test_obc_rest
+
+!> A uniform zonal velocity that is beyond the CFL limit that CFL_TRUNCATE sets is reduced to 0.95 of that limit,
+!! which is found with the baroclinic time step.
+subroutine test_clip(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  ! Local variables
+  type(test_fixture_type), target :: fx ! The model setup
+  type(bt_state) :: st ! The barotropic solver and its state
+  integer :: is, js, k
+
+  call init_bt(fx, st, "bt_clip", [character(len=60) :: 'USE_BT_CONT_TYPE = False', &
+               'BT_THICK_SCHEME = ARITHMETIC', 'DTBT = 300.0', 'CLIP_BT_VELOCITY = True', 'CFL_TRUNCATE = 0.5', &
+               'DT_BT_FILTER = 0.0'])
+  call start_bt(fx, st)
+  is = fx%G%isc ; js = fx%G%jsc
+  do k=1,fx%GV%ke ; st%u(:,:,k) = 200.0 / fx%US%L_T_to_m_s ; enddo
+  call step_bt(fx, st)
+  ! The limit on the velocity is 0.5 cells per baroclinic step, because the solver passes its baroclinic time step to
+  ! the truncation of the velocities in every barotropic step.
+  call check_real(error, st%CS%ubtav(is,js+2) * fx%US%L_T_to_m_s, &
+                  0.95 * 0.5 * fx%G%dxCu(is,js+2) * fx%US%L_to_m / dt_s, rel=.true., thr=1.0e-9, &
+                  more="the clipped velocity")
+  call end_bt(fx, st)
+end subroutine test_clip
 
 end module MOM_barotropic_tests
