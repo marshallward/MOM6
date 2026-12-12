@@ -28,6 +28,8 @@ use testdrive, only : error_type, new_unittest, unittest_type
 implicit none ; private
 
 public :: collect_tests
+! These are shared with the tests of the diagnostics in MOM_hor_bnd_diffusion_diags_tests.
+public :: hbd_state, setup_state, set_coefficients, expected_tracer, layer_weights, end_state
 
 !> The model state for a test of the horizontal boundary diffusion
 type :: hbd_state

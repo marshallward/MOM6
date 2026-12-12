@@ -27,6 +27,9 @@ use testdrive, only : error_type, new_unittest, to_string, unittest_type
 implicit none ; private
 
 public :: collect_tests
+! These are shared with the tests of the diagnostics in MOM_kappa_shear_diags_tests.
+public :: set_up_state, set_profile, run_tracer_driver, run_vertex_driver, kernel_column, kernel_mapped
+public :: f2_tracer, dt_s, eos_lines
 
 real, parameter :: dt_s = 900.0 !< The time step used for the tests [s]
 character(len=60), parameter :: eos_lines(1) = [ character(len=60) :: 'EQN_OF_STATE = "LINEAR"' ] !< The

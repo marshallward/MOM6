@@ -33,6 +33,8 @@ use testdrive, only : error_type, new_unittest, unittest_type
 implicit none ; private
 
 public :: collect_tests
+! These are shared with the tests of the diagnostics in MOM_energetic_PBL_diags_tests.
+public :: driver_result, set_up_state, run_driver, uniform_2d, eos_lines, dt_s, nz
 
 integer, parameter :: nz = 5 !< The number of layers in the fixture grid
 real, parameter :: dt_s = 3600.0 !< The time step used for the tests [s]

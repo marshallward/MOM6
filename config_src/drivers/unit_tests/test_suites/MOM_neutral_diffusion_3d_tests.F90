@@ -30,6 +30,8 @@ use MOM_testdrive_utils, only : check, check_real, check_real_array
 implicit none ; private
 
 public :: collect_tests
+! These are shared with the tests of the diagnostics in MOM_neutral_diffusion_diags_tests.
+public :: ndiff_case_type, case_init, case_step, case_end, set_state, bump_change, domain_values, tracer_content
 
 !> The number of combinations of the run-time options of the neutral diffusion that are tested
 integer, parameter :: n_cfg = 9
