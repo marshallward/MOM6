@@ -41,9 +41,18 @@ implicit none ; private
 public propagate_int_tide, register_int_tide_restarts
 public internal_tides_init, internal_tides_end
 public get_lowmode_loss, get_lowmode_diffusivity
+#ifdef MOM6_UNIT_TEST
+public :: sum_En, itidal_lowmode_loss, refract, PPM_angular_advect, propagate, propagate_x, propagate_y
+public :: reflect, turning_latitude, teleport, correct_halo_rotation, correct_halo_rotation_2d
+public :: zonal_flux_En, merid_flux_En, PPM_reconstruction_x, PPM_reconstruction_y, PPM_limit_pos, minmod_limiter
+#endif
 
 !> This control structure has parameters for the MOM_internal_tides module
+#ifdef MOM6_UNIT_TEST
+type, public :: int_tide_CS ! The components are public so that unit tests can set up and inspect them
+#else
 type, public :: int_tide_CS ; private
+#endif
   logical :: initialized = .false.   !< True if this control structure has been initialized.
   logical :: do_int_tides    !< If true, use the internal tide code.
   integer :: nFreq = 0       !< The number of internal tide frequency bands
@@ -262,7 +271,11 @@ type, public :: int_tide_CS ; private
 end type int_tide_CS
 
 !> A structure with the active energy loop bounds.
+#ifdef MOM6_UNIT_TEST
+type, public :: loop_bounds_type ! The components are public so that unit tests can set the bounds
+#else
 type :: loop_bounds_type ; private
+#endif
   !>@{ The active loop bounds
   integer :: ish, ieh, jsh, jeh
   !>@}
