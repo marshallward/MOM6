@@ -27,7 +27,11 @@ implicit none ; private
 public CVMix_conv_init, calculate_CVMix_conv, CVMix_conv_is_used
 
 !> Control structure including parameters for CVMix convection.
+#ifdef MOM6_UNIT_TEST
+type, public :: CVMix_conv_cs ! The components are exposed only for the unit tests in config_src/drivers/unit_tests.
+#else
 type, public :: CVMix_conv_cs ; private
+#endif
 
   ! Parameters
   real    :: kd_conv_const !< diffusivity constant used in convective regime [Z2 T-1 ~> m2 s-1]

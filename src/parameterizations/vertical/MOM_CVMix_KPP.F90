@@ -79,7 +79,11 @@ integer, private, parameter :: LT_K_CONSTANT = 1,        & !< Constant enhance K
                                                            !! Li and Fox-Kemper, 2017
 
 !> Control structure for containing KPP parameters/data
+#ifdef MOM6_UNIT_TEST
+type, public :: KPP_CS ! The components are exposed only for the unit tests in config_src/drivers/unit_tests.
+#else
 type, public :: KPP_CS ; private
+#endif
 
   ! Parameters
   real    :: Ri_crit                   !< Critical bulk Richardson number (defines OBL depth) [nondim]

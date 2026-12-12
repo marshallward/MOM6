@@ -25,7 +25,11 @@ implicit none ; private
 public CVMix_ddiff_init, CVMix_ddiff_end, CVMix_ddiff_is_used, compute_ddiff_coeffs
 
 !> Control structure including parameters for CVMix double diffusion.
+#ifdef MOM6_UNIT_TEST
+type, public :: CVMix_ddiff_cs ! The components are exposed only for the unit tests in config_src/drivers/unit_tests.
+#else
 type, public :: CVMix_ddiff_cs ; private
+#endif
 
   ! Parameters
   real    :: strat_param_max !< maximum value for the stratification parameter [nondim]

@@ -31,7 +31,11 @@ public calculate_CVMix_shear, CVMix_shear_init, CVMix_shear_is_used, CVMix_shear
 ! vary with the Boussinesq approximation, the Boussinesq variant is given first.
 
 !> Control structure including parameters for CVMix interior shear schemes.
+#ifdef MOM6_UNIT_TEST
+type, public :: CVMix_shear_cs ! The components are exposed only for the unit tests in config_src/drivers/unit_tests.
+#else
 type, public :: CVMix_shear_cs ; private
+#endif
   logical :: use_LMD94                      !< Flags to use the LMD94 scheme
   logical :: use_PP81                       !< Flags to use Pacanowski and Philander (JPO 1981)
   integer :: n_smooth_ri                    !< Number of times to smooth Ri using a 1-2-1 filter
