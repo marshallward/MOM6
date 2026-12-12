@@ -67,6 +67,9 @@ implicit none ; private
 
 public btcalc, bt_mass_source, btstep, barotropic_init, barotropic_end
 public register_barotropic_restarts, set_dtbt, barotropic_get_tav
+#ifdef MOM6_UNIT_TEST
+public :: find_uhbt, find_duhbt_du, uhbt_to_ubt, find_vhbt, find_dvhbt_dv, vhbt_to_vbt
+#endif
 
 ! A note on unit descriptions in comments: MOM6 uses units that can be rescaled for dimensional
 ! consistency testing. These are noted in comments with units like Z, H, L, and T, along with
@@ -111,7 +114,11 @@ integer, parameter :: FLATHER_OBC = 2   !< An integer used to encode a Flather O
 integer, parameter :: GRADIENT_OBC = 4  !< An integer used to encode a gradient OBC point
 
 !> The barotropic stepping control structure
+#ifdef MOM6_UNIT_TEST
+type, public :: barotropic_CS ! The components are exposed only for the unit tests.
+#else
 type, public :: barotropic_CS ; private
+#endif
   real ALLOCABLE_, dimension(NIMEMB_PTR_,NJMEM_,NKMEM_) :: frhatu
           !< The fraction of the total column thickness interpolated to u grid points in each layer [nondim].
   real ALLOCABLE_, dimension(NIMEM_,NJMEMB_PTR_,NKMEM_) :: frhatv
@@ -392,7 +399,11 @@ type, public :: barotropic_CS ; private
 end type barotropic_CS
 
 !> A description of the functional dependence of transport at a u-point
+#ifdef MOM6_UNIT_TEST
+type, public :: local_BT_cont_u_type ! Exposed only for the unit tests.
+#else
 type, private :: local_BT_cont_u_type
+#endif
   real :: FA_u_EE !< The effective open face area for zonal barotropic transport
                   !! drawing from locations far to the east [H L ~> m2 or kg m-1].
   real :: FA_u_E0 !< The effective open face area for zonal barotropic transport
@@ -418,7 +429,11 @@ type, private :: local_BT_cont_u_type
 end type local_BT_cont_u_type
 
 !> A description of the functional dependence of transport at a v-point
+#ifdef MOM6_UNIT_TEST
+type, public :: local_BT_cont_v_type ! Exposed only for the unit tests.
+#else
 type, private :: local_BT_cont_v_type
+#endif
   real :: FA_v_NN !< The effective open face area for meridional barotropic transport
                   !! drawing from locations far to the north [H L ~> m2 or kg m-1].
   real :: FA_v_N0 !< The effective open face area for meridional barotropic transport
