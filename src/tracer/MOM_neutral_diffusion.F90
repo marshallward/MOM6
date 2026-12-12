@@ -44,6 +44,7 @@ public neutral_diffusion_calc_coeffs
 public fv_diff, fvlsq_slope, interface_scalar, interpolate_for_nondim_position
 public find_neutral_surface_positions_continuous, find_neutral_surface_positions_discontinuous
 public mark_unstable_cells, find_neutral_pos_linear, absolute_positions, neutral_surface_flux
+public compute_tapering_coeffs
 #endif
 
 !> The control structure for the MOM_neutral_diffusion module
