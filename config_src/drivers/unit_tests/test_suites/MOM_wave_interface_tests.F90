@@ -17,11 +17,10 @@
 module MOM_wave_interface_tests
 
 use MOM_diag_mediator, only : enable_averaging, disable_averaging
-use MOM_error_handler, only : MOM_error, FATAL
 use MOM_forcing_type, only : mech_forcing
 use MOM_restart, only : MOM_restart_CS, restart_init, restart_end
 use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end
-use MOM_testdrive_utils, only : check, check_real, check_real_array
+use MOM_testdrive_utils, only : check, check_real, check_real_array, nc_check, remove_files
 use MOM_time_manager, only : set_time, set_calendar_type, GREGORIAN
 use MOM_wave_interface, only : wave_parameters_CS, MOM_wave_interface_init, query_wave_properties
 use MOM_wave_interface, only : Update_Surface_Waves, Update_Stokes_Drift, get_Langmuir_Number, Stokes_PGF
@@ -29,7 +28,7 @@ use MOM_wave_interface, only : StokesMixing, CoriolisStokes, Waves_end, get_wave
 use MOM_wave_interface, only : get_StokesSL_LiFoxKemper, Get_SL_Average_Prof, Get_SL_Average_Band, DHH85_mid
 use MOM_wave_interface, only : ust_2_u10_coare3p5, one_minus_exp_x, one_minus_exp
 use netcdf, only : nf90_create, nf90_def_dim, nf90_def_var, nf90_put_att, nf90_enddef, nf90_put_var, nf90_close
-use netcdf, only : nf90_strerror, NF90_CLOBBER, NF90_DOUBLE, NF90_UNLIMITED, NF90_NOERR
+use netcdf, only : NF90_CLOBBER, NF90_DOUBLE, NF90_UNLIMITED
 use testdrive, only : error_type, new_unittest, unittest_type
 
 implicit none ; private
@@ -1471,13 +1470,11 @@ subroutine test_diagnostics(error)
   call test_fixture_end(fx)
 end subroutine test_diagnostics
 
-!> Stop with a message if a netCDF call has failed
-subroutine nc_check(status)
-  integer, intent(in) :: status !< The status that a netCDF call returned
-
-  if (status /= NF90_NOERR) call MOM_error(FATAL, &
-      "MOM_wave_interface_tests: netCDF error: "//trim(nf90_strerror(status)))
-end subroutine nc_check
+!> Delete the files that write_stokes_files writes, which are in the working directory
+subroutine remove_stokes_files()
+  call remove_files([character(len=40) :: "stokes_bands.nc", "bands_wavenumber.nc", "bands_frequency.nc", &
+                     "INPUT/grid_spec.nc", "data_table"])
+end subroutine remove_stokes_files
 
 !> The surface Stokes drift of band b in the data file, in the x or y direction, at the tracer point of global
 !! indices i and j [m s-1].  The point (2,2) has a land value, which is larger than the largest speed.
@@ -1606,6 +1603,7 @@ subroutine test_dataover_wavenumber(error)
       'WAVE_METHOD = "SURFACE_BANDS"', 'SURFBAND_SOURCE = "DATAOVERRIDE"', &
       'SURFBAND_FILENAME = "bands_wavenumber.nc"', 'SURFBAND_OVERRIDE_LAND_SPEED = 10.0' ])
   call set_calendar_type(GREGORIAN)
+  call remove_stokes_files()
   call write_stokes_files(fx)
   allocate(CS)
   call MOM_wave_interface_init(fx%Time, fx%G, fx%GV, fx%US, fx%PF, CS, fx%diag)
@@ -1654,6 +1652,7 @@ subroutine test_dataover_wavenumber(error)
     zt = zt + dz_m(k)
   enddo
   call finish(fx, CS)
+  call remove_stokes_files()
 end subroutine test_dataover_wavenumber
 
 !> Bands given by frequency in the file have the wavenumbers (2 pi f)**2 / g, and with HOMOGENIZE_SURFBANDS the
@@ -1669,6 +1668,7 @@ subroutine test_dataover_freq(error)
       'WAVE_METHOD = "SURFACE_BANDS"', 'SURFBAND_SOURCE = "DATAOVERRIDE"', &
       'SURFBAND_FILENAME = "bands_frequency.nc"', 'HOMOGENIZE_SURFBANDS = True' ])
   call set_calendar_type(GREGORIAN)
+  call remove_stokes_files()
   call write_stokes_files(fx)
   allocate(CS)
   call MOM_wave_interface_init(fx%Time, fx%G, fx%GV, fx%US, fx%PF, CS, fx%diag)
@@ -1700,6 +1700,7 @@ subroutine test_dataover_freq(error)
     enddo ; enddo
   enddo
   call finish(fx, CS)
+  call remove_stokes_files()
 end subroutine test_dataover_freq
 
 end module MOM_wave_interface_tests

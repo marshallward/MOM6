@@ -22,7 +22,7 @@ use MOM_get_input, only : directories
 use MOM_lateral_mixing_coeffs, only : VarMix_CS
 use MOM_open_boundary, only : ocean_OBC_type
 use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end
-use MOM_testdrive_utils, only : check, check_real, check_real_array
+use MOM_testdrive_utils, only : check, check_real, check_real_array, remove_files
 use MOM_time_manager, only : set_time, time_type, set_calendar_type, NOLEAP
 use MOM_variables, only : thermo_var_ptrs, vertvisc_type, accel_diag_ptrs, cont_diag_ptrs
 use MOM_variables, only : ocean_internal_state
@@ -1552,7 +1552,8 @@ subroutine test_fpmix(error)
   call check_real(error, dev_v / maxval(abs(inc_v)), 0.0, thr=1.0e-9, more="v increments from the nonlocal stress")
   call check(error, (inc_u(1) < 0.0) .and. (inc_u(2) < 0.0) .and. (dG(3) == 0.0), .true., &
              more="the increments are nonzero in the two layers in the boundary layer and zero below it")
-  call check_real(error, (ui(i,j,3) - uo(i,j,3)) + (ui(i,j,5) - uo(i,j,5)), 0.0, thr=0.0, &
+  call check_real(error, abs(ui(i,j,3) - uo(i,j,3)) + abs(ui(i,j,4) - uo(i,j,4)) + abs(ui(i,j,5) - uo(i,j,5)), &
+                  0.0, thr=0.0, &
                   more="no increment below the boundary layer")
 
   ! With no stress there are no increments, and with the diagnostics of the post-processing the velocities are the same.
@@ -1666,8 +1667,7 @@ subroutine test_obc(error)
 end subroutine test_obc
 
 !> Test that the accelerations of columns with velocities that exceed the CFL report value are written to files,
-!! and that
-!! the velocities are truncated in the same way as when they are not written
+!! and that the velocities are truncated in the same way as when they are not written
 subroutine test_trunc_file(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
   type(test_fixture_type) :: fx
@@ -1675,11 +1675,14 @@ subroutine test_trunc_file(error)
   real :: up(5), ue(5), vmax, vt
   integer :: ni, nj, i, j, k, n_open
   logical :: exists_u, exists_v
+  integer :: nlines_u, nlines_v ! The number of lines in the files of the truncated columns
   real, parameter :: dt_long = 1000.0
 
+  ! The files are removed first so that a file left by an earlier run cannot be mistaken for new output.
+  call remove_files([character(len=40) :: 'MOM_vert_friction_u_trunc.txt', 'MOM_vert_friction_v_trunc.txt'])
   call set_calendar_type(NOLEAP) ! The report of a truncation gives the date
   call vf_setup(fx, st, "vf_tfile", [ character(len=60) :: 'KV = 1.0e-3', 'CFL_TRUNCATE = 0.5', 'CFL_REPORT = 0.4', &
-                'U_TRUNC_FILE = vf_u_trunc.txt', 'V_TRUNC_FILE = vf_v_trunc.txt' ], &
+                'U_TRUNC_FILE = MOM_vert_friction_u_trunc.txt', 'V_TRUNC_FILE = MOM_vert_friction_v_trunc.txt' ], &
                 accel=.true.)
   ni = fx%G%iec - fx%G%isc + 1 ; nj = fx%G%jec - fx%G%jsc + 1
   vmax = 0.5 * (fx%G%areaT(fx%G%isc,fx%G%jsc) / fx%G%dy_Cu(fx%G%isc,fx%G%jsc)) * fx%US%L_to_m / dt_long
@@ -1700,9 +1703,33 @@ subroutine test_trunc_file(error)
     if (fx%G%mask2dCv(i,j) > 0.5) n_open = n_open + 1
   enddo ; enddo
   call check(error, st%ntrunc, n_open, more="one layer is truncated at each point")
-  inquire(file='vf_u_trunc.txt', exist=exists_u) ; inquire(file='vf_v_trunc.txt', exist=exists_v)
-  call check(error, exists_u .and. exists_v, .true., more="the files of the columns with truncations are written")
   call vf_finish(fx, st)
+  inquire(file='MOM_vert_friction_u_trunc.txt', exist=exists_u)
+  inquire(file='MOM_vert_friction_v_trunc.txt', exist=exists_v)
+  call check(error, exists_u .and. exists_v, .true., more="the files of the columns with truncations are written")
+  nlines_u = count_lines('MOM_vert_friction_u_trunc.txt') ; nlines_v = count_lines('MOM_vert_friction_v_trunc.txt')
+  call check(error, nlines_u > 0, .true., more="the file of the u columns with truncations has contents")
+  call check(error, nlines_v > 0, .true., more="the file of the v columns with truncations has contents")
+  call remove_files([character(len=40) :: 'MOM_vert_friction_u_trunc.txt', 'MOM_vert_friction_v_trunc.txt'])
 end subroutine test_trunc_file
+
+!> Return the number of lines in a file, or 0 if it does not exist.
+function count_lines(filename) result(n)
+  character(len=*), intent(in) :: filename !< The name of the file
+  integer :: n !< The number of lines in the file
+  integer :: unit, ios
+  logical :: exists
+
+  n = 0
+  inquire(file=filename, exist=exists)
+  if (.not.exists) return
+  open(newunit=unit, file=filename, status='old', action='read')
+  do
+    read(unit, '(a)', iostat=ios)
+    if (ios /= 0) exit
+    n = n + 1
+  enddo
+  close(unit)
+end function count_lines
 
 end module MOM_vert_friction_tests

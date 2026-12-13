@@ -1085,6 +1085,8 @@ subroutine test_struct(error)
     enddo ; enddo ; enddo
     call check_real(error, minval(kh_u(fx%G%isc-1:fx%G%iec,fx%G%jsc:fx%G%jec,1)), 100.0, thr=1.0e-9, &
                     more="case "//int_str(ic)//": the surface diffusivity is unscaled")
+    call check_real(error, minval(kh_v(fx%G%isc:fx%G%iec,fx%G%jsc-1:fx%G%jec,1)), 100.0, thr=1.0e-9, &
+                    more="case "//int_str(ic)//": the meridional surface diffusivity is unscaled")
     call finish(fx, st)
   enddo
 end subroutine test_struct
@@ -1225,8 +1227,10 @@ subroutine test_fgnv(error)
   real, allocatable :: uh1(:,:,:) ! The transports of the usual streamfunction [H L2 T-1]
   real :: tot, rough(3) ! The largest net column transport [H L2 T-1] and the roughness of the transports
                          ! of each case, the sum over faces of the squared differences of adjacent layers [H2 L4 T-2]
+  real :: nrm(3) ! The sum over faces and layers of the squared transports of each case [H2 L4 T-2]
   integer :: ic, I1, j, k
 
+  rough(:) = 0.0 ; nrm(:) = 0.0
   do ic=1,4
     select case (ic)
       case (1) ; call setup(fx, st, "gm_fgnv1", std_lines(1.0e3, [character(len=60) :: &
@@ -1243,14 +1247,14 @@ subroutine test_fgnv(error)
     end select
     call run_varmix(fx, st)
     call run_gm(fx, st)
-    tot = 0.0 ; rough(ic-1:ic-1) = 0.0
-    if (ic > 1) rough(ic-1) = 0.0
+    tot = 0.0
     do j=fx%G%jsc,fx%G%jec ; do I1=fx%G%isc-1,fx%G%iec
       tot = max(tot, abs(sum(st%CDp%uhGM(I1,j,:))))
       if (ic > 1) then
         do k=2,fx%GV%ke
           rough(ic-1) = rough(ic-1) + (st%CDp%uhGM(I1,j,k) - st%CDp%uhGM(I1,j,k-1))**2
         enddo
+        nrm(ic-1) = nrm(ic-1) + sum(st%CDp%uhGM(I1,j,:)**2)
       endif
     enddo ; enddo
     call check_real(error, tot, 0.0, thr=1.0e-12*maxval(abs(st%CDp%uhGM)), &
@@ -1264,6 +1268,10 @@ subroutine test_fgnv(error)
     else
       call check(error, maxval(abs(st%CDp%uhGM)) < maxval(abs(uh1)), .true., &
                  more="case "//int_str(ic)//": the filtered transport is weaker")
+      ! The roughness is compared after dividing by the size of the transport, as a filter that only reduced the
+      ! transport would also reduce the roughness.
+      call check(error, rough(ic-1)/nrm(ic-1) < rough(1)/nrm(1), .true., &
+                 more="case "//int_str(ic)//": the filtered transport is smoother in the vertical")
     endif
     call finish(fx, st)
   enddo

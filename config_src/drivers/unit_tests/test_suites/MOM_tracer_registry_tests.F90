@@ -26,7 +26,7 @@ use MOM_diag_mediator, only : diag_grid_storage, enable_averaging, disable_avera
 use MOM_io, only : vardesc, var_desc
 use MOM_restart, only : MOM_restart_CS, restart_init, restart_end, query_initialized, set_initialized
 use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end
-use MOM_testdrive_utils, only : check, check_real, check_real_array
+use MOM_testdrive_utils, only : check, check_real, check_real_array, remove_file
 use MOM_tracer_registry, only : tracer_registry_type, tracer_type, tracer_registry_init, register_tracer
 use MOM_tracer_registry, only : tracer_registry_end, lock_tracer_registry, tracer_name_lookup
 use MOM_tracer_registry, only : register_tracer_diagnostics, preALE_tracer_diagnostics, postALE_tracer_diagnostics
@@ -41,6 +41,8 @@ public :: collect_tests, collect_diag_tests
 
 integer, parameter :: max_lines = 20 !< The most lines of output that are read back
 integer, parameter :: line_len = 200 !< The length of the lines of output that are read back
+character(len=256) :: stderr_name = '' !< The file that the standard error unit was connected to
+                                       !! before the output was captured
 
 contains
 
@@ -74,7 +76,13 @@ end subroutine collect_diag_tests
 !> Send the output of the standard error unit to a file
 subroutine capture_start(filename)
   character(len=*), intent(in) :: filename !< The name of the file that receives the output
+  logical :: named ! True if the unit has a name that it can be reopened by
 
+  stderr_name = ''
+  inquire(unit=error_unit, named=named)
+  if (named) inquire(unit=error_unit, name=stderr_name)
+  close(error_unit)
+  call remove_file(filename)
   open(unit=error_unit, file=filename, status='replace', action='write')
 end subroutine capture_start
 
@@ -86,7 +94,10 @@ subroutine capture_end(filename, lines, n_lines)
   integer :: unit, ios
 
   close(error_unit)
-  open(unit=error_unit, file='/dev/stderr', status='old', action='write')
+  ! The unit is reconnected to the file that it was connected to, and it appends to it so that output that was
+  ! redirected to a log is not overwritten.
+  if (len_trim(stderr_name) == 0) stderr_name = '/dev/stderr'
+  open(unit=error_unit, file=trim(stderr_name), status='old', action='write', position='append')
   lines(:) = '' ; n_lines = 0
   open(newunit=unit, file=filename, status='old', action='read')
   do
@@ -94,7 +105,7 @@ subroutine capture_end(filename, lines, n_lines)
     if (ios /= 0) exit
     n_lines = n_lines + 1
   enddo
-  close(unit)
+  close(unit, status='delete')
 end subroutine capture_end
 
 !> Return the first number that follows a label on a line of output, or a very large number if there is none
@@ -377,16 +388,16 @@ subroutine test_chksum(error)
   character(len=line_len) :: lines(max_lines), first(max_lines) ! Lines of output
   integer :: n_lines, n_first
 
-  call test_fixture_init(fx, "registry_chksum")
+  call test_fixture_init(fx, "MOM_tracer_registry_chksum")
   call alloc_tracer(fx, tr1, 3.0) ; call alloc_tracer(fx, tr2, 7.0)
   tr2(fx%G%isc,fx%G%jsc,2) = 11.0
   call tracer_registry_init(fx%PF, Reg)
   call register_tracer(tr1, Reg, fx%PF, fx%G%HI, fx%GV, name='first', conc_scale=2.0)
   call register_tracer(tr2, Reg, fx%PF, fx%G%HI, fx%GV, name='second')
 
-  call capture_start("registry_chksum_array.out")
+  call capture_start("MOM_tracer_registry_chksum_array.out")
   call MOM_tracer_chksum("array ", Reg%Tr(1:2), 2, fx%G)
-  call capture_end("registry_chksum_array.out", first, n_first)
+  call capture_end("MOM_tracer_registry_chksum_array.out", first, n_first)
   ! Each tracer has a line of statistics and a line with its bitcount checksum.
   call check(error, n_first, 4, more="two lines are written for each tracer")
   call check(error, index(first(1), 'array first') > 0 .and. index(first(2), 'array first') > 0, .true., &
@@ -402,25 +413,25 @@ subroutine test_chksum(error)
                   more="the mean of the second tracer, which has 60 points, one of which is different")
   call check(error, number_after(first(2), 'c=') > 0.0, .true., more="the checksum of the first tracer is not zero")
 
-  call capture_start("registry_chksum_reg.out")
+  call capture_start("MOM_tracer_registry_chksum_reg.out")
   call MOM_tracer_chksum("array ", Reg, fx%G)
-  call capture_end("registry_chksum_reg.out", lines, n_lines)
+  call capture_end("MOM_tracer_registry_chksum_reg.out", lines, n_lines)
   call check(error, n_lines, n_first, more="the registry has the same number of lines as the array")
   call check(error, all(lines(1:4) == first(1:4)), .true., more="the registry has the same checksums as the array")
 
   tr1(fx%G%isc+1,fx%G%jsc+1,3) = 3.5
-  call capture_start("registry_chksum_changed.out")
+  call capture_start("MOM_tracer_registry_chksum_changed.out")
   call MOM_tracer_chksum("array ", Reg, fx%G)
-  call capture_end("registry_chksum_changed.out", lines, n_lines)
+  call capture_end("MOM_tracer_registry_chksum_changed.out", lines, n_lines)
   call check(error, lines(2) /= first(2), .true., more="a change in the first tracer changes its checksum")
   call check(error, lines(4) == first(4) .and. lines(3) == first(3), .true., more="the second tracer is not affected")
   call check_real(error, number_after(lines(1), 'max='), 7.0, thr=1.0e-12, more="the maximum of the changed tracer")
 
   ! A registry that does not exist has no tracers to write.
   call tracer_registry_end(Reg)
-  call capture_start("registry_chksum_none.out")
+  call capture_start("MOM_tracer_registry_chksum_none.out")
   call MOM_tracer_chksum("array ", Reg, fx%G)
-  call capture_end("registry_chksum_none.out", lines, n_lines)
+  call capture_end("MOM_tracer_registry_chksum_none.out", lines, n_lines)
   call check(error, n_lines, 0, more="a registry that does not exist writes nothing")
   call test_fixture_end(fx)
 end subroutine test_chksum
@@ -437,7 +448,7 @@ subroutine test_chkinv(error)
   real :: cell_area, col_depth ! The area of a cell [m2] and the thickness of a column [m or kg m-2]
   integer :: n_lines, n_first
 
-  call test_fixture_init(fx, "registry_chkinv")
+  call test_fixture_init(fx, "MOM_tracer_registry_chkinv")
   call alloc_tracer(fx, tr1, 3.0) ; call alloc_tracer(fx, tr2, 7.0)
   allocate(h(fx%G%isd:fx%G%ied, fx%G%jsd:fx%G%jed, fx%GV%ke), source=100.0*fx%GV%m_to_H)
   call tracer_registry_init(fx%PF, Reg)
@@ -446,9 +457,9 @@ subroutine test_chkinv(error)
   cell_area = fx%G%areaT(fx%G%isc,fx%G%jsc) * fx%US%L_to_m**2
   col_depth = 500.0 * (fx%GV%m_to_H * fx%GV%H_to_MKS)
 
-  call capture_start("registry_chkinv_array.out")
+  call capture_start("MOM_tracer_registry_chkinv_array.out")
   call MOM_tracer_chkinv("inv", fx%G, fx%GV, h, Reg%Tr(1:2), 2)
-  call capture_end("registry_chkinv_array.out", first, n_first)
+  call capture_end("MOM_tracer_registry_chkinv_array.out", first, n_first)
   call check(error, n_first, 2, more="an inventory is written for each tracer")
   call check_real(error, number_after(first(1), 'first'), 2.0 * 3.0 * col_depth * cell_area * 12.0, thr=1.0e-12, &
                   rel=.true., more="inventory of the first tracer, in its scaled units")
@@ -457,25 +468,25 @@ subroutine test_chkinv(error)
   call check(error, index(first(1), 'inv') > 0, .true., more="the label is on the line")
   ! The name is truncated to five characters in the inventory lines.
 
-  call capture_start("registry_chkinv_reg.out")
+  call capture_start("MOM_tracer_registry_chkinv_reg.out")
   call MOM_tracer_chkinv("inv", fx%G, fx%GV, h, Reg)
-  call capture_end("registry_chkinv_reg.out", lines, n_lines)
+  call capture_end("MOM_tracer_registry_chkinv_reg.out", lines, n_lines)
   call check(error, n_lines, 2, more="an inventory is written for each tracer of the registry")
   call check(error, all(lines(1:2) == first(1:2)), .true., more="the registry has the same inventories as the array")
 
   ! Land is not counted
   fx%G%mask2dT(fx%G%isc,fx%G%jsc) = 0.0
-  call capture_start("registry_chkinv_land.out")
+  call capture_start("MOM_tracer_registry_chkinv_land.out")
   call MOM_tracer_chkinv("inv", fx%G, fx%GV, h, Reg)
-  call capture_end("registry_chkinv_land.out", lines, n_lines)
+  call capture_end("MOM_tracer_registry_chkinv_land.out", lines, n_lines)
   fx%G%mask2dT(fx%G%isc,fx%G%jsc) = 1.0
   call check_real(error, number_after(lines(2), 'secon'), 7.0 * col_depth * cell_area * 11.0, thr=1.0e-12, &
                   rel=.true., more="the inventory does not count a land point")
 
   call tracer_registry_end(Reg)
-  call capture_start("registry_chkinv_none.out")
+  call capture_start("MOM_tracer_registry_chkinv_none.out")
   call MOM_tracer_chkinv("inv", fx%G, fx%GV, h, Reg)
-  call capture_end("registry_chkinv_none.out", lines, n_lines)
+  call capture_end("MOM_tracer_registry_chkinv_none.out", lines, n_lines)
   call check(error, n_lines, 0, more="a registry that does not exist has no inventory")
   call test_fixture_end(fx)
 end subroutine test_chkinv

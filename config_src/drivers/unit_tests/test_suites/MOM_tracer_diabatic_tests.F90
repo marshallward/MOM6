@@ -801,8 +801,9 @@ subroutine test_update_h(error)
 end subroutine test_update_h
 
 !> Evaporation of more water than there is in a column cannot be supplied, so the tracer that is to leave with it
-!! is left over and is reported as a grounding.  Thicknesses stay non-negative and every column grounds (12 columns
-!! is more than the five that are reported individually).
+!! is left over and is reported as a grounding in a message, which is not checked here, as the amount that is
+!! left over is not returned.  Thicknesses stay non-negative, the tracer stays finite, and every column grounds
+!! (12 columns is more than the five that are reported individually).
 subroutine test_grounding(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
   type(test_fixture_type), target :: fx
@@ -818,6 +819,7 @@ subroutine test_grounding(error)
   do j=fx%G%jsc,fx%G%jec ; do i=fx%G%isc,fx%G%iec
     call check(error, minval(h(i-i0,j-j0,:)) >= 0.0, more="no layer has a negative thickness")
     call check(error, sum(h(i-i0,j-j0,:)) * fx%GV%H_to_MKS < 1.0e-9, more="the whole column is evaporated")
+    call check(error, all(abs(tr(i-i0,j-j0,:)) < huge(1.0)), more="the tracer of the grounded column is finite")
   enddo ; enddo
   call test_fixture_end(fx)
 end subroutine test_grounding

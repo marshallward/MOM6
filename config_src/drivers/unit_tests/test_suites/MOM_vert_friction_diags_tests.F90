@@ -112,7 +112,9 @@ subroutine test_vf_diags(error)
   call check_real(error, maxval(abs(st%u - u1)) + maxval(abs(st%v - v1)), 0.0, thr=0.0, &
                   more="the velocities are the same without the diagnostics")
 
-  ! The nonlocal stress with its diagnostics, which does not affect the velocities when the stress is zero.
+  ! The nonlocal stress with its diagnostics, which changes the velocities as the wind stress is nonzero.  The
+  ! values of the increments are checked against their analytic profile in test_fpmix, so only the change is checked
+  ! here, in the diagnostics run.
   allocate(hbl(fx%G%isd:fx%G%ied,fx%G%jsd:fx%G%jed), source=350.0*fx%GV%m_to_H)
   allocate(st%forces%omega_w2x(fx%G%isd:fx%G%ied,fx%G%jsd:fx%G%jed), source=0.3)
   allocate(Waves)

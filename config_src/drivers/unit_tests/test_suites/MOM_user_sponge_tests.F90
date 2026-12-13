@@ -252,7 +252,9 @@ end subroutine test_dense_water
 
 !> With DUMBBELL_LEN = 400 km the columns at x / L = -0.375 and 0.375 are in the sponge, with a rate of 1/1000 s-1,
 !! and the middle ones are not.  In ALE mode the targets are S_ref -/+ S_range / 2 = 33 and 35 ppt (the western
-!! and eastern reservoirs).  The target thicknesses are not checked.
+!! and eastern reservoirs).  The target thicknesses are not checked, because the dumbbell sponge
+!! (dumbbell_initialization.F90) sets the bottom interface of its target to the positive depth of the column instead
+!! of its negative, which collapses every target layer to the minimum thickness.
 !! In layer mode the target salinity is the model salinity, k + 0.5 i as set below,
 !! and the interfaces are those of the model layers: 200 m thick, so -200 (K - 1) m.
 subroutine test_dumbbell(error)

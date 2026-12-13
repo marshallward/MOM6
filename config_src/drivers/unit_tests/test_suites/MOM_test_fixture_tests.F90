@@ -72,7 +72,9 @@ subroutine test_rescaling(error)
   call test_fixture_init(fx, "rescaling")
   call check_real(error, fx%G%bathyT(fx%G%isc,fx%G%jsc) * fx%US%Z_to_m, 1000.0, more="depth [m]")
   call check_real(error, fx%G%areaT(fx%G%isc,fx%G%jsc) * fx%US%L_to_m**2, 1.0e10, more="cell area [m2]")
-  call check_real(error, fx%GV%H_to_m * fx%GV%m_to_H, 1.0, more="thickness unit round trip")
+  if (fx%GV%Boussinesq) &
+    call check_real(error, fx%GV%H_to_Z * fx%US%Z_to_m, fx%GV%H_to_m, rel=.true., &
+                    more="thickness units are consistent with the depth units")
   call test_fixture_end(fx)
 end subroutine test_rescaling
 

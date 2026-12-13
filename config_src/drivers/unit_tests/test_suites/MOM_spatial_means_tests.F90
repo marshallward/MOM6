@@ -323,8 +323,9 @@ subroutine test_ij_means(error)
   call check_real(error, jm(isc+1), ref_j(2), rel=.true., thr=rel, more="j-mean with unscale and tmp_scale")
 
   ! The unmasked j-mean is not compared with the plain average of the column.  It returns twice the average, because
-  ! the column sums are accumulated twice in global_j_mean (see the report on this test).  Only its linearity in the
-  ! field and the scale factor are checked here.
+  ! the column sums are accumulated twice in global_j_mean in the case with no mask, which is a production bug in
+  ! src/diagnostics/MOM_spatial_means.F90.  Only its linearity in the field and the scale factor are checked here,
+  ! so that this check does not change when that is fixed.
   jm(:) = -99.0
   call global_j_mean(T, jm, fx%G, scale=fx%US%C_to_degC)
   jm2(:) = -99.0

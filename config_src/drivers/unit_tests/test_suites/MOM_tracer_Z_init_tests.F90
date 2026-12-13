@@ -276,6 +276,7 @@ subroutine test_init_edges_partial(error)
   ! layer value is (50*1 + 150*(5/3)) / 200 = 1.5.
   expect1 = 1.5
   call check_real(error, tr(fx%G%isc,fx%G%jsc,1), expect1, thr=1.0e-10, more="layer that is partly above the data")
+  call check_real(error, tr(fx%G%isc,fx%G%jsc,2), 8.0, thr=1.0e-10, more="layer that extends below the data")
   ! The cells end at 350 m, so the layers that start below 400 m take the value of the last cell.
   do k=3,5
     call check_real(error, tr(fx%G%isc,fx%G%jsc,k), 9.0, thr=1.0e-10, more="layer below the data takes the last value")

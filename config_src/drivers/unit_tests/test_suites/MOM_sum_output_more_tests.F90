@@ -17,7 +17,7 @@ use MOM_diag_mediator_tests, only : read_var
 use MOM_sum_output, only : sum_output_CS, MOM_sum_output_init, MOM_sum_output_end, write_energy, accumulate_net_input
 use MOM_sum_output_tests, only : f_h, f_u, f_v, f_g, f_T, f_S, chk, check_var_n, Cp_m, Rho0_m
 use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end
-use MOM_testdrive_utils, only : check, check_real, fail
+use MOM_testdrive_utils, only : check, check_real, check_real_array, fail, remove_file
 use MOM_time_manager, only : set_time, set_calendar_type, get_calendar_type, NOLEAP
 use MOM_tracer_flow_control, only : tracer_flow_control_CS
 use MOM_variables, only : thermo_var_ptrs, surface
@@ -70,18 +70,6 @@ subroutine set_bathy(fx, mode)
     fx%G%bathyT(i,j) = (depth_m(fx, i, j, mode) * fx%US%m_to_Z) - fx%G%Z_ref
   enddo ; enddo
 end subroutine set_bathy
-
-!> Delete a file if it exists
-subroutine remove_file(name)
-  character(len=*), intent(in) :: name !< The name of the file
-  logical :: here ! True if the file exists
-  integer :: u ! The unit of the file
-
-  inquire(file=name, exist=here)
-  if (here) then
-    open(newunit=u, file=name, status='old') ; close(u, status='delete')
-  endif
-end subroutine remove_file
 
 !> Set up a fixture, its state and a module in internal units, for a bathymetry that is set first
 subroutine prep(fx, name, params, h, u, v, CS, tfc, ntrunc, bathy_mode, start_time)
@@ -145,7 +133,10 @@ subroutine chk_t(error, ncid, tag, name, w)
   endif
   call check(error, n, size(w), more=trim(tag)//": number of values of "//trim(name))
   if (n /= size(w)) return
-  call check(error, count(abs(values - w) > 1.0e-6*maxval(abs(w))), 0, &
+  ! The tolerance is relative to the largest expected value, as the budgets are differences of terms of
+  ! similar size, and it is 1e-6 because the depth of the fluid (H0) is found from a list of depths with a
+  ! resolution of about 1e-7 of the depth.
+  call check_real_array(error, values, w, thr=1.0e-6*maxval(abs(w)), &
              more=trim(tag)//": every value of "//trim(name)//" is as expected")
 end subroutine chk_t
 
@@ -249,7 +240,7 @@ subroutine run_and_check(error, name, params, mode, tag, bathy_for_run, extra_ch
   do k=1,nz ; do j=fx%G%jsd,fx%G%jed ; do i=fx%G%isd,fx%G%ied
     Tt(i,j,k) = f_T(i,j,k) * fx%US%degC_to_C ; St(i,j,k) = f_S(i,j,k) * fx%US%ppt_to_S
   enddo ; enddo ; enddo
-  tv%T => Tt ; tv%S => St ; tv%C_p = Cp_m * fx%US%J_kg_to_Q * fx%US%degC_to_C
+  tv%T => Tt ; tv%S => St ; tv%C_p = Cp_m * fx%US%J_kg_to_Q * fx%US%C_to_degC
   allocate(gp0, source=fx%GV%g_prime) ; allocate(gp(nz+1))
   do k=1,nz+1 ; gp(k) = 0.1 / real(k*k) ; enddo
   fx%GV%g_prime(:) = gp(:) * (fx%US%m_to_L**2 / fx%US%m_to_Z) / fx%US%s_to_T**2
@@ -569,7 +560,7 @@ subroutine test_extra_inputs(error)
   call prep(fx, "stats_extra", [character(len=60) :: 'WRITE_TRACER_MIN_MAX = True'], h, u, v, CS, tfc, ntrunc, 0, 0)
   nz = fx%GV%ke
   allocate(Tt, St, mold=h) ; Tt(:,:,:) = 0.0 ; St(:,:,:) = 0.0
-  tv%T => Tt ; tv%S => St ; tv%C_p = Cp_m * fx%US%J_kg_to_Q * fx%US%degC_to_C
+  tv%T => Tt ; tv%S => St ; tv%C_p = Cp_m * fx%US%J_kg_to_Q * fx%US%C_to_degC
   allocate(tpe(fx%G%isd:fx%G%ied,fx%G%jsd:fx%G%jed), ih(fx%G%isd:fx%G%ied,fx%G%jsd:fx%G%jed))
   allocate(sfc%SST(fx%G%isd:fx%G%ied,fx%G%jsd:fx%G%jed)) ; sfc%SST(:,:) = 0.0
   allocate(fl%seaice_melt, fl%seaice_melt_heat, fl%salt_flux, fl%heat_content_evap, fl%heat_content_lprec, &

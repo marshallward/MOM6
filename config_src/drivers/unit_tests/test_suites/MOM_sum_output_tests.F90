@@ -17,7 +17,7 @@ use MOM_diag_mediator_tests, only : read_var
 use MOM_grid, only : ocean_grid_type
 use MOM_sum_output, only : sum_output_CS, MOM_sum_output_init, MOM_sum_output_end, write_energy, accumulate_net_input
 use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end
-use MOM_testdrive_utils, only : check, fail
+use MOM_testdrive_utils, only : check, check_real_array, fail
 use MOM_time_manager, only : time_type, set_time, operator(+)
 use MOM_tracer_flow_control, only : tracer_flow_control_CS
 use MOM_variables, only : thermo_var_ptrs, surface
@@ -112,7 +112,10 @@ subroutine chk(error, ncid, name, w)
   endif
   call check(error, n, size(w), more="number of values of "//trim(name)//" in the stats file")
   if (n /= size(w)) return
-  call check(error, count(abs(values - w) > 1.0e-6*maxval(abs(w))), 0, &
+  ! The tolerance is relative to the largest expected value, as the budgets are differences of terms of
+  ! similar size, and it is 1e-6 because the depth of the fluid (H0) is found from a list of depths with a
+  ! resolution of about 1e-7 of the depth.
+  call check_real_array(error, values, w, thr=1.0e-6*maxval(abs(w)), &
              more="every value of "//trim(name)//" in the stats file is as expected")
 end subroutine chk
 
@@ -186,7 +189,7 @@ subroutine test_totals(error)
     T3(i,j,k) = f_T(i,j,k) ; S3(i,j,k) = f_S(i,j,k)
   enddo ; enddo ; enddo
   Tt(:,:,:) = T3(:,:,:) * fx%US%degC_to_C ; St(:,:,:) = S3(:,:,:) * fx%US%ppt_to_S
-  tv%T => Tt ; tv%S => St ; tv%C_p = Cp_m * fx%US%J_kg_to_Q * fx%US%degC_to_C
+  tv%T => Tt ; tv%S => St ; tv%C_p = Cp_m * fx%US%J_kg_to_Q * fx%US%C_to_degC
   call check(error, fx%GV%Boussinesq, .true., more="the grid is Boussinesq")
   ! The reduced gravities of the interfaces [m s-2] are put in the vertical grid and restored at the end
   allocate(gp0, source=fx%GV%g_prime) ; allocate(gp(nz+1))
@@ -293,7 +296,7 @@ subroutine test_budgets(error)
   do k=1,nz ; do j=fx%G%jsd,fx%G%jed ; do i=fx%G%isd,fx%G%ied
     Tt(i,j,k) = f_T(i,j,k) * fx%US%degC_to_C ; St(i,j,k) = f_S(i,j,k) * fx%US%ppt_to_S
   enddo ; enddo ; enddo
-  tv%T => Tt ; tv%S => St ; tv%C_p = Cp_m * fx%US%J_kg_to_Q * fx%US%degC_to_C
+  tv%T => Tt ; tv%S => St ; tv%C_p = Cp_m * fx%US%J_kg_to_Q * fx%US%C_to_degC
   allocate(frz(fx%G%isd:fx%G%ied,fx%G%jsd:fx%G%jed))
   tv%frazil => frz
   allocate(sfc%SST(fx%G%isd:fx%G%ied,fx%G%jsd:fx%G%jed))

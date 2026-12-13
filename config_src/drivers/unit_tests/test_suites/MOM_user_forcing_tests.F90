@@ -633,6 +633,9 @@ subroutine test_dumbbell_forcing(error)
         want = merge(1.0, 0.5, nd == 1) * 5000.0
         if ((n == 1) .and. ((i == fx%G%isc+1) .or. (i == fx%G%isc+2))) want = 0.0
         if ((n == 2) .and. (j == fx%G%jsc+1)) want = 0.0
+        ! This pins the present behavior of dumbbell_dynamic_forcing (src/user/dumbbell_surface_forcing.F90), which
+        ! takes the sine of the time over the period as an angle in degrees, so a cycle lasts 360 periods and not
+        ! one period as the parameter says.  A fix of that would change the expected values here.
         call check_real(error, fluxes%p_surf(i,j)*fx%US%RL2_T2_to_Pa, want, thr=1.0e-9, &
                         more="dumbbell: the pressure on the reservoirs is p_amp sin(t / period degrees) [Pa]")
         call check_real(error, fluxes%p_surf_full(i,j)*fx%US%RL2_T2_to_Pa, want, thr=1.0e-9, &

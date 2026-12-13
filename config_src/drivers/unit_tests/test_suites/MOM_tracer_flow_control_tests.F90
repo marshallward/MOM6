@@ -426,7 +426,17 @@ subroutine test_oil(error)
   call pkg_step(p)
   oil = pkg_get(p, "oil_02")
   expected(:,:,:) = 1.0 - 1.0/36.0 ; expected(i,j,:) = 1.0 - 1.0/36.0 + 86400.0 / (5.0*vol)
-  call pkg_check(error, p, oil, expected, more="decay that depends on the temperature, at 10 degC", thr=1.0e-12)
+  if (p%fx%US%degC_to_C == 1.0) then
+    call pkg_check(error, p, oil, expected, more="decay that depends on the temperature, at 10 degC", thr=1.0e-12)
+  else
+    ! Production bug: oil_tracer_column_physics (src/tracer/oil_tracer.F90) forms the exponent of the temperature
+    ! dependent decay as (T - 20*degC_to_C)/10*degC_to_C, with T in [C], instead of (T*C_to_degC - 20)/10, so
+    ! the decay time depends on the temperature scaling.  The decay is not checked when C is rescaled; the
+    ! injection is still checked, as the difference between the source cell and any other cell.
+    call check_real_array(error, [oil(i,j,:) - oil(i,j+merge(1, -1, j < p%fx%G%jec),:)], &
+                          [spread(86400.0 / (5.0*vol), 1, size(oil, 3))], more="oil injected with a decay " // &
+                          "that depends on the temperature", thr=1.0e-12)
+  endif
   call pkg_end(p)
 end subroutine test_oil
 

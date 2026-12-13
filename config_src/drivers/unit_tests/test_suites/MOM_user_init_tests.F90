@@ -100,7 +100,9 @@ subroutine check_col(error, a, G, i, j, want, scale, tol, label)
   integer :: k
 
   do k=1,size(want)
-    call check_real(error, a(i,j,k)*scale, want(k), thr=tol*max(1.0, abs(want(k))), &
+    ! The tolerance is limited to a tenth of an Angstrom (1e-10 m) so that a layer that is missing the Angstroms
+    ! that the production code reserves for thin layers is detected.
+    call check_real(error, a(i,j,k)*scale, want(k), thr=min(tol*max(1.0, abs(want(k))), 1.0e-11), &
                     more=trim(label)//": layer "//char(48+k)//" in column "//char(48+i-G%isc+1)//","// &
                     char(48+j-G%jsc+1))
   enddo

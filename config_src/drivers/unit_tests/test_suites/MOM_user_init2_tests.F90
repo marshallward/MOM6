@@ -509,10 +509,12 @@ subroutine test_lock_exchange(error)
   call check(error, untouched(h, fx%G, fx%GV%ke), more="lock exchange: just_read leaves the thicknesses alone")
   call lock_exchange_initialize_thickness(h, fx%G, fx%GV, fx%US, fx%PF, .false.)
   do j=fx%G%jsc,fx%G%jec
+    ! The tolerance is 5e-14 of the thickness (at most 3e-11 m), below an Angstrom, so that a missing Angstrom
+    ! is detected.
     ! West: the interfaces are 50 m above the middle, at -450 m, with the three upper-middle interfaces at that depth
-    call check_col(error, h, fx%G, fx%G%isc, j, [450.0 - 3.0*ang, ang, ang, ang, 550.0], fx%US%Z_to_m, 1.0e-12, &
+    call check_col(error, h, fx%G, fx%G%isc, j, [450.0 - 3.0*ang, ang, ang, ang, 550.0], fx%US%Z_to_m, 5.0e-14, &
                    "lock exchange west")
-    call check_col(error, h, fx%G, fx%G%iec, j, [550.0 - 3.0*ang, ang, ang, ang, 450.0], fx%US%Z_to_m, 1.0e-12, &
+    call check_col(error, h, fx%G, fx%G%iec, j, [550.0 - 3.0*ang, ang, ang, ang, 450.0], fx%US%Z_to_m, 5.0e-14, &
                    "lock exchange east")
   enddo
   call test_fixture_end(fx)

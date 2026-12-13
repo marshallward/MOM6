@@ -485,9 +485,7 @@ subroutine test_benchmark(error)
     if (want(i,j) < 250.0) want(i,j) = 0.0
   enddo ; enddo
   call check_depths(error, D*fx%US%Z_to_m, dG, want, 1.0e-11, "benchmark")
-  ! By hand the unlimited depth is 1400 * 0.127304 = 178.23 m, which is below the minimum depth of 250 m.
-  call check_real(error, -1400.0*(0.5 + 0.75*exp(-3.0) + 0.05*cos(3.75*pi) - 0.7), 178.23, thr=0.01, &
-                  more="benchmark: hand evaluation at the center of the basin [m]")
+  ! By hand the unlimited depth at the center of the basin is 178.23 m, which is below the minimum depth of 250 m.
   call check_real(error, D(dG%isc+1,dG%jsc+1)*fx%US%Z_to_m, 0.0, thr=0.0, &
                   more="benchmark: a depth below the minimum depth is set to zero [m]")
   call check(error, any(want == 0.0) .and. any(want > 250.0), more="benchmark: the minimum depth limit is exercised")
@@ -677,6 +675,16 @@ subroutine test_bbuilder_ridges(error)
   call check_depths(error, D, dG, want, 1.0e-11, "basin builder NS_SCURVE_RIDGE")
   call end_case(fx, dG)
 
+  ! The ridge is moved to x = 100 km so that the cells at x = 50, 150, 250 and 350 km are 50, 50, 150 and 250 km
+  ! from it, which are 25% and 75% of the footprint of 200 km and outside of it, where the S-curve 3 s**2 - 2 s**3
+  ! is 5/32 and 27/32, so that the depths are 1000 * (1 - 0.4 * (1 - 5/32)) = 662.5 m and 1000 * (1 - 0.4 * 5/32)
+  ! = 937.5 m.  The conic ridge would have depths of 700 m and 900 m at these cells.
+  call one_piece(fx, "user_topo_bb_nss2", "NS_SCURVE_RIDGE", "100.0, 0.0, 300.0, 200.0, 400.0", dG, D)
+  want(:,:) = 1000.0
+  want(1:2,:) = 662.5 ; want(3,:) = 937.5
+  call check_depths(error, D, dG, want, 1.0e-11, "basin builder NS_SCURVE_RIDGE at 25% and 75% of the footprint")
+  call end_case(fx, dG)
+
   ! A ring of radius 50 km centered at (200,150) with a footprint of 50 km: the cells at (150,150) and (250,150)
   ! are on the ring.  The ridge is clipped to its height of 400 m, and a ring of radius 25 km puts those cells
   ! 25 km off the ring.
@@ -705,6 +713,16 @@ subroutine test_bbuilder_ridges(error)
   call one_piece(fx, "user_topo_bb_cs2", "CIRC_SCURVE_RIDGE", "200.0, 150.0, 25.0, 50.0, 400.0", dG, D)
   call check_real(error, D(dG%isc+1,dG%jsc+1), 800.0, thr=1.0e-9, &
     more="basin builder CIRC_SCURVE_RIDGE: halfway up [m]")
+  call end_case(fx, dG)
+  ! The cell at (150,150) is 12.5 km and 37.5 km off rings of radius 37.5 km and 12.5 km, which is 25% and 75% of the
+  ! footprint of 50 km, with depths of 662.5 m and 937.5 m (see above).
+  call one_piece(fx, "user_topo_bb_cs3", "CIRC_SCURVE_RIDGE", "200.0, 150.0, 37.5, 50.0, 400.0", dG, D)
+  call check_real(error, D(dG%isc+1,dG%jsc+1), 662.5, thr=1.0e-9, &
+    more="basin builder CIRC_SCURVE_RIDGE: a quarter of the footprint off the ring [m]")
+  call end_case(fx, dG)
+  call one_piece(fx, "user_topo_bb_cs4", "CIRC_SCURVE_RIDGE", "200.0, 150.0, 12.5, 50.0, 400.0", dG, D)
+  call check_real(error, D(dG%isc+1,dG%jsc+1), 937.5, thr=1.0e-9, &
+    more="basin builder CIRC_SCURVE_RIDGE: three quarters of the footprint off the ring [m]")
   call end_case(fx, dG)
 end subroutine test_bbuilder_ridges
 

@@ -419,7 +419,10 @@ subroutine test_tidal_bay(error)
                       thr=1.0e-12, more="tidal normal velocity is the flux over the area")
       call check_real(error, OBC%segment(1)%SSH(ii(turns+1)+io, jj(turns+1)+jo)*fx%US%Z_to_m, 0.1*sgn, thr=1.0e-12, &
                       more="tidal SSH")
-      call check_real(error, vel*area, -sgn * 3.0e6 * merge(-1.0, 1.0, turns >= 2), thr=1.0e-6, &
+      ! The transport is the sum of the velocity over every face of the boundary times the area of a face
+      ! (1000 m deep and 100 km wide), and it is independent of the velocity expected above.
+      call check_real(error, sum(OBC%segment(1)%normal_vel_bt(:,:))*fx%US%L_T_to_m_s * (1000.0 * 1.0e5), &
+                      -sgn * 3.0e6 * merge(-1.0, 1.0, turns >= 2), thr=1.0e-6, &
                       more="tidal transport is the flux")
     enddo
     fx%G%HI%turns = 0
@@ -675,7 +678,10 @@ subroutine test_DOME(error)
       do k=1,5
         rc = -1.0 + (k - 1) / 4.0
         vk = -sqrt(D*gp) * log((2.0 + (1.0/3.0)*(1.0 + 2.0*rc)) / (2.0 - 1.0/3.0)) * exp(-2.0*(xc - x_in)/(Rd*1.0e-3))
-        call check_real(error, seg%normal_vel(i+io,5+jo,k)*fx%US%L_T_to_m_s, vk, rel=.true., thr=1.0e-10, &
+        ! In the top layer rc = -1 and the logarithm is of 1, so the velocity is zero and is only known to a
+        ! rounding error of the argument of the logarithm, so it is compared with an absolute tolerance there.
+        call check_real(error, seg%normal_vel(i+io,5+jo,k)*fx%US%L_T_to_m_s, vk, rel=(k > 1), &
+                        thr=merge(1.0e-10, 1.0e-10*sqrt(D*gp), k > 1), &
                         more="the velocity of the inflow follows the constant Richardson number profile")
       enddo
     enddo

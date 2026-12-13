@@ -19,7 +19,7 @@ module MOM_stochastics_tests
 use MOM_diag_mediator, only : enable_averaging, disable_averaging
 use MOM_stochastics, only : stochastics_init, update_stochastics, apply_skeb, stochastic_CS
 use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end
-use MOM_testdrive_utils, only : check, check_real
+use MOM_testdrive_utils, only : check, check_real, to_string
 use MOM_variables, only : thermo_var_ptrs
 use testdrive, only : error_type, new_unittest, unittest_type
 
@@ -257,8 +257,8 @@ subroutine test_skeb_zero(error)
   call test_fixture_end(fx)
 end subroutine test_skeb_zero
 
-!> The tapers of SKEB are set up when the diagnostics that need them are requested, and are zero on land, one
-!! away from the edges, and the same under the reflection of the grid.  The diagnostics are posted by apply_skeb.
+!> The tapers of SKEB are set up when the diagnostics that need them are requested, and are zero on land
+!! and the same under the reflection of the grid.  The diagnostics are posted by apply_skeb.
 subroutine test_diags(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
   type(test_fixture_type) :: fx ! The test fixture
@@ -273,14 +273,24 @@ subroutine test_diags(error)
   associate (G => fx%G, GV => fx%GV, US => fx%US)
     dt = dt_s * US%s_to_T
     call stochastics_init(dt, G, GV, US, CS, fx%PF, fx%diag, fx%Time)
+    call check(error, CS%id_skeb_taperu > 0, .true., more="the diagnostic of the u taper is registered")
+    call check(error, CS%id_skeb_taperv > 0, .true., more="the diagnostic of the v taper is registered")
+    call check(error, CS%id_skeb_wts > 0, .true., more="the diagnostic of the SKEB pattern is registered")
+    call check(error, CS%id_skebu > 0, .true., more="the diagnostic of the u increment is registered")
+    call check(error, CS%id_skebv > 0, .true., more="the diagnostic of the v increment is registered")
+    call check(error, CS%id_psi > 0, .true., more="the diagnostic of the SPPT pattern is registered")
     call check(error, allocated(CS%taperCu) .and. allocated(CS%taperCv), more="the tapers are set up")
     if (allocated(CS%taperCu)) then
       call check(error, minval(CS%taperCu(G%isc:G%iec,G%jsc:G%jec)) >= 0.0 .and. &
                         maxval(CS%taperCu(G%isc:G%iec,G%jsc:G%jec)) <= 1.0, more="the u taper is between 0 and 1")
       do j=G%jsc,G%jec
         call check_real(error, maxval(abs(CS%taperCu(G%iscB:G%iecB,j) - CS%taperCu(G%iecB:G%iscB:-1,j))), 0.0, &
-                        thr=1.0e-12, more="the u taper is symmetric under reflection in x, row "//char(48+j-G%jsc+1))
+                        thr=1.0e-12, more="the u taper is symmetric under reflection in x, row "//to_string(j-G%jsc+1))
       enddo
+      ! The taper is made from the mask and is smoothed and reduced near land, so it is zero where the mask is
+      ! zero and no more than the mask elsewhere.
+      call check(error, all((CS%taperCu(G%iscB:G%iecB,G%jsc:G%jec) == 0.0) .or. &
+                            (G%mask2dCu(G%iscB:G%iecB,G%jsc:G%jec) > 0.0)), .true., more="the u taper is zero on land")
     endif
     ! Use the full SKEB with the pattern that the stub cannot give, to post its diagnostics
     allocate(CS%skeb_diss(G%isd:G%ied,G%jsd:G%jed,GV%ke), source=1.0)

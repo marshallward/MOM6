@@ -169,6 +169,12 @@ subroutine test_lookup(error)
              'FILTER_M2_ALPHA = 0.3', 'FILTER_K1_ALPHA = 0.4'], 2)
   call check_real_array(error, CS%filter_omega * fx%US%s_to_T, [tidal_frequency("M2"), tidal_frequency("K1")], &
                         thr=1.0e-12 * tidal_frequency("M2"), more="looked-up frequencies [rad s-1]")
+  ! The frequencies are also compared with the published periods of the M2 and K1 tides, 12.4206012 h and
+  ! 23.9344697 h (the sidereal day), which are independent of tidal_frequency, whose constants are
+  ! tabulated to about 7 digits.
+  call check_real_array(error, CS%filter_omega * fx%US%s_to_T, [1.40518903e-4, 7.29211582e-5], &
+                        thr=1.0e-6 * 1.40518903e-4, &
+                        more="looked-up frequencies against the periods of M2 and K1 [rad s-1]")
   call restart_end(restart_CS)
   call test_fixture_end(fx)
 end subroutine test_lookup
