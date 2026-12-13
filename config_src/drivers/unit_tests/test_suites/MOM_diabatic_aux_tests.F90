@@ -44,8 +44,11 @@ character(len=60), parameter :: eos_lines(8) = [ character(len=60) :: 'EQN_OF_ST
     'DTFREEZE_DS = -0.054', 'DTFREEZE_DP = 0.0', 'TFREEZE_S0_P0 = 0.0'] !< The parameters of the linear equation of
                        !! state and freezing point that the tests use
 
-real, pointer :: no_MLD(:,:) => NULL() !< A null mixed layer thickness, as the routine that applies the fluxes
-                       !! dereferences this optional pointer argument even when it is not needed
+real, pointer :: no_MLD(:,:) => NULL() !< A null mixed layer thickness, which is always passed to the routine that
+                       !! applies the fluxes.  Without it, applyBoundaryFluxesInOut in
+                       !! src/parameterizations/vertical/MOM_diabatic_aux.F90 (line 854) evaluates
+                       !! associated(MLD_h) on an argument that is not present, even when the brine plume is not
+                       !! used, as Fortran does not short-circuit "CS%do_brine_plume .and. .not.associated(MLD_h)"
 
 !> The model state that the routines work on
 type :: dia_state

@@ -28,7 +28,7 @@ use MOM_error_handler, only : MOM_set_verbosity, is_root_pe, WARNING
 use MOM_file_parser, only : param_file_type, open_param_file, close_param_file, get_param
 use MOM_hor_index, only : hor_index_type, hor_index_init, rotate_hor_index
 use testdrive, only : error_type, new_unittest, unittest_type
-use MOM_testdrive_utils, only : check, check_real
+use MOM_testdrive_utils, only : check, check_real, remove_file
 use iso_fortran_env, only : int64
 
 implicit none ; private
@@ -46,6 +46,8 @@ real, parameter :: stat_tol = 1.0e-12 !< Tolerance for the reported means [A].  
 
 type(MOM_domain_type), pointer :: Domain => NULL() !< Ocean model domain shared by the tests
 type(hor_index_type) :: HI !< A hor_index_type for array extents, shared by the tests
+logical :: made_input_nml = .false. !< True if checksums_tests_init created input.nml, which is then removed
+character(len=*), parameter :: param_name = "checksums_tests_input" !< The parameter file written by a test
 
 contains
 
@@ -93,9 +95,14 @@ subroutine checksums_tests_init()
   integer :: io_unit ! i/o unit for creating input.nml (sigh)
   integer :: layout(2) ! PE count in i-, j- directions
 
-  ! FMS requires the file "input.nml" to exist ...
-  open(newunit=io_unit, file="input.nml", status="replace", action="write")
-  close(io_unit) ! ... but an empty input.nml is sufficient
+  ! FMS requires the file "input.nml" to exist, but an empty input.nml is sufficient.  An existing file is
+  ! left alone, and is not removed at the end.
+  inquire(file="input.nml", exist=made_input_nml)
+  made_input_nml = .not.made_input_nml
+  if (made_input_nml) then
+    open(newunit=io_unit, file="input.nml", status="new", action="write")
+    close(io_unit)
+  endif
 
   call MOM_infra_init()
   call MOM_set_verbosity(2)
@@ -108,11 +115,10 @@ end subroutine checksums_tests_init
 
 !> Remove the "input.nml" file created to boot FMS and shut down the infrastructure.
 subroutine checksums_tests_end()
-  integer :: io_unit ! i/o unit for deleting input.nml
 
   if (PE_here() == root_PE()) then ! Can only delete the file once (i.e. on root PE)
-    open(newunit=io_unit, file="input.nml", status="replace", action="write")
-    close(io_unit, status="delete") ! we could leave this in place but that would be untidy
+    if (made_input_nml) call remove_file("input.nml")
+    call remove_file(param_name)
   endif
 
   call MOM_infra_end()
@@ -958,6 +964,16 @@ subroutine test_nan_in_halo(error)
              more="bitcount with a NaN in the halo")
 end subroutine test_nan_in_halo
 
+!> The sum of the 64-bit integer bit patterns of the elements of an array, which is the definition of the
+!! field checksum of a single PE, evaluated here independently of the checksum code.
+function bit_pattern_sum(x) result(sm)
+  real, intent(in) :: x(:) !< The values to sum the bit patterns of [A]
+  integer(kind=int64) :: sm !< The sum of the bit patterns, with wrap-around on overflow
+  integer :: n
+  sm = 0_int64
+  do n=1,size(x) ; sm = sm + transfer(x(n), 0_int64) ; enddo
+end function bit_pattern_sum
+
 !> The field checksum used to verify files: deterministic, sensitive to values, unscaling and rotation.
 subroutine test_field_checksum(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
@@ -974,7 +990,8 @@ subroutine test_field_checksum(error)
   a1 = (/ 1.0, 2.0, 3.0, 4.0, 5.0, 6.0 /)
 
   ck = field_checksum(a)
-  call check(error, field_checksum(a) == ck, .true., more="field checksum is deterministic")
+  call check(error, ck == bit_pattern_sum(reshape(a, [size(a)])), .true., &
+             more="field checksum is the sum of the integer bit patterns of the values")
 
   b = a ; b(2,3) = b(2,3) + 1.0
   call check(error, field_checksum(b) /= ck, .true., more="changing one value changes the field checksum")
@@ -993,9 +1010,11 @@ subroutine test_field_checksum(error)
   deallocate(r)
 
   ! Dimensions: 3-d, 1-d and 0-d forms agree with themselves
-  call check(error, field_checksum(a3) == field_checksum(a3), .true., more="3-d deterministic")
+  call check(error, field_checksum(a3) == bit_pattern_sum(reshape(a3, [size(a3)])), .true., &
+             more="3-d field checksum is the sum of the integer bit patterns of the values")
   call check(error, field_checksum(a1) /= field_checksum(a1 + 1.0), .true., more="1-d checksum depends on the values")
-  call check(error, field_checksum(a1(3)) == field_checksum(a1(3)), .true., more="0-d deterministic")
+  call check(error, field_checksum(a1(3)) == bit_pattern_sum([a1(3)]), .true., &
+             more="0-d field checksum is the integer bit pattern of the value")
   s = 0.0
   call check(error, field_checksum(s) /= ck, .true., more="zero array has a different checksum")
 end subroutine test_field_checksum
@@ -1378,7 +1397,8 @@ subroutine test_field_checksum_4d(error)
   enddo ; enddo ; enddo ; enddo
 
   ck = field_checksum(a)
-  call check(error, field_checksum(a) == ck, .true., more="4-d field checksum is deterministic")
+  call check(error, ck == bit_pattern_sum(reshape(a, [size(a)])), .true., &
+             more="4-d field checksum is the sum of the integer bit patterns of the values")
   b = a ; b(2,3,1,2) = b(2,3,1,2) + 1.0
   call check(error, field_checksum(b) /= ck, .true., more="changing one value changes the 4-d field checksum")
   c = 3.0 * a
@@ -1407,11 +1427,12 @@ subroutine test_init_and_messages(error)
   integer :: u, nl, io
   real :: x ! A parameter read back from the file [nondim]
 
-  open(newunit=io, file="checksums_input", status="replace", action="write")
+  call remove_file(param_name)
+  open(newunit=io, file=param_name, status="replace", action="write")
   write(io, '(a)') 'DOCUMENT_FILE = ""'
   write(io, '(a)') 'CHKSUM_TEST_PARAM = 2.5'
   close(io)
-  call open_param_file("checksums_input", PF)
+  call open_param_file(param_name, PF)
   call MOM_checksums_init(PF)
   call get_param(PF, "MOM_checksums_tests", "CHKSUM_TEST_PARAM", x, units="nondim", default=0.0, do_not_log=.true.)
   call check_real(error, x, 2.5, more="the parameter file is still readable after MOM_checksums_init")

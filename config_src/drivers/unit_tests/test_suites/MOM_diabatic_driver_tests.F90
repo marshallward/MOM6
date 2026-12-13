@@ -700,7 +700,9 @@ subroutine test_epbl(error)
   call step(fx, c)
   call check_real(error, col_heat(fx, c, is, js) - heat0, -100.0 * dt_s, thr=1.0e-8 * 100.0 * dt_s, &
                   more="the heat of the column changes by the surface flux times the time step [J m-2]")
-  call check(error, c%BLD(is,js) * fx%US%Z_to_m >= 0.0, .true., more="the boundary layer depth is positive")
+  ! The boundary layer depth starts at 0, and ePBL gives at least the thickness of the top layer.
+  call check(error, c%BLD(is,js) * fx%US%Z_to_m >= dz_m * (1.0 - 1.0e-12), .true., &
+      more="the boundary layer depth is at least the top layer thickness")
   call check(error, c%BLD(is,js) * fx%US%Z_to_m <= 5.0*dz_m, .true., &
       more="the boundary layer depth is within the depth")
   call check_real(error, c%visc%MLD(is,js), c%BLD(is,js), thr=0.0, more="the mixed layer depth is copied to visc")
@@ -970,7 +972,7 @@ subroutine set_diag_scenario(fx, c)
   c%S(:,:,:) = S_ref * fx%US%ppt_to_S ; c%h(:,:,:) = dz_m * fx%GV%m_to_H
   c%fluxes%salt_left_behind(:,:) = 1.0e-6 * fx%US%kg_m3_to_R * fx%US%m_to_Z * fx%US%T_to_s
   c%fluxes%salt_flux(:,:) = c%fluxes%salt_left_behind(:,:)
-  c%T(fx%G%isc+1,fx%G%jsc,5) = -3.0 * fx%US%degC_to_C
+  c%T(fx%G%isc+1,fx%G%jsc,:) = -3.0 * fx%US%degC_to_C
   c%tv%frazil(:,:) = 0.0 ; c%tv%internal_heat(:,:) = 0.0 ; c%tv%salt_deficit(:,:) = 0.0
 end subroutine set_diag_scenario
 
@@ -1024,7 +1026,12 @@ subroutine test_diagnostics_case(error, legacy)
   call set_diag_scenario(fx, c)
   call step(fx, c)
   T1 = c%T ; S1 = c%S ; h1 = c%h
-  call check(error, c%tv%frazil(is+1,js) >= 0.0, .true., more="frazil heat is not negative")
+  ! The whole column of this point is supercooled by 3 K, so the frazil heat is that of warming it to the freezing
+  ! point, as in test_frazil, with the boundary and geothermal heating of the scenario adding 2e-4 of that.
+  call check_real(error, c%tv%frazil(is+1,js) * (fx%US%Q_to_J_kg * fx%US%RZ_to_kg_m2), &
+                  rho0_mks(fx) * Cp_mks * 5.0 * dz_m * (Tf_slope * S_ref + 3.0), &
+                  thr=1.0e-3 * rho0_mks(fx) * Cp_mks * 5.0 * dz_m * (Tf_slope * S_ref + 3.0), &
+                  more="frazil heat forms in the supercooled column [J m-2]")
   call check(error, c%BLD(is,js) > 0.0, .true., more="the boundary layer depth is set")
   call check(error, MLD_param(is,js) > 0.0, .true., more="the mixed layer depth for the brine plume is set")
 

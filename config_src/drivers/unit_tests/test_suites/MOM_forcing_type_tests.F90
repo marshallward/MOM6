@@ -278,7 +278,9 @@ subroutine add_field(list, name, p)
   list = [ list, new ]
 end subroutine add_field
 
-!> True if the name of a field is among those that deallocate_forcing_type does not deallocate
+!> True if the name of a field is among those that deallocate_forcing_type does not deallocate.  These fields are
+!! allocated by allocate_forcing_type or by the tests and are left allocated by deallocate_forcing_type (a leak
+!! of the production code), so the tests free them separately and list them here to count what is released.
 logical function is_leaked(name)
   character(len=*), intent(in) :: name !< The name of the field
 
@@ -1719,6 +1721,9 @@ subroutine test_homogenize(error)
   call check_real(error, maxval(fx%G%areaT(is:ie,js:je)), minval(fx%G%areaT(is:ie,js:je)), thr=0.0, &
                   more="the cells have equal areas")
   call check(error, all(fx%G%mask2dT(is:ie,js:je) == 1.0), more="all of the cells are wet")
+  ! The shelf surface accumulation is always requested, because homogenize_forcing (src/core/MOM_forcing_type.F90,
+  ! line 4390) homogenizes shelf_sfc_mass_flux whenever the shelf fluxes are present, but allocate_forcing_type
+  ! (line 3666) allocates that array only with shelf_sfc_accumulation, so that the call fails without it.
   call allocate_forcing_type(fx%G, fl, water=.true., heat=.true., ustar=.true., tau_mag=.true., press=.true., &
                              salt=.true., shelf=.true., shelf_sfc_accumulation=.true., iceberg=.true.)
   allocate(fl%sw_vis_dir(isd:ied,jsd:jed), fl%sw_vis_dif(isd:ied,jsd:jed), fl%sw_nir_dir(isd:ied,jsd:jed), &

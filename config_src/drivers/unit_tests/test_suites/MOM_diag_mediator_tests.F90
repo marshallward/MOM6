@@ -782,8 +782,9 @@ subroutine read_var(ncid, name, values, n)
 end subroutine read_var
 
 !> Check that a variable in the output file has the expected values, in MKS units.  Points that are expected to
-!! be masked must hold the missing value (to single precision), and all of the others must be equal to within a relative
-!! round-off of 1e-7, as the diagnostics are written as single-precision numbers (packing 2 in the diag_table).
+!! be masked must hold the missing value (to single precision), and all of the others must be equal at every point to
+!! within a relative round-off of 1e-7, as the diagnostics are written as single-precision numbers (packing 2 in
+!! the diag_table).
 subroutine check_var(error, ncid, name, expected)
   type(error_type), allocatable, intent(inout) :: error !< All failures, if any
   integer,          intent(in) :: ncid !< The netCDF file
@@ -791,7 +792,6 @@ subroutine check_var(error, ncid, name, expected)
   real,             intent(in) :: expected(:,:,:) !< The expected values (missing where masked) [a]
   real, allocatable :: values(:), want(:) ! The values from the file and the expected values as flat arrays [a]
   logical, allocatable :: masked(:) ! True where the value is expected to be missing
-  real :: scale ! The size of the largest value that is not missing [a]
   integer :: n ! The number of values in the file
 
   call read_var(ncid, name, values, n)
@@ -809,8 +809,8 @@ subroutine check_var(error, ncid, name, expected)
              more="no point of "//trim(name)//" that is not masked is missing")
   where (masked) values = 0.0
   where (masked) want = 0.0
-  scale = maxval(abs(want))
-  call check_real_array(error, values, want, more="values of "//trim(name)//" in the file", thr=1.0e-7*scale)
+  call check(error, count(abs(values - want) > 1.0e-7*abs(want)), 0, &
+             more="every value of "//trim(name)//" in the file is within 1e-7 relative to the expected value")
 end subroutine check_var
 
 !> Check that none of the values that were posted to a diagnostic are in the output file for it

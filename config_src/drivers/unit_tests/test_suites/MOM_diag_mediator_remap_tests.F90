@@ -29,7 +29,7 @@ use MOM_fixed_initialization, only : MOM_initialize_fixed
 use MOM_grid, only : ocean_grid_type, MOM_grid_init
 use MOM_hor_index, only : hor_index_type, hor_index_init
 use MOM_open_boundary, only : ocean_OBC_type
-use MOM_testdrive_utils, only : check, check_real, check_real_array, fail
+use MOM_testdrive_utils, only : check, check_real, check_real_array, fail, remove_file
 use MOM_time_manager, only : set_time, time_type
 use MOM_transcribe_grid, only : copy_dyngrid_to_MOM_grid
 use MOM_unit_scaling, only : unit_scale_type, unit_scaling_init
@@ -119,6 +119,7 @@ subroutine build_model()
   do n=1,size(lines) ; write(unit, '(a)') trim(lines(n)) ; enddo
   close(unit)
   call open_param_file('remap_grid_input', PF)
+  call remove_file('remap_grid_input') ! The parameters were read when the file was opened
   call unit_scaling_init(PF, US_r)
 
   call MOM_domains_init(G_r%domain, PF, symmetric=.true.)

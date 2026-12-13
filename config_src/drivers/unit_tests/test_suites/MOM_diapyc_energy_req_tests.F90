@@ -150,7 +150,7 @@ real function pair_energy(fx, Ta, Sa, Tb, Sb, Kd, ht_scale)
   c = Kd * dt_s / dz_m**2
   f = c / (1.0 + 2.0 * c)
   dTa = -f * (Ta - Tb) ; dTb = f * (Ta - Tb)
-  dSa = -f * (Sa - Sb) ; dSb = f * (Ta - Tb) * 0.0 + f * (Sa - Sb)
+  dSa = -f * (Sa - Sb) ; dSb = f * (Sa - Sb)
   rho_a = rho_ref + drho_dT * Ta + drho_dS * Sa
   rho_b = rho_ref + drho_dT * Tb + drho_dS * Sb
   dsv_dT_a = -drho_dT / rho_a**2 ; dsv_dS_a = -drho_dS / rho_a**2

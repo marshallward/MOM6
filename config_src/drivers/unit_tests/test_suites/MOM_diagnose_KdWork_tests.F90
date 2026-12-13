@@ -140,8 +140,10 @@ function onehot(n) result(flags)
 end function onehot
 
 !> Each requested diagnostic of each diffusivity allocates the array of that diffusivity and no other.  The
-!! diagnostic of the layer integral of the double diffusion of salt is not requested here, as it is not covered by
-!! the allocation (see the report on this test), and nothing is allocated when nothing is requested.
+!! diagnostic of the layer integral of the double diffusion of salt (id_Bdif_idz_ddiff_salt) is not requested here
+!! on its own, because Allocate_VBF_CS in src/diagnostics/MOM_diagnose_KdWork.F90 (line 787) tests
+!! id_Bdif_idV_ddiff_salt twice and not id_Bdif_idz_ddiff_salt, so that Kd_ddiff_S is not allocated for it although
+!! the calculation of that diagnostic uses Kd_ddiff_S.  Nothing is allocated when nothing is requested.
 subroutine test_allocation(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
   type(test_fixture_type) :: fx ! The model setup
@@ -149,7 +151,7 @@ subroutine test_allocation(error)
 
   call test_fixture_init(fx, "kdwork_alloc")
   call Allocate_VBF_CS(fx%G, fx%GV, V)
-  call check_int_array(error, assoc_flags(V), onehot(1) * 0, more="nothing is allocated when nothing is requested")
+  call check_int_array(error, assoc_flags(V), spread(0, 1, 14), more="nothing is allocated when nothing is requested")
   V%id_Bdif_BBL = 1 ; call Allocate_VBF_CS(fx%G, fx%GV, V)
   call check_int_array(error, assoc_flags(V), onehot(1), more="id_Bdif_BBL allocates only Kd_BBL")
   call Deallocate_VBF_CS(V) ; V%id_Bdif_BBL = -1

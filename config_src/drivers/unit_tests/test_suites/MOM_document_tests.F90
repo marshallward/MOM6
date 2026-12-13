@@ -16,7 +16,7 @@ module MOM_document_tests
 use MOM_document, only : doc_param, doc_subroutine, doc_function, doc_module, doc_init, doc_end
 use MOM_document, only : doc_openBlock, doc_closeBlock, doc_type
 use MOM_time_manager, only : set_time
-use MOM_testdrive_utils, only : check
+use MOM_testdrive_utils, only : check, remove_files
 use testdrive, only : error_type, new_unittest, unittest_type
 
 implicit none ; private
@@ -38,18 +38,12 @@ subroutine collect_tests(tests)
       new_unittest("which files are written", test_files) ]
 end subroutine collect_tests
 
-!> Delete a file if it exists
-subroutine delete_file(name)
-  character(len=*), intent(in) :: name !< The file name
-  logical :: exists ! True if the file is there
-  integer :: unit ! A unit number
+!> Delete the four files that the documentation of a base name can write
+subroutine remove_doc_files(base)
+  character(len=*), intent(in) :: base !< The base name of the documentation files
 
-  inquire(file=name, exist=exists)
-  if (exists) then
-    open(newunit=unit, file=name, status='old')
-    close(unit, status='delete')
-  endif
-end subroutine delete_file
+  call remove_files([trim(base)//".all", trim(base)//".short", trim(base)//".layout", trim(base)//".debugging"])
+end subroutine remove_doc_files
 
 !> Read the lines of a text file, returning the number of lines, or -1 if there is no such file
 subroutine read_lines(name, lines, n)
@@ -97,6 +91,7 @@ subroutine test_types(error)
   type(doc_type), pointer :: doc => NULL() ! The documentation structure
   character(len=160), allocatable :: expect(:) ! The expected lines of a file
 
+  call remove_doc_files("doc_types")
   call doc_init("doc_types", doc, minimal=.true., complete=.true., layout=.true., debugging=.true.)
   call doc_module(doc, "MOD_A", "A module that does things")
   call doc_param(doc, "NOUNITS", "no value", "m")
@@ -268,6 +263,7 @@ subroutine test_types(error)
       '! === module MOD_D ===', &
       '! A debug module' ]
   call check_file(error, "doc_types.debugging", expect)
+  call remove_doc_files("doc_types")
 end subroutine test_types
 
 !> Real numbers are written with the fewest digits that read back as the same number, default values of arrays
@@ -284,6 +280,7 @@ subroutine test_formats(error)
   character(len=12) :: pre
 
   v = [1.0/3.0, 1234.5678, -0.001, 9999.99, 0.001, 9.999e-4, 1.0e4, 1.0e-99, 1.0e-100, 1.0e99, 2.5e100, 0.3]
+  call remove_doc_files("doc_formats")
   call doc_init("doc_formats", doc, complete=.true., minimal=.false., layout=.false., debugging=.false.)
   do i=1,12
     write(nm,'("R",i0)') i
@@ -378,6 +375,7 @@ subroutine test_formats(error)
         'TY_TWO = 1 !', &
       '                                ! desc' ]
   call check_file(error, "doc_formats.all", expect)
+  call remove_doc_files("doc_formats")
 end subroutine test_formats
 
 !> The files that are written depend on the flags that are given.  Nothing is written without a file name or a
@@ -390,10 +388,8 @@ subroutine test_files(error)
                                                                          ! file name extensions
   integer :: n, k
 
-  do k=1,4
-    call delete_file("doc_only_short"//trim(ext(k))) ; call delete_file("doc_only_all"//trim(ext(k)))
-    call delete_file("doc_only_layout"//trim(ext(k))) ; call delete_file("doc_defaults"//trim(ext(k)))
-  enddo
+  call remove_doc_files("doc_only_short") ; call remove_doc_files("doc_only_all")
+  call remove_doc_files("doc_only_layout") ; call remove_doc_files("doc_defaults")
   call doc_init("doc_only_short", doc, minimal=.true., complete=.false., layout=.false., debugging=.false.)
   call doc_param(doc, "P1", "first", "", 1, default=2)
   call doc_param(doc, "P2", "second", "", 3, default=3)
@@ -447,7 +443,9 @@ subroutine test_files(error)
   call check(error, associated(doc), .true., more="the structure exists when there is no file name")
   deallocate(doc)
   ! Only the types that do not use the structure in the declarations of their local variables are used, as those
-  ! for integers, reals and times fail with an unassociated structure (see the report on this test).
+  ! for integers, reals and times fail with an unassociated structure: the declaration of valstring in doc_param_int
+  ! and the other numerical doc_param routines of src/framework/MOM_document.F90 is character(len=doc%commentColumn),
+  ! which dereferences doc before the test of associated(doc).
   call doc_param(doc, "P1", "first", "", .true.)
   call doc_param(doc, "P3", "third", "", "text")
   call doc_param(doc, "P2", "second", "m")
@@ -458,6 +456,8 @@ subroutine test_files(error)
   call doc_closeBlock(doc, "BLK")
   call doc_end(doc)
   call check(error, associated(doc), .false., more="nothing is allocated if there is no structure")
+  call remove_doc_files("doc_only_short") ; call remove_doc_files("doc_only_all")
+  call remove_doc_files("doc_only_layout") ; call remove_doc_files("doc_defaults")
 end subroutine test_files
 
 end module MOM_document_tests

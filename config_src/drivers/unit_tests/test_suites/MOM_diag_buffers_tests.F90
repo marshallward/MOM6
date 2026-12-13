@@ -78,6 +78,17 @@ subroutine test_fill_value_2d(error)
                         [(fill_value, n=1,size(buffer%buffer(1)%field))], more="2d fill value", thr=0.)
 end subroutine test_fill_value_2d
 
+!> Seed the random number generator with a fixed seed, so that a failure can be reproduced.
+subroutine seed_random()
+  integer :: n, k ! The size of the seed and an index
+  integer, allocatable :: seed(:) ! The seed
+
+  call random_seed(size=n)
+  allocate(seed(n))
+  seed = [(37*k + 11, k=1,n)]
+  call random_seed(put=seed)
+end subroutine seed_random
+
 !> Test storing a 2d buffer based on a unique id.
 subroutine test_store_2d(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
@@ -87,6 +98,7 @@ subroutine test_store_2d(error)
   real, dimension(nlen,is:ie,js:je) :: test_2d ! A test array [arbitrary]
   character(len=24) :: label ! A description of the check
 
+  call seed_random()
   call random_number(test_2d)
   call buffer%set_horizontal_extents(is=is, ie=ie, js=js, je=je)
 
@@ -110,6 +122,7 @@ subroutine test_reuse_2d(error)
   integer, parameter :: reorder(3) = [2,1,3] ! The order in which slots are reused
   character(len=24) :: label ! A description of the check
 
+  call seed_random()
   call random_number(test_2d_first)
   call random_number(test_2d_second)
 
@@ -199,6 +212,7 @@ subroutine test_store_3d(error)
   real, dimension(nlen,is:ie,js:je,ks:ke) :: test_3d ! A test array [arbitrary]
   character(len=24) :: label ! A description of the check
 
+  call seed_random()
   call random_number(test_3d)
   call buffer%set_horizontal_extents(is=is, ie=ie, js=js, je=je)
   call buffer%set_vertical_extent(ks=ks, ke=ke)
@@ -223,6 +237,7 @@ subroutine test_reuse_3d(error)
   integer, parameter :: reorder(3) = [2,1,3] ! The order in which slots are reused
   character(len=24) :: label ! A description of the check
 
+  call seed_random()
   call random_number(test_3d_first)
   call random_number(test_3d_second)
 

@@ -21,7 +21,7 @@ use MOM_domains, only : AGRID, BGRID_NE, CGRID_NE, CORNER, SCALAR_PAIR, To_East,
 use MOM_domains, only : determine_land_blocks, write_auto_mask_file, auto_determine_io_layout
 use MOM_file_parser, only : param_file_type, open_param_file, close_param_file
 use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end
-use MOM_testdrive_utils, only : check, check_int_array
+use MOM_testdrive_utils, only : check, check_int_array, remove_file, remove_files
 use testdrive, only : error_type, new_unittest, unittest_type
 
 implicit none ; private
@@ -431,6 +431,7 @@ subroutine open_params(name, lines, PF)
   write(unit, '(a)') 'DOCUMENT_FILE = ""'
   close(unit)
   call open_param_file(name, PF)
+  call remove_file(name) ! The parameters were read when the file was opened
 end subroutine open_params
 
 !> Domains set up from parameters have the sizes, halos, layout and memory model that are requested
@@ -543,6 +544,7 @@ subroutine test_mask_table(error)
   call check(error, nj, 6, more="global size in y of the unmasked domain")
   call deallocate_MOM_domain(dom_unmasked)
   call deallocate_MOM_domain(dom)
+  call remove_file("domains_test_mask_table")
   call test_fixture_end(fx)
 end subroutine test_mask_table
 
@@ -588,6 +590,7 @@ subroutine test_mask_file(error)
   character(len=20) :: lines(4) ! The lines of a file
   integer :: unit, n, ios ! A file unit, a line index and an I/O status
 
+  call remove_files(["domains_auto_mask_a", "domains_auto_mask_b"])
   call write_auto_mask_file(reshape([1, 1], [1, 2]), [2, 2], 3, "domains_auto_mask_a")
   lines(:) = ""
   open(newunit=unit, file="domains_auto_mask_a", status='old', action='read')
@@ -614,6 +617,7 @@ subroutine test_mask_file(error)
   call check(error, trim(lines(2)), "3,2", more="layout in a file with two masked blocks")
   call check(error, trim(lines(3)), "1,2", more="the first masked block in a file with two")
   call check(error, trim(lines(4)), "3,1", more="the second masked block in a file with two")
+  call remove_files(["domains_auto_mask_a", "domains_auto_mask_b"])
 end subroutine test_mask_file
 
 !> The IO layout is the factorization of the number of IO PEs that is closest to the aspect ratio of the layout

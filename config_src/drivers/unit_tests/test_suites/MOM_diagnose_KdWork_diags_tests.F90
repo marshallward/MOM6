@@ -37,6 +37,7 @@ subroutine test_kdwork_diags(error)
   type(vbf_CS), pointer :: V => NULL() ! The buoyancy flux diagnostic structure
   real, allocatable :: N2s(:,:,:), N2t(:,:,:), Kds(:,:,:), Kdt(:,:,:) ! Interface fields [T-2] and [H Z T-1]
   real, allocatable :: dz(:,:,:) ! Layer thicknesses [Z ~> m]
+  real, allocatable :: Kds0(:,:,:), Kdt0(:,:,:), N2s0(:,:,:), N2t0(:,:,:), dz0(:,:,:) ! Copies of the inputs
   logical :: used ! True if any of the diagnostics are on
   integer :: isd, ied, jsd, jed
 
@@ -85,15 +86,24 @@ subroutine test_kdwork_diags(error)
   V%Kd_itidal(:,:,:) = 9.0 * V%Kd_BBL ; V%Kd_Froude(:,:,:) = 10.0 * V%Kd_BBL ; V%Kd_slope(:,:,:) = 11.0 * V%Kd_BBL
   V%Kd_lowmode(:,:,:) = 12.0 * V%Kd_BBL ; V%Kd_Niku(:,:,:) = 13.0 * V%Kd_BBL ; V%Kd_itides(:,:,:) = 14.0 * V%Kd_BBL
 
+  Kds0 = Kds ; Kdt0 = Kdt ; N2s0 = N2s ; N2t0 = N2t ; dz0 = dz
   call enable_averaging(1800.0*fx%US%s_to_T, fx%Time, fx%diag)
   call KdWork_Diagnostics(fx%G, fx%GV, fx%US, fx%diag, V, Kds, Kdt, N2s, N2t, dz)
   call disable_averaging(fx%diag)
-  call check_real(error, sum(Kds) + sum(Kdt), sum(Kds) * 3.0, thr=1.0e-9*sum(Kds), &
-                  more="the diagnostics leave their inputs alone")
+  call check_real(error, maxval(abs(Kds - Kds0)), 0.0, thr=0.0, &
+                  more="the diagnostics leave the salt diffusivity alone")
+  call check_real(error, maxval(abs(Kdt - Kdt0)), 0.0, thr=0.0, &
+                  more="the diagnostics leave the temperature diffusivity alone")
+  call check_real(error, maxval(abs(N2s - N2s0)), 0.0, thr=0.0, &
+                  more="the diagnostics leave the salt stratification alone")
+  call check_real(error, maxval(abs(N2t - N2t0)), 0.0, thr=0.0, &
+                  more="the diagnostics leave the temperature stratification alone")
+  call check_real(error, maxval(abs(dz - dz0)), 0.0, thr=0.0, &
+                  more="the diagnostics leave the layer thicknesses alone")
   call check_real(error, V%Kd_itides(fx%G%isc,fx%G%jsc,3) / V%Kd_BBL(fx%G%isc,fx%G%jsc,3), 14.0, thr=1.0e-12, &
                   more="the stored diffusivities are not changed")
 
-  deallocate(N2s, N2t, Kds, Kdt, dz)
+  deallocate(N2s, N2t, Kds, Kdt, dz, Kds0, Kdt0, N2s0, N2t0, dz0)
   call Deallocate_VBF_CS(V)
   call check(error, associated(V%Kd_BBL) .or. associated(V%Kd_itides), .false., more="the diffusivities are released")
   call KdWork_end(V)

@@ -15,7 +15,7 @@ use MOM_init_test_utils, only : build_dyn_grid, release_dyn_grid, write_h_file
 use MOM_open_boundary, only : ocean_OBC_type
 use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end
 use testdrive, only : error_type, new_unittest, unittest_type
-use MOM_testdrive_utils, only : check, check_real
+use MOM_testdrive_utils, only : check, check_real, remove_file
 
 implicit none ; private
 
@@ -139,9 +139,10 @@ subroutine test_diagnosed_max_depth(error)
 
   do j=1,3 ; do i=1,4 ; depth(i,j) = 100.0*real(i) + 10.0*real(j) ; enddo ; enddo
   depth(2,3) = 5000.0
-  call write_h_file("test_fixed_topog.nc", "depth", depth)
+  call remove_file("fixed_init_topog.nc")
+  call write_h_file("fixed_init_topog.nc", "depth", depth)
   call test_fixture_init(fx, "fixed_diag_max", [character(len=60) :: 'TOPO_CONFIG = "file"', &
-                         'TOPO_FILE = "test_fixed_topog.nc"', 'MAXIMUM_DEPTH = -1.0e9'])
+                         'TOPO_FILE = "fixed_init_topog.nc"', 'MAXIMUM_DEPTH = -1.0e9'])
   call build_dyn_grid(fx, dG)
   i0 = dG%isc - 1 ; j0 = dG%jsc - 1
   call check_real(error, dG%max_depth*fx%US%Z_to_m, 5000.0, more="diagnosed maximum depth", thr=1.0e-12, rel=.true.)
@@ -151,6 +152,7 @@ subroutine test_diagnosed_max_depth(error)
   enddo ; enddo
   call release_dyn_grid(dG)
   call test_fixture_end(fx)
+  call remove_file("fixed_init_topog.nc")
 end subroutine test_diagnosed_max_depth
 
 !> An open boundary on a face lets flow through it even if the cell beyond it is land, so masks at faces with open
@@ -166,12 +168,13 @@ subroutine test_obc_masks(error)
   integer :: n, j, i0, j0 ! Indices
 
   depth(:,:) = 1000.0 ; depth(4,2) = 0.0
-  call write_h_file("test_obc_topog.nc", "depth", depth)
+  call remove_file("fixed_init_obc_topog.nc")
+  call write_h_file("fixed_init_obc_topog.nc", "depth", depth)
   do n=1,2
     bug_line = 'OBC_PROJECTION_BUG = False'
     if (n == 2) bug_line = 'OBC_PROJECTION_BUG = True'
     call test_fixture_init(fx, "fixed_obc", [character(len=60) :: 'TOPO_CONFIG = "file"', &
-                           'TOPO_FILE = "test_obc_topog.nc"', 'MAXIMUM_DEPTH = 1000.0', bug_line, &
+                           'TOPO_FILE = "fixed_init_obc_topog.nc"', 'MAXIMUM_DEPTH = 1000.0', bug_line, &
                            'REENTRANT_X = False', 'OBC_NUMBER_OF_SEGMENTS = 1', &
                            'OBC_SEGMENT_001 = "I=N,J=0:N,FLATHER"'])
     call build_dyn_grid(fx, dG, OBC=OBC)
@@ -194,6 +197,7 @@ subroutine test_obc_masks(error)
     call release_dyn_grid(dG)
     call test_fixture_end(fx)
   enddo
+  call remove_file("fixed_init_obc_topog.nc")
 end subroutine test_obc_masks
 
 !> The DEBUG option only writes checksums, so the fields are the same as without it

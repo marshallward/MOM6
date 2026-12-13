@@ -29,7 +29,7 @@ use MOM_unit_scaling, only : unit_scale_type
 use MOM_variables, only : thermo_var_ptrs
 use MOM_verticalGrid, only : verticalGrid_type
 use testdrive, only : error_type, new_unittest, unittest_type
-use MOM_testdrive_utils, only : check_real
+use MOM_testdrive_utils, only : check, check_real
 use, intrinsic :: ieee_arithmetic, only : ieee_is_nan
 
 implicit none ; private
@@ -203,7 +203,7 @@ subroutine test_dz_wright_paths(error)
     ! The analytic integrals across a face interpolate the coefficients of the EOS, which are cubic functions of T,
     ! linearly across the face, while the generic ones interpolate T and S.  These are the same for T and S that are
     ! uniform in the horizontal, and otherwise differ by ~(dT/T)**2 relative differences (observed ~2e-3 for a
-    ! horizontal difference of 1.5 degC), so the second set of columns uses a 1% tolerance.
+    ! horizontal difference of 1.5 degC), so the second set of columns uses a 0.5% tolerance.
     if (n == 1) then ; T(:,:) = 10.0 ; S(:,:) = 35.0 ; endif
     call run_density(EOSa, HI, T, S, z_t, z_b, rho_ref, dpa_a, intz_a, intx_a, inty_a)
     call run_density(EOSq, HI, T, S, z_t, z_b, rho_ref, dpa_q, intz_q, intx_q, inty_q)
@@ -214,9 +214,9 @@ subroutine test_dz_wright_paths(error)
       call check_field(error, "Wright inty, case 1", inty_q, inty_a, 1, 0, 2, nI-1, 1, nJ-1, tol_dpa)
     else
       call check_field(error, "Wright intx, case 2", intx_q, intx_a, 0, 1, 1, nI-1, 2, nJ-1, &
-                       1.0e-2*maxval(abs(intx_a(1:nI-1,2:nJ-1))))
+                       5.0e-3*maxval(abs(intx_a(1:nI-1,2:nJ-1))))
       call check_field(error, "Wright inty, case 2", inty_q, inty_a, 1, 0, 2, nI-1, 1, nJ-1, &
-                       1.0e-2*maxval(abs(inty_a(2:nI-1,1:nJ-1))))
+                       5.0e-3*maxval(abs(inty_a(2:nI-1,1:nJ-1))))
     endif
   enddo
 end subroutine test_dz_wright_paths
@@ -317,13 +317,12 @@ subroutine test_dz_boole_convergence(error)
     errs(n) = abs(dpa(3,3) - ref)
   enddo
   ! The error must be well above roundoff for the ratios to mean anything: 1e-9 relative is ~1e7 ulp.
-  call check_real(error, merge(1.0, 0.0, errs(3) > 1.0e-9 * abs(ref)), 1.0, &
+  call check(error, errs(3) > 1.0e-9 * abs(ref), .true., &
                   more="Boole error at the thinnest layer is resolvable above roundoff")
-  call check_real(error, merge(1.0, 0.0, errs(1) > 45.0*errs(2)), 1.0, &
+  call check(error, errs(1) > 45.0*errs(2), .true., &
                   more="error(40 km) > 45 error(20 km)")
-  call check_real(error, merge(1.0, 0.0, errs(2) > 45.0*errs(3)), 1.0, &
+  call check(error, errs(2) > 45.0*errs(3), .true., &
                   more="error(20 km) > 45 error(10 km)")
-  call check_real(error, merge(1.0, 0.0, errs(1) > 0.0), 1.0, more="error is nonzero")
 end subroutine test_dz_boole_convergence
 
 !> With a piecewise linear T and S in each layer (linear in z between T_t and T_b), a linear EOS has a density that
@@ -421,7 +420,7 @@ subroutine test_dz_ppm_linear(error)
     call check_field(error, trim(lbl)//" dpa independent of edges", dpa2, dpa, 1, 1, 1, nI, 1, nJ, tol_dpa)
     call check_field(error, trim(lbl)//" intx independent of edges", intx2, intx, 0, 1, 1, nI-1, 2, nJ-1, tol_dpa)
     call check_field(error, trim(lbl)//" inty independent of edges", inty2, inty, 1, 0, 2, nI-1, 1, nJ-1, tol_dpa)
-    call check_real(error, merge(1.0, 0.0, maxval(abs(intz2 - intz)) > 1.0e3 * tol_intz), 1.0, &
+    call check(error, maxval(abs(intz2 - intz)) > 1.0e3 * tol_intz, .true., &
                     more=trim(lbl)//" intz does depend on the edges")
   enddo
 end subroutine test_dz_ppm_linear
@@ -534,7 +533,7 @@ subroutine test_dz_massweight_strong(error)
       call check_field(error, "strong weighting dpa unchanged, quadrature="//tf(q==2), dpa, dpa0, 1, 1, 1, nI, &
                        1, nJ, tol_dpa)
       ! This must be a real effect: the unweighted face integral is different by much more than the tolerance.
-      call check_real(error, merge(1.0, 0.0, maxval(abs(intx0(0:nI-1,2:nJ-1) - e_intx(0:nI-1,2:nJ-1))) > 1.0), 1.0, &
+      call check(error, maxval(abs(intx0(0:nI-1,2:nJ-1) - e_intx(0:nI-1,2:nJ-1))) > 1.0, .true., &
                       more="the thickness weighting of T changes intx_dpa by more than 1 Pa")
     enddo
   enddo
@@ -953,7 +952,7 @@ subroutine test_find_depth_wright(error)
     call check_real(error, P_got, P_tgt, thr=2.0 * G_e * rho_ref * z_tol, &
                     more="pressure at the depth found for the target "//digit(n))
     call check_real(error, Pb, Pt + dp_ref, thr=1.0e-11*dp_ref, more="bottom pressure of the Wright layer")
-    call check_real(error, merge(1.0, 0.0, z_out < z_prev), 1.0, &
+    call check(error, z_out < z_prev, .true., &
                     more="the depth found is below the depth for the previous, lower target pressure")
     z_prev = z_out
   enddo

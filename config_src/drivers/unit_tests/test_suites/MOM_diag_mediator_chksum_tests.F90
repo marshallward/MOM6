@@ -15,7 +15,7 @@ use MOM_diag_mediator, only : register_diag_field, register_scalar_field, regist
 use MOM_diag_mediator, only : post_data_1d_k, enable_averaging, disable_averaging, diag_mediator_end
 use MOM_diag_mediator, only : diag_mediator_close_registration
 use MOM_diag_mediator_remap_tests, only : build_model, G_r, GV_r, diag_r
-use MOM_testdrive_utils, only : check, check_real
+use MOM_testdrive_utils, only : check, check_real, remove_file
 use MOM_time_manager, only : set_time, time_type
 use testdrive, only : error_type, new_unittest, unittest_type
 
@@ -74,6 +74,7 @@ subroutine test_chksums(error)
   integer :: i, j, k, n, u, ios
   type(time_type) :: t_post
 
+  call remove_file("chksum_diag") ! The file that the diagnostics write the checksums to
   call build_model()
   t_post = set_time(86400)
   allocate(f3(G_r%isd:G_r%ied, G_r%jsd:G_r%jed, GV_r%ke), f2(G_r%isd:G_r%ied, G_r%jsd:G_r%jed))
@@ -110,7 +111,7 @@ subroutine test_chksums(error)
   call check(error, all(id(1:11) > 0), .true., more="every diagnostic that is registered has a positive id")
 
   call post_data(id(11), f2, diag_r, is_static=.true.)
-  call enable_averaging(86400.0*GV_r%m_to_H*0.0 + 86400.0, t_post, diag_r)
+  call enable_averaging(86400.0, t_post, diag_r)
   call post_data(id(1), 4.5, diag_r)
   call post_data(id_many(110), 7.25, diag_r)
   call post_data(id(2), f3, diag_r) ; call post_data(id(2), f3, diag_r) ; call post_data(id(2), 2.0*f3, diag_r)
@@ -152,6 +153,7 @@ subroutine test_chksums(error)
   call check_one("ocean_model-cs_CuL ", 0.0, "u layers", means=.false.)
   call check_one("ocean_model-cs_CvL ", 0.0, "v layers", means=.false.)
   call check_one("ocean_model-cs_BL ", 349.5, "q layers")
+  call remove_file("chksum_diag")
 
 contains
 
@@ -192,7 +194,7 @@ contains
     call find_values(lines, n, key, chk, mn)
     call check(error, size(chk), 1, more="number of checksums of the post of "//label)
     if (do_means .and. (size(mn) == 1)) &
-      call check_real(error, mn(1), expect_mean, more="mean that is written for "//label, thr=1.0e-9*expect_mean)
+      call check_real(error, mn(1), expect_mean, more="mean that is written for "//label, thr=1.0e-9*abs(expect_mean))
   end subroutine check_one
 
 end subroutine test_chksums

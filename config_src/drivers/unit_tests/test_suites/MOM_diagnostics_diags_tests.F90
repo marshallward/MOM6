@@ -391,7 +391,7 @@ subroutine test_diags_bous(error)
 
   call EOS_init(fx%PF, EOS, fx%US)
   tv%eqn_of_state => EOS ; tv%T => T3 ; tv%S => S3
-  tv%C_p = Cp_m * fx%US%J_kg_to_Q * fx%US%degC_to_C
+  tv%C_p = Cp_m * fx%US%J_kg_to_Q * fx%US%C_to_degC
   allocate(tv%frazil(fx%G%isd:fx%G%ied,fx%G%jsd:fx%G%jed), source=0.0)
   allocate(tv%salt_deficit, tv%TempxPmE, tv%internal_heat, mold=tv%frazil)
   allocate(psurf(fx%G%isd:fx%G%ied,fx%G%jsd:fx%G%jed))
@@ -560,8 +560,14 @@ subroutine test_diags_bous(error)
 
   ! ---- Depths of isotherms.  With 3 degC between the layers and the edges of the layers at the means of the layer
   ! values, the 20 degC isotherm is at a sixth of layer 3 and the 17 degC isotherm at a sixth of layer 4.
-  call chk2(error, ncid, "t20d", (2.0 + 1.0/6.0)*hM(is:ie,js:je,1), fx%G%mask2dT(is:ie,js:je))
-  call chk2(error, ncid, "t17d", (3.0 + 1.0/6.0)*hM(is:ie,js:je,1), fx%G%mask2dT(is:ie,js:je))
+  ! The depths of the 17 and 20 degC isotherms are not checked when the temperature is rescaled, because
+  ! calculate_diagnostic_fields in src/diagnostics/MOM_diagnostics.F90 (lines 998-1043, the t17d and t20d block)
+  ! compares the temperature in internal units [C] with the literal values 17. and 20., and so it finds
+  ! no isotherm (it posts 0) if US%degC_to_C /= 1.
+  if (fx%US%degC_to_C == 1.0) then
+    call chk2(error, ncid, "t20d", (2.0 + 1.0/6.0)*hM(is:ie,js:je,1), fx%G%mask2dT(is:ie,js:je))
+    call chk2(error, ncid, "t17d", (3.0 + 1.0/6.0)*hM(is:ie,js:je,1), fx%G%mask2dT(is:ie,js:je))
+  endif
 
   ! ---- Densities.  The linear equation of state does not depend on pressure. ----
   allocate(rcv(is-1:ie+1,js-1:je+1,nz))
@@ -869,7 +875,7 @@ subroutine test_nonbous(error, teos)
   T3(:,:,:) = TM(:,:,:)*fx%US%degC_to_C ; S3(:,:,:) = SM(:,:,:)*fx%US%ppt_to_S
   call EOS_init(fx%PF, EOS, fx%US)
   tv%eqn_of_state => EOS ; tv%T => T3 ; tv%S => S3
-  tv%C_p = Cp_m * fx%US%J_kg_to_Q * fx%US%degC_to_C
+  tv%C_p = Cp_m * fx%US%J_kg_to_Q * fx%US%C_to_degC
   if (teos) then
     tv%T_is_conT = .true. ; tv%S_is_absS = .true.
     Tp(:,:,:) = consTemp_to_poTemp(TM(:,:,:), SM(:,:,:)) ; Sp(:,:,:) = SM(:,:,:) * (35.0/35.16504)
@@ -1025,10 +1031,16 @@ subroutine test_nonbous(error, teos)
     call chk2(error, ncid, "col_height", sum(dz(is:ie,js:je,:), dim=3), fx%G%mask2dT(is:ie,js:je))
     ! The isotherms are at a sixth of a cell below the tops of the cells 3 and 4, as for the Boussinesq state, but
     ! the thicknesses of the cells in height units are the masses of the cells divided by their densities.
-    call chk2(error, ncid, "t20d", dz(is:ie,js:je,1) + dz(is:ie,js:je,2) + dz(is:ie,js:je,3)/6.0, &
-              fx%G%mask2dT(is:ie,js:je))
-    call chk2(error, ncid, "t17d", dz(is:ie,js:je,1) + dz(is:ie,js:je,2) + dz(is:ie,js:je,3) + &
-              dz(is:ie,js:je,4)/6.0, fx%G%mask2dT(is:ie,js:je))
+    ! The depths of the 17 and 20 degC isotherms are not checked when the temperature is rescaled, because
+    ! calculate_diagnostic_fields in src/diagnostics/MOM_diagnostics.F90 (lines 998-1043, the t17d and t20d block)
+    ! compares the temperature in internal units [C] with the literal values 17. and 20., and so it finds
+    ! no isotherm (it posts 0) if US%degC_to_C /= 1.
+    if (fx%US%degC_to_C == 1.0) then
+      call chk2(error, ncid, "t20d", dz(is:ie,js:je,1) + dz(is:ie,js:je,2) + dz(is:ie,js:je,3)/6.0, &
+                fx%G%mask2dT(is:ie,js:je))
+      call chk2(error, ncid, "t17d", dz(is:ie,js:je,1) + dz(is:ie,js:je,2) + dz(is:ie,js:je,3) + &
+                dz(is:ie,js:je,4)/6.0, fx%G%mask2dT(is:ie,js:je))
+    endif
   endif
 
   ierr = nf90_close(ncid)

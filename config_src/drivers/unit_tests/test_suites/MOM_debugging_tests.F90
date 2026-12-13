@@ -224,7 +224,11 @@ subroutine test_redundant_T(error)
   n0 = redundant_prints(1)
   call check_redundant_T("T scalar 3d bad", a3, fx%G, is=isc-1, ie=iec+1, js=jsc, je=jec)
   call check(error, redundant_prints(1) - n0, 1, more="one inconsistent halo point in layer 2 is reported once")
-  ! The v-component loop starts one point in from the first point checked, so the bad v-point is on the east side.
+  ! check_redundant_vT2d in src/diagnostics/MOM_debugging.F90 (lines 585-608) has three flaws that are avoided here:
+  ! the last row to check is read from je only if js is present (line 585, a typo for present(je)), the loop over the
+  ! u-components starts one row in (j=js_ch+1), and the loop over the v-components starts one column in (i=is_ch+1),
+  ! so that points of the first row or column that is checked are never compared.  The bad v-point is therefore on the
+  ! east side, away from the skipped column, and the bad u-point above is away from the skipped row.
   b(iec+1,jsc+1) = b(iec+1,jsc+1) + 1.0
   n0 = redundant_prints(1)
   call check_redundant_T("T vector 2d bad", a, b, fx%G, is=isc-1, ie=iec+1, js=jsc, je=jec)
