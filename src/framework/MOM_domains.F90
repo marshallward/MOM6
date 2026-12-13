@@ -60,6 +60,9 @@ public :: AGRID, BGRID_NE, CGRID_NE, SCALAR_PAIR
 public :: CORNER, CENTER, NORTH_FACE, EAST_FACE
 !> These encoding constants indicate communication patterns.  In practice they can be added.
 public :: To_East, To_West, To_North, To_South, To_All, Omit_Corners
+#ifdef MOM6_UNIT_TEST
+public :: determine_land_blocks, write_auto_mask_file, auto_determine_io_layout
+#endif
 
 contains
 
