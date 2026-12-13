@@ -43,12 +43,16 @@ use MOM_PressureForce, only : PressureForce, PressureForce_init, PressureForce_C
 use MOM_self_attr_load, only : SAL_CS, SAL_init, SAL_end
 use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end
 use MOM_testdrive_utils, only : check, check_real
+use MOM_tidal_forcing, only : tidal_forcing_CS, tidal_forcing_init, tidal_forcing_end
+use MOM_time_manager, only : set_calendar_type, GREGORIAN
 use MOM_variables, only : thermo_var_ptrs, accel_diag_ptrs
 use testdrive, only : error_type, new_unittest, unittest_type
 
 implicit none ; private
 
 public :: collect_tests, pf_state, init_pf, run_pf, finish_pf, err_u, err_v, h_to_mks, set_eos_state
+public :: layer_mks, g_mks, dx_mks, rho_eos, uniform_expect, density_expect, pgf_lines, int_char
+public :: T_ref_C, S_ref_ppt, eos_lines
 
 real, parameter :: T_ref_C = 5.0      !< The uniform temperature of the tests with an equation of state [degC]
 real, parameter :: S_ref_ppt = 35.0   !< The salinity at the west of the tests with an equation of state [ppt]
@@ -75,6 +79,8 @@ type :: pf_state
   type(EOS_type) :: EOS                      !< The equation of state
   type(SAL_CS) :: SAL                        !< The self-attraction and loading control structure
   logical :: use_sal = .false.               !< True if the state has self-attraction and loading
+  type(tidal_forcing_CS) :: tides            !< The tidal forcing control structure
+  logical :: use_tides = .false.             !< True if the state has tidal forcing
   type(thermo_var_ptrs) :: tv                !< The thermodynamic state
   real, pointer :: p_atm(:,:) => NULL()      !< The atmospheric pressure, if this is associated [R L2 T-2 ~> Pa]
   real, allocatable :: h(:,:,:)              !< Layer thicknesses [H ~> m or kg m-2]
@@ -141,7 +147,7 @@ end function g_mks
 
 !> Open a test, read the pressure force parameters, and allocate and initialize a state of uniform layers
 !! with no equation of state.
-subroutine init_pf(fx, st, name, lines, gfs, use_sal)
+subroutine init_pf(fx, st, name, lines, gfs, use_sal, use_tides)
   type(test_fixture_type), intent(inout) :: fx !< The test fixture, which this opens
   type(pf_state), target, intent(inout) :: st !< The state, which this sets up
   character(len=*), intent(in) :: name      !< A name for the test
@@ -149,6 +155,7 @@ subroutine init_pf(fx, st, name, lines, gfs, use_sal)
   real, optional, intent(in) :: gfs         !< If present, the ratio of the reduced gravity of the top interface to
                                             !! the gravitational acceleration [nondim]
   logical, optional, intent(in) :: use_sal  !< If true, initialize self-attraction and loading
+  logical, optional, intent(in) :: use_tides !< If true, initialize the tidal forcing
   ! Local variables
   integer :: isd, ied, jsd, jed, IsdB, IedB, JsdB, JedB, nz
 
@@ -165,7 +172,19 @@ subroutine init_pf(fx, st, name, lines, gfs, use_sal)
   allocate(st%eta(isd:ied,jsd:jed), source=0.0)
   st%use_sal = .false.
   if (present(use_sal)) st%use_sal = use_sal
-  if (st%use_sal) then
+  st%use_tides = .false.
+  if (present(use_tides)) st%use_tides = use_tides
+  if (st%use_tides) then
+    call set_calendar_type(GREGORIAN)
+    call tidal_forcing_init(fx%Time, fx%G, fx%US, fx%PF, st%tides)
+  endif
+  if (st%use_sal .and. st%use_tides) then
+    call SAL_init(st%h, st%tv, fx%G, fx%GV, fx%US, fx%PF, st%SAL)
+    call PressureForce_init(fx%Time, fx%G, fx%GV, fx%US, fx%PF, fx%diag, st%CS, st%ADp, SAL_CSp=st%SAL, &
+                            tides_CSp=st%tides)
+  elseif (st%use_tides) then
+    call PressureForce_init(fx%Time, fx%G, fx%GV, fx%US, fx%PF, fx%diag, st%CS, st%ADp, tides_CSp=st%tides)
+  elseif (st%use_sal) then
     call SAL_init(st%h, st%tv, fx%G, fx%GV, fx%US, fx%PF, st%SAL)
     call PressureForce_init(fx%Time, fx%G, fx%GV, fx%US, fx%PF, fx%diag, st%CS, st%ADp, SAL_CSp=st%SAL)
   else
@@ -213,6 +232,11 @@ subroutine finish_pf(fx, st)
 
   fx%GV%g_prime(1) = st%gp_save
   if (st%use_sal) call SAL_end(st%SAL)
+  if (st%use_tides) then
+    call tidal_forcing_end(st%tides)
+    if (allocated(st%tides%tide_fn)) deallocate(st%tides%tide_fn)
+    if (allocated(st%tides%tide_un)) deallocate(st%tides%tide_un)
+  endif
   if (associated(st%p_atm)) deallocate(st%p_atm)
   if (associated(st%ALE_CSp)) call ALE_end(st%ALE_CSp)
   st%p_atm => NULL() ; st%ADp => NULL()
