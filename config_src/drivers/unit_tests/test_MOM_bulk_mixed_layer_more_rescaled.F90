@@ -13,9 +13,7 @@ use MOM_testdrive_utils, only : run_unit_test_driver
 implicit none
 
 call test_infra_init()
-call set_test_grid_params([character(len=40) :: 'COORD_CONFIG = "layer_ref"', 'Z_RESCALE_POWER = 11', &
-                          'L_RESCALE_POWER = -7', 'T_RESCALE_POWER = 5', 'H_RESCALE_POWER = -3', &
-                          'R_RESCALE_POWER = 4', 'C_RESCALE_POWER = 2', 'S_RESCALE_POWER = 3'])
+call set_test_grid_params([character(len=26) :: 'COORD_CONFIG = "layer_ref"'], rescaled=.true.)
 call run_unit_test_driver(collect_tests, "test_MOM_bulk_mixed_layer_more_rescaled")
 call test_infra_end()
 

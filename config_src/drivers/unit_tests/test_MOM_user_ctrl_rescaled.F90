@@ -14,9 +14,7 @@ use MOM_testdrive_utils, only : run_unit_test_driver
 implicit none
 
 call test_infra_init()
-call set_test_grid_params([character(len=40) :: 'WESTLON = -200.0', 'SOUTHLAT = -150.0', &
-                          'Z_RESCALE_POWER = 11', 'L_RESCALE_POWER = -7', 'T_RESCALE_POWER = 5', &
-                          'H_RESCALE_POWER = -3', 'R_RESCALE_POWER = 4', 'S_RESCALE_POWER = 2', 'C_RESCALE_POWER = 3'])
+call set_test_grid_params([character(len=17) :: 'WESTLON = -200.0', 'SOUTHLAT = -150.0'], rescaled=.true.)
 call run_unit_test_driver(collect_tests, "test_MOM_user_ctrl_rescaled")
 call test_infra_end()
 

@@ -18,10 +18,8 @@ call set_test_diagnostics([character(len=60) :: &
     'ocean_model:salt_int', 'ocean_model:mass_wt', 'ocean_model:col_mass', 'ocean_model:col_height', &
     'ocean_model:pbo'])
 call test_infra_init()
-call set_test_grid_params([character(len=40) :: 'F_0 = 1.0e-4', 'BETA = 1.0e-11', 'BOUSSINESQ = False', &
-    'SEMI_BOUSSINESQ = False', &
-    'Z_RESCALE_POWER = 11', 'L_RESCALE_POWER = -7', 'T_RESCALE_POWER = 5', 'H_RESCALE_POWER = -3', &
-    'R_RESCALE_POWER = 4', 'Q_RESCALE_POWER = -5'])
+call set_test_grid_params([character(len=23) :: 'F_0 = 1.0e-4', 'BETA = 1.0e-11', 'BOUSSINESQ = False', &
+                           'SEMI_BOUSSINESQ = False'], rescaled=.true.)
 call run_unit_test_driver(collect_tests, "test_MOM_diagnostics_accurate_rescaled")
 call test_infra_end()
 

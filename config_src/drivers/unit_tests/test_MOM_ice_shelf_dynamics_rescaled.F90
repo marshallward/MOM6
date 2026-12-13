@@ -14,10 +14,7 @@ implicit none
 
 call write_shelf_input_nml()
 call test_infra_init()
-call set_test_grid_params([character(len=40) :: 'NIGLOBAL = 8', 'LENLON = 800.0', &
-                          'Z_RESCALE_POWER = 11', 'L_RESCALE_POWER = -7', 'T_RESCALE_POWER = 5', &
-                          'H_RESCALE_POWER = -3', 'R_RESCALE_POWER = 4', 'S_RESCALE_POWER = 2', &
-                          'C_RESCALE_POWER = 3', 'Q_RESCALE_POWER = 7'])
+call set_test_grid_params([character(len=14) :: 'NIGLOBAL = 8', 'LENLON = 800.0'], rescaled=.true.)
 call run_unit_test_driver(collect_tests, "test_MOM_ice_shelf_dynamics_rescaled")
 call test_infra_end()
 

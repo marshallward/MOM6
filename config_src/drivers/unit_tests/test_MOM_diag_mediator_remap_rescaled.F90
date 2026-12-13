@@ -6,7 +6,7 @@
 program test_MOM_diag_mediator_remap_rescaled
 
 use MOM_diag_mediator_remap_tests, only : collect_tests, set_remap_grid_params, set_remap_requests
-use MOM_test_fixture, only : set_test_diagnostics, test_infra_end, test_infra_init
+use MOM_test_fixture, only : set_test_diagnostics, test_infra_end, test_infra_init, standard_rescaling
 use MOM_testdrive_utils, only : run_unit_test_driver
 
 implicit none
@@ -27,8 +27,7 @@ call set_test_diagnostics([character(len=60) :: &
     'ocean_model_z:dz_ext_xyave', 'ocean_model_sigma:ds_TLp', &
     'ocean_model_sigma:ds_Ti', 'ocean_model_sigma:ds_ext'])
 call test_infra_init()
-call set_remap_grid_params([character(len=40) :: 'Z_RESCALE_POWER = 11', 'L_RESCALE_POWER = -7', &
-                           'T_RESCALE_POWER = 5', 'H_RESCALE_POWER = -3', 'R_RESCALE_POWER = 4'])
+call set_remap_grid_params(standard_rescaling)
 call run_unit_test_driver(collect_tests, "test_MOM_diag_mediator_remap_rescaled")
 call test_infra_end()
 

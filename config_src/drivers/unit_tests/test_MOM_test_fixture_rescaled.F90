@@ -14,8 +14,7 @@ implicit none
 
 call set_test_diagnostics([character(len=40) :: 'ocean_model:fixture_test_field'])
 call test_infra_init()
-call set_test_grid_params([character(len=40) :: 'Z_RESCALE_POWER = 11', 'L_RESCALE_POWER = -7', &
-                          'T_RESCALE_POWER = 5', 'H_RESCALE_POWER = -3'])
+call set_test_grid_params(rescaled=.true.)
 call run_unit_test_driver(collect_tests, "test_MOM_test_fixture_rescaled")
 call test_infra_end()
 

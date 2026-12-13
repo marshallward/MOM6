@@ -34,8 +34,7 @@ call set_test_diagnostics([character(len=60) :: &
     'ocean_model:dmo_vext', 'ocean_model:dmo_pu', 'ocean_model:dmo_pv', 'ocean_model:dmo_psu', &
     'ocean_model:dmo_psv', 'ocean_model:dmo_custom'])
 call test_infra_init()
-call set_test_grid_params([character(len=40) :: 'Z_RESCALE_POWER = 11', 'L_RESCALE_POWER = -7', &
-                          'T_RESCALE_POWER = 5', 'H_RESCALE_POWER = -3', 'R_RESCALE_POWER = 4'])
+call set_test_grid_params(rescaled=.true.)
 call run_unit_test_driver(collect_tests, "test_MOM_diag_mediator_rescaled")
 call test_infra_end()
 

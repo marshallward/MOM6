@@ -26,10 +26,8 @@ call set_test_diagnostics([character(len=60) :: &
     'ocean_model:col_mass', 'ocean_model:pbo', 'ocean_model:SST', 'ocean_model:conSST', 'ocean_model:SSS', &
     'ocean_model:absSSS', 'ocean_model:SST_sq', 'ocean_model:SSS_sq'])
 call test_infra_init()
-call set_test_grid_params([character(len=40) :: 'F_0 = 1.0e-4', 'BETA = 1.0e-11', 'BOUSSINESQ = False', &
-    'SEMI_BOUSSINESQ = False', &
-    'Z_RESCALE_POWER = 11', 'L_RESCALE_POWER = -7', 'T_RESCALE_POWER = 5', 'H_RESCALE_POWER = -3', &
-    'R_RESCALE_POWER = 4', 'Q_RESCALE_POWER = -5'])
+call set_test_grid_params([character(len=23) :: 'F_0 = 1.0e-4', 'BETA = 1.0e-11', 'BOUSSINESQ = False', &
+                           'SEMI_BOUSSINESQ = False'], rescaled=.true.)
 call run_unit_test_driver(collect_tests, "test_MOM_diagnostics_teos_rescaled")
 call test_infra_end()
 

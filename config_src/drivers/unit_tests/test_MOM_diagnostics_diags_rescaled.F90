@@ -47,9 +47,7 @@ call set_test_diagnostics([character(len=60) :: &
     'ocean_model:dxCv', 'ocean_model:dyCv', 'ocean_model:dyCuo', 'ocean_model:dxCvo', 'ocean_model:sin_rot', &
     'ocean_model:cos_rot', 'ocean_model:area_t_percent', 'ocean_model:Rho_0', 'ocean_model:C_p'])
 call test_infra_init()
-call set_test_grid_params([character(len=40) :: 'F_0 = 1.0e-4', 'BETA = 1.0e-11', 'Z_RESCALE_POWER = 11', &
-    'L_RESCALE_POWER = -7', 'T_RESCALE_POWER = 5', 'H_RESCALE_POWER = -3', 'R_RESCALE_POWER = 4', &
-    'Q_RESCALE_POWER = -5'])
+call set_test_grid_params([character(len=14) :: 'F_0 = 1.0e-4', 'BETA = 1.0e-11'], rescaled=.true.)
 call run_unit_test_driver(collect_tests, "test_MOM_diagnostics_diags_rescaled")
 call test_infra_end()
 
