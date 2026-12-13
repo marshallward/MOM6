@@ -171,6 +171,7 @@ jobs:
 
       - name: Compile unit tests
         run: |
+          git submodule update --init pkg/test-drive
           make -C .testing -j2 build/unit/test_MOM_file_parser
           make -C .testing -j2 build.unit
 
