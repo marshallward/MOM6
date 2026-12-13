@@ -52,6 +52,10 @@ implicit none ; private
 #include <MOM_memory.h>
 
 public :: collect_tests
+! These are shared with the suites that test the open boundaries further
+public :: obc_case, obc_state, begin_case, end_case, setup_obc_state, end_obc_state, four_segments
+public :: set_normal_profiles, check_normal_vel, ratio_in_layer, radiation_weight, exchange_in_layer
+public :: mixed_segments, data_segments
 
 !> A copy of the horizontal grid and the open boundary structure that is made from the parameters of a test
 type :: obc_case
