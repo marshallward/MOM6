@@ -38,9 +38,25 @@ implicit none ; private
 
 public :: collect_tests
 ! These helpers are also used by the tests of the restarts
-public :: fv, fill2, fill3, nbad2, nbad3, crange, flat2, flat3, read_raw, check_var, check_att, is_neg_zero
+public :: remove_files, fv, fill2, fill3, nbad2, nbad3, crange, flat2, flat3
+public :: read_raw, check_var, check_att, is_neg_zero
 
 contains
+
+!> Delete the named files if they exist, so that a test can be run again in the same directory
+subroutine remove_files(names)
+  character(len=*), intent(in) :: names(:) !< The names of the files to remove
+  integer :: n, u, ios
+  logical :: there
+
+  do n=1,size(names)
+    inquire(file=trim(names(n)), exist=there)
+    if (there) then
+      open(newunit=u, file=trim(names(n)), status='old', iostat=ios)
+      if (ios == 0) close(u, status='delete')
+    endif
+  enddo
+end subroutine remove_files
 
 !> Collect the tests of the file input and output
 subroutine collect_tests(testsuite)
@@ -391,6 +407,10 @@ subroutine test_names_and_text(error)
   character(len=400) :: text
   integer :: u, ios
 
+  call remove_files([character(len=40) :: &
+    "plain.nc", &
+    "io_names_text.txt", &
+    "io_names_missing.txt"])
   call test_fixture_init(fx, "io_names")
   call MOM_io_init(fx%PF)
 
@@ -458,6 +478,7 @@ subroutine test_read_raw(error)
   logical :: bad, found, there
   integer :: dz
 
+  call remove_files([character(len=40) :: "io_raw.nc"])
   call test_fixture_init(fx, "io_raw")
   do i=1,5 ; x1(i) = 0.5*real(i) ; enddo
   do j=1,4 ; do i=1,5 ; x2(i,j) = fv(i, j, 0, 0.0) ; enddo ; enddo
@@ -667,6 +688,7 @@ subroutine test_infra_roundtrip(error)
   integer :: t, k, nk, sz(8), nd, rh(4), ru(4), rv(4), rq(4), i
   logical :: bad
 
+  call remove_files([character(len=40) :: "io_roundtrip.nc"])
   call test_fixture_init(fx, "io_roundtrip")
   G => fx%G ; nk = fx%GV%ke
   sc = fx%US%m_to_L ; sc_in = fx%US%L_to_m
@@ -821,6 +843,7 @@ subroutine test_scaling(error)
   character(len=*), parameter :: fn = "io_scaling.nc"
   integer :: rh(4), i, j, nk, nneg
 
+  call remove_files([character(len=40) :: "io_scaling.nc"])
   call test_fixture_init(fx, "io_scaling")
   G => fx%G ; nk = fx%GV%ke ; rh = crange(G, CENTER)
   vars(1) = var_desc("conv2d", hor_grid='h', z_grid='1', conversion=2.0)
@@ -897,6 +920,7 @@ subroutine test_extra_axes(error)
   character(len=64) :: dn(5)
   integer :: rh(4), nk, m, i, j, k, nd, sz(8), nbad
 
+  call remove_files([character(len=40) :: "io_extra.nc", "io_extra_time.nc"])
   call test_fixture_init(fx, "io_extra")
   tvar(1) = var_desc("tf2d", hor_grid='h', z_grid='1')
   G => fx%G ; nk = fx%GV%ke ; rh = crange(G, CENTER)
@@ -981,6 +1005,7 @@ subroutine test_reopen(error)
   integer :: rh(4), nv, nt, i, j
   real :: sc, s0
 
+  call remove_files([character(len=40) :: "io_reopen.nc", "io_reopen_new.nc"])
   call test_fixture_init(fx, "io_reopen")
   G => fx%G ; rh = crange(G, CENTER) ; sc = fx%US%m_to_L
   vars(1) = var_desc("h2d", units="m", hor_grid='h', z_grid='1')
@@ -1040,6 +1065,7 @@ subroutine test_legacy(error)
   integer :: rh(4), nk, nv, nt, k
   real :: sc
 
+  call remove_files([character(len=40) :: "io_legacy.nc", "io_legacy2.nc"])
   call test_fixture_init(fx, "io_legacy")
   G => fx%G ; nk = fx%GV%ke ; rh = crange(G, CENTER) ; sc = fx%US%m_to_L
   vars(1) = var_desc("h2d", units="m", hor_grid='h', z_grid='1')
@@ -1101,6 +1127,7 @@ subroutine test_netcdf_file(error)
   character(len=*), parameter :: fn = "io_nc.nc"
   integer :: rh(4), nk, nv, nt, nd, k, i, j
 
+  call remove_files([character(len=40) :: "io_nc.nc"])
   call test_fixture_init(fx, "io_nc")
   G => fx%G ; nk = fx%GV%ke ; rh = crange(G, CENTER)
   vars(1) = var_desc("h2d", units="m", hor_grid='h', z_grid='1', conversion=2.0)
@@ -1174,6 +1201,7 @@ subroutine test_vectors(error)
   integer :: rh(4), ru(4), rv(4), rq(4), nk
   real :: sc
 
+  call remove_files([character(len=40) :: "io_vectors.nc"])
   call test_fixture_init(fx, "io_vectors")
   G => fx%G ; nk = fx%GV%ke ; sc = fx%US%m_to_L
   rh = crange(G, CENTER) ; ru = crange(G, EAST_FACE) ; rv = crange(G, NORTH_FACE) ; rq = crange(G, CORNER)
@@ -1232,6 +1260,7 @@ subroutine test_turns(error)
   character(len=*), parameter :: fn = "io_turns.nc"
   integer :: rh(4), nk, i, j, k, n
 
+  call remove_files([character(len=40) :: "io_turns.nc"])
   call test_fixture_init(fx, "io_turns")
   G => fx%G ; nk = fx%GV%ke ; rh = crange(G, CENTER)
   vars(1) = var_desc("h2d", hor_grid='h', z_grid='1') ; vars(2) = var_desc("h3d", hor_grid='h', z_grid='L')

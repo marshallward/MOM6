@@ -18,7 +18,7 @@ use MOM_grid, only : ocean_grid_type
 use MOM_io, only : vardesc, var_desc, axis_info, set_axis_info, delete_axis_info, read_attribute, file_exists
 use MOM_io, only : CENTER, CORNER, EAST_FACE, NORTH_FACE
 use MOM_io_tests, only : fv, fill2, fill3, nbad2, nbad3, crange, flat2, flat3
-use MOM_io_tests, only : read_raw, check_var, check_att, is_neg_zero
+use MOM_io_tests, only : read_raw, check_var, check_att, is_neg_zero, remove_files
 use MOM_restart, only : MOM_restart_CS, restart_init, restart_end, restore_state, register_restart_field
 use MOM_restart, only : register_restart_pair, save_restart, query_initialized, set_initialized
 use MOM_restart, only : only_read_from_restarts, restart_registry_lock, restart_init_end, restart_files_exist
@@ -204,6 +204,7 @@ subroutine test_roundtrip(error)
   logical :: ok
 
   call test_fixture_init(fx, "rst_roundtrip", [character(len=60) :: 'RESTARTFILE = rst_roundtrip'])
+  call remove_files([character(len=40) :: "rst_roundtrip.nc"])
   G => fx%G ; nk = fx%GV%ke
   rh = crange(G, CENTER) ; ru = crange(G, EAST_FACE) ; rv = crange(G, NORTH_FACE) ; rq = crange(G, CORNER)
   call alloc_fields(F1, G, nk) ; call alloc_fields(F2, G, nk)
@@ -299,6 +300,7 @@ subroutine test_rotated(error)
 
   call test_fixture_init(fx, "rst_rotated", [character(len=60) :: 'RESTARTFILE = rst_rotated', &
                          'ROTATE_INDEX = True', 'INDEX_TURNS = 2'])
+  call remove_files([character(len=40) :: "rst_rotated.nc"])
   G => fx%G ; nk = fx%GV%ke
   rh = crange(G, CENTER) ; ru = crange(G, EAST_FACE) ; rv = crange(G, NORTH_FACE)
   call alloc_fields(F1, G, nk) ; call alloc_fields(F2, G, nk)
@@ -407,6 +409,7 @@ subroutine test_files(error)
   integer :: nk, rh(4)
   logical :: new_run
 
+  call remove_files([character(len=40) :: "rst_files.nc", "rst_files_1.nc"])
   call test_fixture_init(fx, "rst_files")
   G => fx%G ; nk = fx%GV%ke ; rh = crange(G, CENTER)
   call alloc_fields(Fa, G, nk) ; call alloc_fields(Fb, G, nk) ; call alloc_fields(Fr, G, nk)
@@ -487,6 +490,7 @@ subroutine test_only_read(error)
   logical :: ok
 
   call test_fixture_init(fx, "rst_only", [character(len=60) :: 'RESTARTFILE = rst_only'])
+  call remove_files([character(len=40) :: "rst_only.nc"])
   G => fx%G ; nk = fx%GV%ke ; rh = crange(G, CENTER) ; ru = crange(G, EAST_FACE) ; rv = crange(G, NORTH_FACE)
   call alloc_fields(F1, G, nk) ; call alloc_fields(F2, G, nk)
   call fill_fields(F1, fx, 0.0)
@@ -553,6 +557,10 @@ subroutine test_checksums(error)
   logical :: found
 
   call test_fixture_init(fx, "rst_chk_a", [character(len=60) :: 'RESTARTFILE = rst_chk_a'])
+  call remove_files([character(len=40) :: &
+    "rst_chk_a.nc", &
+    "rst_chk_b.nc", &
+    "rst_chk_c.nc"])
   G => fx%G ; nk = fx%GV%ke ; rh = crange(G, CENTER) ; rv = crange(G, NORTH_FACE)
   allocate(a2(G%isd:G%ied, G%jsd:G%jed), v2(G%isd:G%ied, G%JsdB:G%JedB), h3(G%isd:G%ied, G%jsd:G%jed, nk))
   call fill2(a2, 0.0, fx%US%m_to_Z) ; call fill2(v2, 3.0, fx%US%m_s_to_L_T) ; call fill3(h3, 4.0, 1.0 / fx%GV%H_to_MKS)
@@ -721,6 +729,7 @@ subroutine test_optional(error)
   integer :: nk, rh(4)
 
   call test_fixture_init(fx, "rst_optional", [character(len=60) :: 'RESTARTFILE = rst_optional'])
+  call remove_files([character(len=40) :: "rst_optional.nc"])
   G => fx%G ; nk = fx%GV%ke ; rh = crange(G, CENTER)
   call alloc_fields(F1, G, nk) ; call alloc_fields(F2, G, nk)
   call fill_fields(F1, fx, 0.0)
@@ -761,6 +770,11 @@ subroutine test_names_and_parallel(error)
   integer, allocatable :: dims(:)
 
   call test_fixture_init(fx, "rst_names", [character(len=60) :: 'RESTARTFILE = rst_names'])
+  call remove_files([character(len=40) :: &
+    "rst_names.nc", &
+    "rst_names_Y2001_D064_S21600.nc", &
+    "rst_names_other.nc", &
+    "rst_zeros.nc"])
   G => fx%G ; nk = fx%GV%ke ; rh = crange(G, CENTER)
   call alloc_fields(F1, G, nk) ; call alloc_fields(F2, G, nk)
   call fill_fields(F1, fx, 0.0)
