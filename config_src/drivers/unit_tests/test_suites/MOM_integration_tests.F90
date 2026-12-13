@@ -39,7 +39,7 @@ use MOM_wave_interface, only : wave_parameters_CS, MOM_wave_interface_init
 use MOM_diag_mediator, only : diag_ctrl, diag_mediator_end
 use MOM_verticalGrid, only : verticalGrid_type
 use testdrive, only : error_type, new_unittest, unittest_type
-use MOM_testdrive_utils, only : check, check_real, fail, set_failure_hook
+use MOM_testdrive_utils, only : check, check_real, fail, set_failure_hook, to_string
 
 implicit none ; private
 
@@ -47,7 +47,8 @@ implicit none ; private
 
 public :: collect_adiabatic_tests, collect_layered_tests, collect_ale_tests, collect_unsplit_tests
 public :: collect_unsplit_RK2_tests, collect_sigma_tests, collect_diabfirst_tests, collect_rotated_tests
-public :: collect_nonbous_tests, collect_obc_tests, collect_waves_tests, collect_restart_tests, integration_end
+public :: collect_ale_rescaled_tests, collect_nonbous_tests, collect_obc_tests, collect_waves_tests
+public :: collect_restart_tests, integration_end
 
 !> The description of a run of the model
 type :: run_spec
@@ -159,6 +160,13 @@ subroutine collect_ale_tests(tests)
 
   tests = [ new_unittest("ALE z* split RK2 with ePBL and diabatic-first single calls", test_ale) ]
 end subroutine collect_ale_tests
+
+!> Collect the tests of an ALE z* model with ePBL and rescaled units
+subroutine collect_ale_rescaled_tests(tests)
+  type(unittest_type), allocatable, intent(out) :: tests(:) !< Named tests
+
+  tests = [ new_unittest("ALE z* split RK2 with ePBL and rescaled units", test_ale_rescaled) ]
+end subroutine collect_ale_rescaled_tests
 
 !> Collect the tests of an unsplit RK3 model with thermodynamics and ALE
 subroutine collect_unsplit_tests(tests)
@@ -282,13 +290,13 @@ subroutine test_layered(error)
   call check(error, res%saw_unsynced, more="layered: not synchronized between dynamics and thermodynamics calls")
 end subroutine test_layered
 
-!> An ALE z* split RK2 model with ePBL and the current diabatic driver, advanced with single calls.
-subroutine test_ale(error)
-  type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(run_spec) :: spec ! The run to make
-  type(run_result) :: res ! The results of the run
+!> The description of the ALE z* run with split RK2, ePBL and many optional parameterizations
+function ale_spec(name, rescaled) result(spec)
+  character(len=*), intent(in) :: name !< The name of the run
+  logical, intent(in) :: rescaled !< If true, the model's internal units are rescaled from MKS
+  type(run_spec) :: spec !< The description of the run
 
-  spec%name = "ale"
+  spec%name = name
   spec%params = [character(len=120) :: &
     'SPLIT = True', 'USE_POROUS_BARRIER = False', 'NIGLOBAL = 8', 'NJGLOBAL = 6', 'NK = 8', &
     'NIHALO = 4', 'NJHALO = 4', 'DT = 1800.0', 'DT_THERM = 3600.0', &
@@ -302,15 +310,42 @@ subroutine test_ale(error)
     'KHTR = 1.0', 'THICKNESSDIFFUSE = True', 'KHTH = 1.0', 'MIXEDLAYER_RESTRAT = True', &
     'FOX_KEMPER_ML_RESTRAT_COEF = 5.0', 'DO_GEOTHERMAL = True', 'GEOTHERMAL_SCALE = 0.05', &
     'EQN_OF_STATE = "WRIGHT"', 'MAXVEL = 10.0']
+  if (rescaled) spec%params = [character(len=120) :: spec%params, &
+    'Z_RESCALE_POWER = 11', 'L_RESCALE_POWER = -7', 'T_RESCALE_POWER = 5', 'H_RESCALE_POWER = -3', &
+    'R_RESCALE_POWER = 4', 'Q_RESCALE_POWER = 3', 'C_RESCALE_POWER = 2', 'S_RESCALE_POWER = -2']
   spec%dt = 1800.0 ; spec%dt_forcing = 3600.0 ; spec%dt_therm = 3600.0 ; spec%n_rest = 2 ; spec%n_forced = 3
   spec%use_temp = .true.
   spec%taux = 0.1 ; spec%heat = -50.0 ; spec%geo_heat = 0.05
+end function ale_spec
+
+!> An ALE z* split RK2 model with ePBL and thermodynamics.
+subroutine test_ale(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(run_spec) :: spec ! The run to make
+  type(run_result) :: res ! The results of the run
+
+  spec = ale_spec("ale", .false.)
   call run_model(spec, res)
 
   call check_state(error, res, spec, "ALE")
   call check(error, res%use_temp, more="ALE: temperature is a state variable")
   call check(error, res%synced_end, more="ALE: synchronized after a single step call")
 end subroutine test_ale
+
+!> The ALE model of test_ale with every dimensional unit of the model rescaled by a power of 2.  All the
+!! quantities that are checked are converted to MKS units, so the checks are the same as for test_ale.
+subroutine test_ale_rescaled(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(run_spec) :: spec ! The run to make
+  type(run_result) :: res ! The results of the run
+
+  spec = ale_spec("ale_rescaled", .true.)
+  call run_model(spec, res)
+
+  call check_state(error, res, spec, "rescaled ALE")
+  call check(error, res%use_temp, more="rescaled ALE: temperature is a state variable")
+  call check(error, res%synced_end, more="rescaled ALE: synchronized after a single step call")
+end subroutine test_ale_rescaled
 
 !> An unsplit RK3 ALE model with thermodynamics.
 subroutine test_unsplit(error)
@@ -402,8 +437,17 @@ subroutine test_diabfirst(error)
   spec%split_calls = .true. ; spec%diabatic_first = .true. ; spec%use_temp = .true. ; spec%check_melt = .false.
   spec%taux = 0.1 ; spec%heat = -50.0
   ! The alternate split RK2b step adds 2.5% less impulse than the wind stress supplies in a run of three
-  ! coupling intervals, and the same absolute amount (27 Pa s) in a run of six, so this is a fixed
-  ! start-up lag of about a third of a dynamics step rather than a drag.
+  ! coupling intervals, and the same absolute amount (27 Pa s) in a run of six, so the shortfall is a fixed
+  ! offset and not a drag.  It was investigated by varying this run: the split RK2 stepper, with the same
+  ! barotropic solver, supplies the impulse exactly (to 1e-15) at every time step.  RK2b supplies it exactly
+  ! (to 1e-7) when the barotropic solver needs only one substep per dynamics step (DT up to about 600 s here, and
+  ! also at a larger DT if DTBT makes one substep suffice), and falls short as soon as there are two or more
+  ! substeps, by a fixed amount of about 0.3 DT of the stress (DT = 720 to 1200 s, so the percentage depends on
+  ! the run length) that grows to about 0.5 DT at 6 substeps.  It is unaffected by BE, BEGW, KV,
+  ! DTBT_RESET_PERIOD, VISC_REM_BUG, the thickness diffusion, the interface filter or porous barriers, and it
+  ! is smaller with more layers.  So this looks like a property of how RK2b combines the time-filtered
+  ! barotropic velocity with the baroclinic update, or a defect in it, and not like start-up in this test,
+  ! but it has not been traced to a line of src/.  The tolerance is kept wide enough for it.
   spec%momentum_tol = 3.0e-2
   call run_model(spec, res)
 
@@ -538,21 +582,80 @@ function restart_spec(name, n_steps, restart_in, state_file) result(spec)
   spec%restart_in = restart_in ; spec%state_file = state_file
 end function restart_spec
 
+!> Quote a string for use as a single word of a POSIX shell command
+function shell_quote(str) result(quoted)
+  character(len=*), intent(in) :: str !< The string to quote
+  character(len=:), allocatable :: quoted !< The quoted string
+  integer :: n ! A character index
+
+  quoted = "'"
+  do n=1,len_trim(str)
+    if (str(n:n) == "'") then ; quoted = quoted//"'\''" ; else ; quoted = quoted//str(n:n) ; endif
+  enddo
+  quoted = quoted//"'"
+end function shell_quote
+
+!> Return the last lines of a text file, or a note if it cannot be read
+function file_tail(filename, n_lines) result(tail)
+  character(len=*), intent(in) :: filename !< The name of the file
+  integer, intent(in) :: n_lines !< The maximum number of lines to return
+  character(len=:), allocatable :: tail !< The last lines of the file, separated by new lines
+  character(len=200) :: ring(n_lines) ! The last lines that were read
+  character(len=200) :: line ! The line that was read last
+  integer :: unit, ios, n, count ! A file unit, an I/O status, a line index and the number of lines read
+
+  tail = "  (cannot read "//trim(filename)//")"
+  open(newunit=unit, file=filename, status='old', action='read', iostat=ios)
+  if (ios /= 0) return
+  count = 0
+  do
+    read(unit, '(a)', iostat=ios) line
+    if (ios /= 0) exit
+    if (line(1:min(10, len(line))) == "profiling:") cycle ! Noise from a coverage build
+    count = count + 1 ; ring(modulo(count-1, n_lines)+1) = line
+  enddo
+  close(unit)
+  tail = ""
+  do n=max(1, count-n_lines+1), count
+    tail = tail//"  "//trim(ring(modulo(n-1, n_lines)+1))//new_line('a')
+  enddo
+end function file_tail
+
 !> Run a copy of this program as a separate process, in its own directory, with a marker in its environment
 !! that makes the restart test run a single phase.  A second process is needed because the diagnostic axes
 !! of the infrastructure can only be registered once in a process, so the model can only be initialized once.
-subroutine run_phase_process(phase, dir, ok)
+!!
+!! The child inherits the environment of this process, so that it finds the same libraries, temporary
+!! directories and scheduler settings, except for the variables with which an MPI launcher gives a process
+!! its rank and its job, which would make the child try to join the job of its parent.  Without these the
+!! child starts as a single-process MPI job.  The path of the executable is found from /proc, and if that is
+!! not available, from the name that this program was started with.
+subroutine run_phase_process(phase, dir, ok, report)
   character(len=*), intent(in) :: phase !< The phase for the child to run, A or B
   character(len=*), intent(in) :: dir !< The directory in which the child runs
   logical, intent(out) :: ok !< True if the child process ran and stopped normally
-  character(len=1024) :: exe ! The name of this program
+  character(len=:), allocatable, intent(out) :: report !< If the child failed, the end of its output
+  character(len=1024) :: arg0 ! The name that this program was started with
+  character(len=:), allocatable :: cmd ! The shell command that runs the child
   integer :: stat ! The exit status of the child
 
-  call get_command_argument(0, exe)
-  call execute_command_line('E=$(realpath '//trim(exe)//') && mkdir -p '//trim(dir)//' && cd '//trim(dir)// &
-      ' && env -i PATH="$PATH" LD_LIBRARY_PATH="$LD_LIBRARY_PATH" HOME="$HOME" MOM_UT_PHASE='//phase// &
-      ' "$E" > stdout 2> stderr', wait=.true., exitstat=stat)
+  call get_command_argument(0, arg0)
+  ! $PPID is this process, as the shell that runs the command is a child of it
+  cmd = 'A='//shell_quote(arg0)//'; E=$(readlink -f /proc/$PPID/exe 2>/dev/null); '// &
+        'if [ ! -x "$E" ]; then case "$A" in '// &
+        '*/*) E=$(cd "$(dirname "$A")" && pwd -P)/$(basename "$A");; *) E=$(command -v "$A");; esac; fi; '// &
+        '[ -x "$E" ] || { echo "cannot find the executable $A" >&2; exit 127; }; '// &
+        'mkdir -p '//shell_quote(dir)//' && cd '//shell_quote(dir)//' && '// &
+        'for v in $(env | cut -d= -f1 | grep -E "^(PMIX_|PMI_|HYDRA_|OMPI_COMM_WORLD_|OMPI_WORLD_|'// &
+        'PRTE_LAUNCHED$|PRTE_SHARED_FS$|OMPI_UNIVERSE_SIZE$|OMPI_NUM_APP_CTX$|OMPI_FILE_LOCATION$|'// &
+        'OMPI_COMMAND$|OMPI_ARGV$|OMPI_MCA_num_procs$|OMPI_MCA_initial_wdir$|OMPI_MCA_cpu_type$)"); '// &
+        'do unset "$v"; done; MOM_UT_PHASE='//phase//' "$E" > stdout 2> stderr'
+  call execute_command_line(cmd, wait=.true., exitstat=stat)
   ok = (stat == 0)
+  report = ""
+  if (.not.ok) report = new_line('a')//"exit status "//to_string(stat)//", end of "//trim(dir)// &
+                        "/stderr:"//new_line('a')//file_tail(trim(dir)//"/stderr", 15)// &
+                        "end of "//trim(dir)//"/stdout:"//new_line('a')//file_tail(trim(dir)//"/stdout", 8)
 end subroutine run_phase_process
 
 !> A restart round trip: one run of two coupling intervals is saved and a second run is started from its
@@ -565,6 +668,7 @@ subroutine test_restart(error)
   type(run_result) :: res_A, res_B ! The records of the first-half run and the continuous run
   character(len=8) :: phase ! The phase of the test that this process runs
   logical :: ok_A, ok_B ! True if the child processes ran
+  character(len=:), allocatable :: report_A, report_B ! The end of the output of a child that failed
   integer :: stat ! The status of the environment query
 
   call get_environment_variable("MOM_UT_PHASE", phase, status=stat)
@@ -578,11 +682,11 @@ subroutine test_restart(error)
     return
   endif
 
-  call execute_command_line('rm -rf restart_A restart_B', wait=.true.)
-  call run_phase_process("A", "restart_A", ok_A)
-  call run_phase_process("B", "restart_B", ok_B)
-  call check(error, ok_A, more="restart: the process that runs the first two intervals ran")
-  call check(error, ok_B, more="restart: the process that runs the uninterrupted four intervals ran")
+  call execute_command_line('rm -rf restart_A restart_B', wait=.true.) ! The directories that this test makes
+  call run_phase_process("A", "restart_A", ok_A, report_A)
+  call run_phase_process("B", "restart_B", ok_B, report_B)
+  call check(error, ok_A, more="restart: the process that runs the first two intervals ran"//report_A)
+  call check(error, ok_B, more="restart: the process that runs the uninterrupted four intervals ran"//report_B)
   if (.not.(ok_A .and. ok_B)) return
   call read_record("restart_A/state.txt", res_A%record)
   call read_record("restart_B/state.txt", res_B%record)
@@ -1042,8 +1146,14 @@ subroutine write_input_files(spec)
   type(run_spec), intent(in) :: spec !< The description of the run
   integer :: unit, n ! A file unit and a line index
 
-  call execute_command_line('rm -rf RESTART INPUT ocean.stats ocean.stats.nc seaice.stats exitcode '// &
-                            'MOM_parameter_doc.* *_IC.nc *.nc *.nc.* logfile.*.out', wait=.true.)
+  ! Remove only the directories and files that this suite and the model write for it.  The names are listed
+  ! because the program may be run in a directory that holds other files.
+  call execute_command_line('rm -rf RESTART INPUT', wait=.true.)
+  call execute_command_line('rm -f ocean.stats ocean.stats.nc seaice.stats exitcode '// &
+                            'MOM_parameter_doc.all MOM_parameter_doc.short MOM_parameter_doc.layout '// &
+                            'MOM_parameter_doc.debugging Vertical_coordinate.nc ocean_geometry.nc '// &
+                            shell_quote(trim(ic_name(spec))//'.nc')//' available_diags.* logfile.*.out '// &
+                            'warnfile.*.out', wait=.true.)
   call execute_command_line('mkdir -p RESTART', wait=.true.)
 
   open(newunit=unit, file='input.nml', status='replace', action='write')
