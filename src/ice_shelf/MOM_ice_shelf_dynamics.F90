@@ -43,6 +43,14 @@ public ice_time_step_CFL, ice_shelf_dyn_end, change_in_draft, write_ice_shelf_en
 public shelf_advance_front, ice_shelf_min_thickness_calve, calve_to_mask, volume_above_floatation
 public masked_var_grounded
 
+! These are exposed only for the unit tests in config_src/drivers/unit_tests.
+#ifdef MOM6_UNIT_TEST
+public :: calc_shelf_driving_stress, update_velocity_masks, ice_shelf_solve_outer, calc_shelf_visc
+public :: calc_shelf_basal_prefactors, calc_shelf_taub, interpolate_H_to_B, ice_shelf_advect
+public :: slope_limiter, quad_area, bilinear_shape_functions, update_OD_ffrac, update_OD_ffrac_uncoupled
+public :: ice_shelf_temp, initialize_diagnostic_fields, ice_visc_diag
+#endif
+
 ! SSA inner solver flags
 integer, parameter :: INNER_CG = 1       !< Conjugate gradient (default)
 integer, parameter :: INNER_MINRES = 2   !< MINRES
@@ -54,7 +62,11 @@ integer, parameter :: INNER_CR = 3       !< Conjugate residual
 ! vary with the Boussinesq approximation, the Boussinesq variant is given first.
 
 !> The control structure for the ice shelf dynamics.
+#ifdef MOM6_UNIT_TEST
+type, public :: ice_shelf_dyn_CS ! The components are exposed only for the unit tests in config_src/drivers/unit_tests.
+#else
 type, public :: ice_shelf_dyn_CS ; private
+#endif
   real, pointer, dimension(:,:) :: u_shelf => NULL() !< the zonal velocity of the ice shelf/sheet
                                        !! on q-points (B grid) [L T-1 ~> m s-1]
   real, pointer, dimension(:,:) :: v_shelf => NULL() !< the meridional velocity of the ice shelf/sheet
