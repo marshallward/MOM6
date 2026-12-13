@@ -29,6 +29,7 @@ use MOM_fixed_initialization, only : MOM_initialize_fixed
 use MOM_grid, only : ocean_grid_type, MOM_grid_init
 use MOM_hor_index, only : hor_index_type, hor_index_init
 use MOM_open_boundary, only : ocean_OBC_type
+use MOM_testdrive_utils, only : set_failure_hook
 use MOM_time_manager, only : time_type, set_time
 use MOM_transcribe_grid, only : copy_dyngrid_to_MOM_grid
 use MOM_unit_scaling, only : unit_scale_type, unit_scaling_init
@@ -37,10 +38,10 @@ use MOM_verticalGrid, only : verticalGrid_type, verticalGridInit
 
 implicit none ; private
 
-#include <MOM_memory.h>
-
 public :: test_fixture_type, test_fixture_init, test_fixture_end, set_test_grid_params
 public :: test_infra_init, test_infra_end, set_test_diagnostics
+public :: shared_grid_copy, save_shared_grid, restore_shared_grid, set_test_fplane
+public :: standard_rescaling
 
 !> The parameters and model structures for a test
 type :: test_fixture_type
@@ -52,6 +53,22 @@ type :: test_fixture_type
                                                     !! diagnostics requested
   type(time_type) :: Time                           !< A model time for registering diagnostics
 end type test_fixture_type
+
+!> A copy of the shared horizontal and vertical grids, which a test that changes them (for example their masks,
+!! Coriolis parameter, layer densities or Boussinesq settings) takes with save_shared_grid before it changes them
+!! and gives back with restore_shared_grid once it is done, so that the later tests in the program see the grids
+!! as they were built.
+type :: shared_grid_copy
+  type(ocean_grid_type),   allocatable :: G  !< The copy of the horizontal grid
+  type(verticalGrid_type), allocatable :: GV !< The copy of the vertical grid
+end type shared_grid_copy
+
+!> The dimensional rescaling that a driver for a rescaled variant of a suite asks for with
+!! set_test_grid_params(rescaled=.true.).  Every dimension is rescaled by a different power of 2, so that
+!! a conversion between any two dimensions that is missing or wrong changes the answers in MKS units.
+character(len=*), parameter :: standard_rescaling(8) = [ character(len=20) :: &
+    'Z_RESCALE_POWER = 11', 'L_RESCALE_POWER = -7', 'T_RESCALE_POWER = 5', 'H_RESCALE_POWER = -3', &
+    'R_RESCALE_POWER = 4', 'Q_RESCALE_POWER = 3', 'C_RESCALE_POWER = 2', 'S_RESCALE_POWER = -2' ]
 
 !> The default parameters, which are used unless the grid parameters or a test set them
 character(len=*), parameter :: default_params(16) = [ character(len=40) :: &
@@ -71,12 +88,26 @@ type(diag_ctrl),         pointer :: shared_diag => NULL() !< The shared diagnost
 
 contains
 
-!> Set the parameters for the grid that the tests in a program share, in place of the defaults.
-!! This is called by a driver before its tests run.
-subroutine set_test_grid_params(params)
-  character(len=*), intent(in) :: params(:) !< Lines of MOM_input text for the grid
+!> Set the parameters for the grid that the tests in a program share, in place of the defaults, and
+!! optionally ask for the standard dimensional rescaling.  This is called by a driver before its tests run.
+!! The parameters given here take precedence over the standard rescaling.
+subroutine set_test_grid_params(params, rescaled)
+  character(len=*), optional, intent(in) :: params(:) !< Lines of MOM_input text for the grid
+  logical,          optional, intent(in) :: rescaled  !< If present and true, use the standard rescaling
+                                                      !! of every dimension, as in standard_rescaling
 
-  grid_params = params
+  ! Local variables
+  integer :: n_par, n_scale, n ! The numbers of parameters given and of rescaling lines, and a line index
+
+  n_par = 0 ; if (present(params)) n_par = size(params)
+  n_scale = 0
+  if (present(rescaled)) then ; if (rescaled) n_scale = size(standard_rescaling) ; endif
+  if (allocated(grid_params)) deallocate(grid_params)
+  ! The lines are copied one at a time, as some compilers mishandle array constructors that change
+  ! the length of character parameters.
+  allocate(grid_params(n_par + n_scale))
+  do n=1,n_par ; grid_params(n) = params(n) ; enddo
+  do n=1,n_scale ; grid_params(n_par+n) = standard_rescaling(n) ; enddo
 end subroutine set_test_grid_params
 
 !> Set the diagnostics that the tests in a program request, each given as "module:field" (for
@@ -104,26 +135,30 @@ subroutine test_infra_init()
   inquire(file='input.nml', exist=exists)
   if (.not.exists) then
     open(newunit=unit, file='input.nml', status='new', action='write', iostat=ios)
-    if (ios == 0) close(unit)
+    if (ios /= 0) error stop "MOM_test_fixture: unable to create input.nml"
+    close(unit)
   endif
   ! The diagnostic table is always rewritten, as it lists the diagnostics that this program requests.
   open(newunit=unit, file='diag_table', status='replace', action='write', iostat=ios)
-  if (ios == 0) then
-    write(unit, '(a)') 'MOM6 unit tests'
-    write(unit, '(a)') '1 1 1 0 0 0'
-    if (allocated(diag_fields)) then
-      write(unit, '(a)') '"unit_test_diags", 1, "days", 1, "days", "time"'
-      do n = 1, size(diag_fields)
-        m = index(diag_fields(n), ':')
-        write(unit, '(a)') '"'//diag_fields(n)(1:m-1)//'", "'//trim(diag_fields(n)(m+1:))//'", "'// &
-                           trim(diag_fields(n)(m+1:))//'", "unit_test_diags", "all", .false., "none", 2'
-      enddo
-    endif
-    close(unit)
+  if (ios /= 0) error stop "MOM_test_fixture: unable to write diag_table"
+  write(unit, '(a)') 'MOM6 unit tests'
+  write(unit, '(a)') '1 1 1 0 0 0'
+  if (allocated(diag_fields)) then
+    write(unit, '(a)') '"unit_test_diags", 1, "days", 1, "days", "time"'
+    do n = 1, size(diag_fields)
+      m = index(diag_fields(n), ':')
+      if (m < 2) error stop "MOM_test_fixture: a requested diagnostic is not given as module:field: "// &
+                            trim(diag_fields(n))
+      write(unit, '(a)') '"'//diag_fields(n)(1:m-1)//'", "'//trim(diag_fields(n)(m+1:))//'", "'// &
+                         trim(diag_fields(n)(m+1:))//'", "unit_test_diags", "all", .false., "none", 2'
+    enddo
   endif
+  close(unit)
   call MOM_infra_init()
   call diag_mediator_infrastructure_init()
   infra_started = .true.
+  ! If a test fails, MPI and FMS are stopped before the program stops.
+  call set_failure_hook(test_infra_end)
 end subroutine test_infra_init
 
 !> Stop MPI and FMS if they were started.  A driver that uses fixtures calls this once
@@ -250,5 +285,49 @@ subroutine test_fixture_end(fx)
   call close_param_file(fx%PF, quiet_close=.true.)
   fx%G => NULL() ; fx%GV => NULL() ; fx%US => NULL() ; fx%diag => NULL()
 end subroutine test_fixture_end
+
+!> Take a copy of the shared horizontal and vertical grids before a test changes them.
+subroutine save_shared_grid(fx, copy)
+  type(test_fixture_type), intent(in)    :: fx   !< The fixture whose grids are copied
+  type(shared_grid_copy),  intent(inout) :: copy !< The copy of the grids
+
+  if (allocated(copy%G)) deallocate(copy%G)
+  if (allocated(copy%GV)) deallocate(copy%GV)
+  allocate(copy%G, source=fx%G)
+  allocate(copy%GV, source=fx%GV)
+end subroutine save_shared_grid
+
+!> Give the shared vertical grid, and the fields of the shared horizontal grid that tests change (its masks,
+!! bathymetry, Coriolis parameter, rotation, geographic coordinates, maximum depth and latitudinal extent), back
+!! the values that save_shared_grid copied, and release the copy.  The arrays of the horizontal grid keep their
+!! addresses.
+subroutine restore_shared_grid(fx, copy)
+  type(test_fixture_type), intent(inout) :: fx   !< The fixture whose grids are restored
+  type(shared_grid_copy),  intent(inout) :: copy !< The copy of the grids, released on return
+
+  if (.not.(allocated(copy%G) .and. allocated(copy%GV))) &
+    error stop "MOM_test_fixture: restore_shared_grid called without a saved copy of the grids"
+  ! The diagnostic masks point into the arrays of the horizontal grid, so these are copied in place.
+  fx%G%mask2dT(:,:) = copy%G%mask2dT(:,:) ; fx%G%mask2dCu(:,:) = copy%G%mask2dCu(:,:)
+  fx%G%mask2dCv(:,:) = copy%G%mask2dCv(:,:) ; fx%G%mask2dBu(:,:) = copy%G%mask2dBu(:,:)
+  fx%G%bathyT(:,:) = copy%G%bathyT(:,:)
+  fx%G%CoriolisBu(:,:) = copy%G%CoriolisBu(:,:) ; fx%G%Coriolis2Bu(:,:) = copy%G%Coriolis2Bu(:,:)
+  fx%G%sin_rot(:,:) = copy%G%sin_rot(:,:) ; fx%G%cos_rot(:,:) = copy%G%cos_rot(:,:)
+  fx%G%geoLonT(:,:) = copy%G%geoLonT(:,:) ; fx%G%geoLatT(:,:) = copy%G%geoLatT(:,:)
+  fx%G%max_depth = copy%G%max_depth ; fx%G%len_lat = copy%G%len_lat
+  ! Nothing points into the vertical grid, which has the same number of layers, so it is copied whole.
+  fx%GV = copy%GV
+  deallocate(copy%G, copy%GV)
+end subroutine restore_shared_grid
+
+!> Set the Coriolis parameter of the shared grid, and its square, to a constant.  A test that does this takes a
+!! copy of the grid with save_shared_grid first and restores it once it is done.
+subroutine set_test_fplane(fx, f)
+  type(test_fixture_type), intent(inout) :: fx !< The fixture whose grid is changed
+  real,                    intent(in)    :: f  !< The Coriolis parameter [T-1 ~> s-1]
+
+  fx%G%CoriolisBu(:,:) = f
+  fx%G%Coriolis2Bu(:,:) = f**2
+end subroutine set_test_fplane
 
 end module MOM_test_fixture

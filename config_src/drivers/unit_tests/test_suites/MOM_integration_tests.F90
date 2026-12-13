@@ -39,7 +39,7 @@ use MOM_wave_interface, only : wave_parameters_CS, MOM_wave_interface_init
 use MOM_diag_mediator, only : diag_ctrl, diag_mediator_end
 use MOM_verticalGrid, only : verticalGrid_type
 use testdrive, only : error_type, new_unittest, unittest_type
-use MOM_testdrive_utils, only : check, check_real, fail
+use MOM_testdrive_utils, only : check, check_real, fail, set_failure_hook
 
 implicit none ; private
 
@@ -730,6 +730,7 @@ subroutine run_model(spec, res)
   if (.not.infra_started) then
     call MOM_infra_init() ; call io_infra_init()
     infra_started = .true.
+    call set_failure_hook(integration_end)
   endif
   call set_calendar_type(JULIAN)
   Start_time = real_to_time(0.0) ; Time = Start_time

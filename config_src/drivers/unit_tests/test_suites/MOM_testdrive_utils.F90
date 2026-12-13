@@ -7,13 +7,16 @@ module MOM_testdrive_utils
 
 use, intrinsic :: iso_fortran_env, only : error_unit, output_unit, int32, int64
 use, intrinsic :: ieee_arithmetic, only : ieee_is_nan
+use MOM_error_handler, only : MOM_error, FATAL
+use netcdf, only : NF90_NOERR, nf90_strerror
 use testdrive, only : td_check => check, collect_interface, error_type, get_argument, run_selected
 use testdrive, only : run_testsuite, test_failed, to_string, unittest_type
 
 implicit none ; private
 
 public :: collect_error, run_unit_test_driver, check, check_real, check_real_array, check_int_array, fail
-public :: check_ulp_accuracy
+public :: check_ulp_accuracy, set_failure_hook, to_string, remove_file, remove_files, nc_check
+public :: default_rel_tol
 
 integer, parameter :: realquad = selected_real_kind(p=30, r=300)
   !< Potential real128 precision kind.  If unavailable, this will be negative.
@@ -23,12 +26,42 @@ integer, parameter :: realq = merge(realquad, kind(1.), realquad >= 0.)
 !> Check a condition or compare a value against the expected value, with the same arguments as the
 !! check() from test-drive.  Unlike test-drive's check(), a failure is added to any failures
 !! already recorded in error, so that a test runs all of its checks and reports every failure.
-!! All of the checks and fail() in this module accumulate their failures in this way.
+!! All of the checks and fail() in this module accumulate their failures in this way.  A comparison
+!! of real values also differs from test-drive's: without a tolerance it is relative, to within
+!! default_rel_tol, and a NaN in either value always fails.
 interface check
   module procedure check_true, check_logical, check_int32, check_int64, check_string, check_float
 end interface check
 
+!> The relative tolerance of a comparison of real values for which no tolerance is given [nondim].
+!! This allows for a few units in the last place of rounding differences, and so for differences in
+!! the order of operations, but does not allow a value of 0 to differ from 0.
+real, parameter :: default_rel_tol = 4.0 * epsilon(1.0)
+
+!> The interface of a routine that is called before a driver stops because a test has failed
+abstract interface
+  subroutine failure_hook_interface()
+  end subroutine failure_hook_interface
+end interface
+
+!> A routine called before a driver stops because a test has failed, such as one that stops MPI and FMS
+procedure(failure_hook_interface), pointer :: failure_hook => NULL()
+
 contains
+
+!> Set a routine that is called before a driver stops because a test has failed, so that the program can
+!! release what it has started, such as MPI and FMS.
+subroutine set_failure_hook(hook)
+  procedure(failure_hook_interface) :: hook !< The routine to call before stopping
+
+  failure_hook => hook
+end subroutine set_failure_hook
+
+!> Call the failure hook, if there is one, and stop with status 1.
+subroutine stop_failed()
+  if (associated(failure_hook)) call failure_hook()
+  stop 1
+end subroutine stop_failed
 
 !> Run a test-drive suite from a unit test driver program.
 !!
@@ -60,13 +93,13 @@ subroutine run_unit_test_driver(collect, program_name)
     call run_selected(collect, arg, output_unit, status)
     if (status < 0) then
       write(error_unit, '(a)') program_name//": there is no test named '"//arg//"'"
-      stop 1
+      call stop_failed()
     endif
   endif
 
   if (status > 0) then
     write(error_unit, '(i0,a)') status, " test(s) failed in "//program_name
-    stop 1
+    call stop_failed()
   endif
 end subroutine run_unit_test_driver
 
@@ -174,39 +207,56 @@ subroutine check_string(error, actual, expected, message, more)
   call collect_error(error, err)
 end subroutine check_string
 
-!> Check that a real value matches the expected value to within a tolerance, using test-drive's
-!! comparison, which never fails for a NaN compared against a tolerance.  Use check_real() to
-!! also fail on a NaN.
+!> Check that a real value matches the expected value to within a tolerance, which is absolute if
+!! thr is given and rel is not true, and otherwise relative to the expected value.  With no
+!! tolerance the values must agree to within default_rel_tol.  A NaN in either value fails.
 subroutine check_float(error, actual, expected, message, more, thr, rel)
   type(error_type), allocatable, intent(inout) :: error !< Accumulated failures for the test
   real,                       intent(in) :: actual   !< The value being tested [A]
   real,                       intent(in) :: expected !< The expected value [A]
   character(len=*), optional, intent(in) :: message  !< A message to use in place of the default
   character(len=*), optional, intent(in) :: more     !< Context added to any failure message
-  real,             optional, intent(in) :: thr      !< The tolerance for differences, by default
-                                                     !! epsilon of the expected value [A] or
-                                                     !! [nondim] if rel is true
-  logical,          optional, intent(in) :: rel      !< If true, thr is a relative tolerance
+  real,             optional, intent(in) :: thr      !< The tolerance for differences [A], or [nondim] if
+                                                     !! rel is true.  By default the tolerance is relative,
+                                                     !! default_rel_tol, so a value of 0 must be exact.
+  logical,          optional, intent(in) :: rel      !< If true, thr is relative to the expected value
   ! Local variables
-  type(error_type), allocatable :: err ! The result of this check
+  real :: tol    ! The largest difference that passes [A]
+  real :: diff   ! The difference between the actual and expected values [A]
+  logical :: relative ! True if the tolerance is relative to the expected value
 
-  call td_check(err, actual, expected, message, more, thr, rel)
-  call collect_error(error, err)
+  if (present(thr)) then
+    tol = thr
+    relative = .false. ; if (present(rel)) relative = rel
+  else
+    tol = default_rel_tol
+    relative = .true.
+  endif
+  if (relative) tol = tol * abs(expected)
+  diff = abs(actual - expected)
+
+  ! A NaN in either value fails, as any comparison with a NaN is false.
+  if (.not.(diff <= tol)) then
+    if (present(message)) then
+      call fail(error, message, more)
+    else
+      call fail(error, "Floating point value mismatch", "expected "//to_string(expected)//" but got "// &
+                to_string(actual)//" (difference "//to_string(diff)//", tolerance "//to_string(tol)//")", more)
+    endif
+  endif
 end subroutine check_float
 
-!> Check that a real value matches the expected value to within a tolerance.
-!!
-!! Unlike the check() from test-drive, this fails if the value being tested is a NaN, whereas
-!! test-drive's comparison of a NaN against a threshold never fails.
+!> Check that a real value matches the expected value to within a tolerance, with a failure message
+!! that says so if the value being tested is a NaN.
 subroutine check_real(error, actual, expected, more, thr, rel)
   type(error_type), allocatable, intent(inout) :: error !< Accumulated failures for the test
   real,                       intent(in)  :: actual   !< The value being tested [A]
   real,                       intent(in)  :: expected !< The expected value [A]
   character(len=*), optional, intent(in)  :: more     !< Context added to any failure message
-  real,             optional, intent(in)  :: thr      !< The tolerance for differences, by default
-                                                      !! epsilon of the expected value [A] or
-                                                      !! [nondim] if rel is true
-  logical,          optional, intent(in)  :: rel      !< If true, thr is a relative tolerance
+  real,             optional, intent(in)  :: thr      !< The tolerance for differences [A], or [nondim]
+                                                      !! if rel is true.  By default the tolerance is
+                                                      !! relative, default_rel_tol.
+  logical,          optional, intent(in)  :: rel      !< If true, thr is relative to the expected value
 
   if (ieee_is_nan(actual)) then
     call fail(error, "NaN found where a real value was expected", "expected "//to_string(expected), more)
@@ -216,7 +266,7 @@ subroutine check_real(error, actual, expected, more, thr, rel)
 end subroutine check_real
 
 !> Check that every element of a real array matches the expected values to within an absolute
-!! tolerance.  Any NaN in the tested array is a failure.  The failure message gives the number of
+!! tolerance.  Any NaN in either array is a failure.  The failure message gives the number of
 !! mismatched elements and the values at the first of them.
 subroutine check_real_array(error, actual, expected, more, thr)
   type(error_type), allocatable, intent(inout) :: error !< Accumulated failures for the test
@@ -238,7 +288,7 @@ subroutine check_real_array(error, actual, expected, more, thr)
   tol = 0.0 ; if (present(thr)) tol = thr
   n_bad = 0 ; first_bad = 0
   do n = 1, size(actual)
-    if (ieee_is_nan(actual(n)) .or. (abs(actual(n) - expected(n)) > tol)) then
+    if (.not.(abs(actual(n) - expected(n)) <= tol)) then  ! This is true for a NaN in either array.
       n_bad = n_bad + 1
       if (first_bad == 0) first_bad = n
     endif
@@ -317,6 +367,7 @@ subroutine check_ulp_accuracy(error, x, val, ref, max_ulp_tol)
   max_abs_err = 0.
   max_rel_err = 0.
   max_ulp = 0.
+  x_max_abs = 0. ; x_max_rel = 0. ; x_max_ulp = 0.
   sum_abs_err = 0.
   sum_rel_err = 0.
   sum_sq_err = 0.
@@ -354,6 +405,8 @@ subroutine check_ulp_accuracy(error, x, val, ref, max_ulp_tol)
 
     ulp_val = spacing(real(ref(i)))
     ulp_err = abs(val(i) - ref(i)) / ulp_val
+    ! A NaN result is as wrong as a result can be.
+    if (ieee_is_nan(val(i))) ulp_err = huge(1.0)
 
     if (ulp_err > max_ulp) then
       max_ulp = ulp_err
@@ -372,7 +425,7 @@ subroutine check_ulp_accuracy(error, x, val, ref, max_ulp_tol)
       max_abs_err, x_max_abs
   print '(2x,"max rel err:", t25, ES12.5, " at input = ", ES14.5E3)', &
       max_rel_err, x_max_rel
-  print '(2x,"max ULP err (vs quad):", t26, f12.10, " at input = ", ES14.5E3)', &
+  print '(2x,"max ULP err (vs quad):", t25, ES12.5, " at input = ", ES14.5E3)', &
       max_ulp, x_max_ulp
   print '(2x,"mean abs err:", t25, ES12.5)', sum_abs_err / npts
   print '(2x,"mean rel err:", t25, ES12.5)', sum_rel_err / npts
@@ -386,8 +439,48 @@ subroutine check_ulp_accuracy(error, x, val, ref, max_ulp_tol)
       count_one_ulp, 100. * count_one_ulp / npts
 
   if (present(max_ulp_tol)) then
-    call check(error, max_ulp < max_ulp_tol, "Max ULP error exceeds tolerance")
+    if (.not.(max_ulp < max_ulp_tol)) &
+      call fail(error, "Max ULP error exceeds tolerance", "the error is "//to_string(max_ulp)// &
+                " ULP at input "//to_string(x_max_ulp)//", but the tolerance is "//to_string(max_ulp_tol))
   endif
 end subroutine check_ulp_accuracy
+
+!> Delete a file if it exists, as tests do with the files that they write, both before they write them
+!! (FMS does not overwrite an existing netCDF file) and once they are done with them.
+subroutine remove_file(filename)
+  character(len=*), intent(in) :: filename !< The name of the file to delete
+  ! Local variables
+  logical :: there ! True if the file exists
+  integer :: unit, ios ! A file unit and the status of opening the file
+
+  inquire(file=trim(filename), exist=there)
+  if (there) then
+    open(newunit=unit, file=trim(filename), status='old', iostat=ios)
+    if (ios == 0) close(unit, status='delete')
+  endif
+end subroutine remove_file
+
+!> Delete each of a list of files that exists.
+subroutine remove_files(filenames)
+  character(len=*), intent(in) :: filenames(:) !< The names of the files to delete
+  ! Local variables
+  integer :: n ! A file index
+
+  do n=1,size(filenames) ; call remove_file(filenames(n)) ; enddo
+end subroutine remove_files
+
+!> Stop with a fatal error if a netCDF call that writes or reads a test file has failed.
+subroutine nc_check(status, context)
+  integer,                    intent(in) :: status  !< The status that a netCDF call returned
+  character(len=*), optional, intent(in) :: context !< What was being done, such as the file name
+
+  if (status /= NF90_NOERR) then
+    if (present(context)) then
+      call MOM_error(FATAL, "Unit test netCDF error ("//trim(context)//"): "//trim(nf90_strerror(status)))
+    else
+      call MOM_error(FATAL, "Unit test netCDF error: "//trim(nf90_strerror(status)))
+    endif
+  endif
+end subroutine nc_check
 
 end module MOM_testdrive_utils
