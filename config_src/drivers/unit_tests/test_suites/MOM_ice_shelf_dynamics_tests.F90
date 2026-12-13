@@ -119,6 +119,14 @@ subroutine finish_dyn(fx, D)
                                 2100.0*fx%US%J_kg_to_Q/fx%US%degC_to_C, Time, "./")
 end subroutine finish_dyn
 
+!> The gravitational acceleration used by the dynamics, in MKS units [m s-2]
+real function g_mks(fx, D)
+  type(test_fixture_type), intent(in) :: fx !< The model setup
+  type(dyn_setup),         intent(in) :: D  !< The shelf state and dynamics
+
+  g_mks = D%dCS%g_Earth * ((fx%US%L_to_m**2 * fx%US%m_to_Z) * fx%US%s_to_T**2)
+end function g_mks
+
 !> Clean up the dynamics after a test.
 subroutine end_dyn(fx, D)
   type(test_fixture_type), intent(inout) :: fx !< The model setup
@@ -544,6 +552,14 @@ subroutine test_basal(error)
     enddo
     if (pass == 2) then
       call check(error, D%dCS%fB_elem(G%isc+4,G%jsc) > 0.0, more="basal: the Coulomb factor is positive")
+      ! Coulomb friction limits the traction to the maximum friction coefficient times the effective pressure, which
+      ! is the weight of the ice less the buoyancy of the water column that it displaces, here for 300 m of ice
+      ! over a bed 100 m deep, and it reduces the traction of the power law that applies at low stress.
+      call check(error, tr(G%isc+4,G%jsc) < 0.5 * ((rho_ice * g_mks(fx, D)) * 300.0 - &
+                 ((D%dCS%density_ocean_avg * fx%US%R_to_kg_m3) * g_mks(fx, D)) * 100.0), .true., &
+                 more="basal: the Coulomb traction is below CF_Max times the effective pressure")
+      call check(error, tr(G%isc+4,G%jsc) < 0.99 * (D%dCS%C_basal_friction(G%isc+4,G%jsc)*fx%US%L_T_to_m_s*speed), &
+                 .true., more="basal: Coulomb friction reduces the traction of the power law")
       call check_real(error, D%dCS%fB_elem(G%isc+7,G%jsc), 0.0, more="basal: no Coulomb factor without ice")
     else
       call check_real(error, D%dCS%fB_elem(G%isc+4,G%jsc), 0.0, &
@@ -794,7 +810,9 @@ subroutine test_diagnostics_post(error)
   do j=G%jsc,G%jec ; do i=G%isc,G%isc+5
     call check_real(error, visc(i,j), sum(D%dCS%ice_visc(i,j,:))/real(size(D%dCS%ice_visc,3))*G%IareaT(i,j), &
                     thr=1e-9*abs(visc(i,j)), more="diagnostics: the viscosity is the mean over the quadrature points")
+    call check(error, visc(i,j) > 0.0, .true., more="diagnostics: the viscosity is positive where there is ice")
   enddo ; enddo
+  call check_real(error, visc(G%isc+7,G%jsc), 0.0, more="diagnostics: the viscosity is zero where there is no ice")
   call end_dyn(fx, D)
 end subroutine test_diagnostics_post
 

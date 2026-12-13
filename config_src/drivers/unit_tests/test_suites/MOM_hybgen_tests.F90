@@ -899,6 +899,8 @@ subroutine test_hycom_only_improves(error)
   type(interp_CS_type) :: interp_CS ! Interpolation controls
   real :: T(4), S(4), h(4), z(5), p(4), z_new(5) ! The column and its new grid [degC], [ppt], [m], [Pa]
   real :: z_ref(5) ! The interface positions without the only_improves option [m]
+  real :: Tnl(4) ! The temperature of a column with a density step [degC]
+  integer :: k
   real :: tol   ! The tolerance for interface positions [m]
 
   call hycom_linear_column(EOS, remap_CS, T, S, h, z, p)
@@ -920,6 +922,26 @@ subroutine test_hycom_only_improves(error)
   call set_hycom_params(CS, only_improves=.true.)
   call build_hycom1_column(CS, remap_CS, EOS, 4, 1, 1, 40., h, T, S, p, z, z_new, h_neglect=1.e-30)
   call check_real_array(error, z_new, z_ref, more="only_improves, moving interfaces", thr=tol)
+  call end_coord_hycom(CS)
+
+  ! In a column whose density is 996.1, 996.5, 996.6 and 997.9 kg m-3 in the layers, the slope of layer 3 is limited
+  ! to twice the smaller difference to its neighbors, so the PLM profile in layer 3 goes from 996.5 to 996.7 kg m-3
+  ! and a target of 996.7 kg m-3 for interface 3 is found at its bottom, 30 m, when the option is off.
+  Tnl(:) = 20. - ([996.1, 996.5, 996.6, 997.9] - 996.) / 0.2
+  call init_coord_hycom(CS, 4, [0., 0., 0., 0.], [995., 996.4, 996.7, 997.5, 999.], interp_CS)
+  call set_hycom_params(CS, only_improves=.false.)
+  call build_hycom1_column(CS, remap_CS, EOS, 4, 1, 1, 40., h, Tnl, S, p, z, z_ref, h_neglect=1.e-30)
+  call check_real(error, z_ref(3), 30., thr=tol, more="no only_improves, interface 3 at the bottom of layer 3")
+  call set_hycom_params(CS, only_improves=.true.)
+  call build_hycom1_column(CS, remap_CS, EOS, 4, 1, 1, 40., h, Tnl, S, p, z, z_new, h_neglect=1.e-30)
+  ! The option must change the result here, and every interface is either at its source position or where it is
+  ! without the option.
+  call check(error, abs(z_new(3) - z_ref(3)) > 1.0, .true., more="only_improves changes interface 3")
+  call check_real(error, z_new(3), z(3), thr=tol, more="only_improves, interface 3 stays at its source depth")
+  do k = 2, 4
+    call check(error, min(abs(z_new(k) - z(k)), abs(z_new(k) - z_ref(k))) < tol, .true., &
+               more="only_improves, interface "//to_string(k)//" is at the source depth or the unconstrained depth")
+  enddo
   call end_coord_hycom(CS)
   call end_remapping(remap_CS)
 end subroutine test_hycom_only_improves

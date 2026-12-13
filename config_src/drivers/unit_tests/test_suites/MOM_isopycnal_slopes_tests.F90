@@ -235,7 +235,9 @@ subroutine check_output(error, fx, o, drdx, drdy, drho, tilt_x, tilt_y, eos, lab
   do K=2,fx%GV%ke
     drdz = drho(K) / dz_m
     if (eos) then
-      sx = drdx(K) / sqrt(drdx(K)**2 + drdz**2) ; sy = drdy(K) / sqrt(drdy(K)**2 + drdz**2)
+      ! The slope is set to zero, not 0/0, where the density is uniform.
+      sx = 0.0 ; if (drdx(K)**2 + drdz**2 > 0.0) sx = drdx(K) / sqrt(drdx(K)**2 + drdz**2)
+      sy = 0.0 ; if (drdy(K)**2 + drdz**2 > 0.0) sy = drdy(K) / sqrt(drdy(K)**2 + drdz**2)
     else
       sx = tilt_x ; sy = tilt_y
     endif

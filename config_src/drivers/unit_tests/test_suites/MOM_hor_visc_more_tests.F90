@@ -12,14 +12,14 @@ module MOM_hor_visc_more_tests
 
 use MOM_barotropic, only : barotropic_CS
 use MOM_hor_visc_tests, only : hv_state, hv_setup, hv_run, hv_finish, set_uy_flow, cmp_u, cmp_v, alloc_u, alloc_v
-use MOM_hor_visc_tests, only : lam, x_cell, n_i, n_j, grid_mks, real_str
+use MOM_hor_visc_tests, only : lam, x_cell, n_i, n_j, grid_mks
 use MOM_open_boundary, only : ocean_OBC_type, open_boundary_end
 use MOM_open_boundary_tests, only : begin_case, obc_case
 use MOM_dyn_horgrid, only : destroy_dyn_horgrid
 use MOM_test_fixture, only : test_fixture_type
 use MOM_testdrive_utils, only : check, check_real
 use MOM_thickness_diffuse, only : thickness_diffuse_CS
-use testdrive, only : error_type, new_unittest, unittest_type
+use testdrive, only : error_type, new_unittest, unittest_type, to_string
 
 implicit none ; private
 
@@ -68,8 +68,8 @@ subroutine test_obc_strain(error)
 
   do m=1,5
     do n=1,3
-      call begin_case(fx, "hv_obc_strain"//char(48+m)//char(48+n), [character(len=100) :: 'DT = 100.0', &
-                      'LAPLACIAN = True', 'BIHARMONIC = False', 'KH = '//real_str(kh), &
+      call begin_case(fx, "hv_obc_strain"//to_string(m)//to_string(n), [character(len=100) :: 'DT = 100.0', &
+                      'LAPLACIAN = True', 'BIHARMONIC = False', 'KH = '//to_string(kh), &
                       'OBC_NUMBER_OF_SEGMENTS = 1', 'OBC_SEGMENT_001 = "'//trim(seg(m))//'"', &
                       'OBC_STRAIN_CONFIG = "'//trim(cfg(n))//'"'], oc)
       OBC => oc%OBC
@@ -140,9 +140,9 @@ subroutine test_gme(error)
   integer :: icase, nz
 
   do icase=1,3
-    call hv_setup(fx, st, "hv_gme"//char(48+icase), [character(len=60) :: 'LAPLACIAN = True', &
-                  'BIHARMONIC = False', 'KH = '//real_str(kh), 'USE_GME = True', 'SPLIT = True', &
-                  'GME_NUM_SMOOTHINGS = 0', 'GME_EFFICIENCY = '//real_str(effic), 'GME_H0 = '//real_str(h0), &
+    call hv_setup(fx, st, "hv_gme"//to_string(icase), [character(len=60) :: 'LAPLACIAN = True', &
+                  'BIHARMONIC = False', 'KH = '//to_string(kh), 'USE_GME = True', 'SPLIT = True', &
+                  'GME_NUM_SMOOTHINGS = 0', 'GME_EFFICIENCY = '//to_string(effic), 'GME_H0 = '//to_string(h0), &
                   merge('GME_LIMITER = 1.0e2', 'GME_LIMITER = 1.0e7', icase == 3)])
     nz = fx%GV%ke
     call grid_mks(fx, dxm, dym) ; ly = real(n_j(fx)) * dym
@@ -161,7 +161,7 @@ subroutine test_gme(error)
     end select
     call alloc_u(fx, expu)
     expu(:,:) = -(kh - coef) * lam(pi / ly, dym) * st%um(:,:)
-    call cmp_u(error, fx, st, expu, 2, n_j(fx)-1, "GME case "//char(48+icase), 1.0e-6)
+    call cmp_u(error, fx, st, expu, 2, n_j(fx)-1, "GME case "//to_string(icase), 1.0e-6)
     deallocate(expu, BT%ubtav, BT%vbtav, TD%KH_u_GME, TD%KH_v_GME)
     call hv_finish(fx, st)
   enddo

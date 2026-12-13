@@ -29,7 +29,7 @@ use MOM_interface_filter, only : interface_filter, interface_filter_init, interf
 use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end
 use MOM_testdrive_utils, only : check, check_real
 use MOM_variables, only : thermo_var_ptrs, cont_diag_ptrs
-use testdrive, only : error_type, new_unittest, unittest_type
+use testdrive, only : error_type, new_unittest, unittest_type, to_string
 
 implicit none ; private
 
@@ -91,26 +91,6 @@ end subroutine collect_diag_tests
 ! ----------------------------------------------------------------------------------------------------------------
 !  Helpers
 ! ----------------------------------------------------------------------------------------------------------------
-
-!> The text of an integer
-function int_str(n) result(s)
-  integer, intent(in) :: n !< The integer
-  character(len=:), allocatable :: s !< Its text
-  character(len=16) :: buf
-
-  write(buf, '(i0)') n
-  s = trim(buf)
-end function int_str
-
-!> The text of a real number as a parameter value
-function real_str(x) result(s)
-  real, intent(in) :: x !< The number [nondim]
-  character(len=:), allocatable :: s !< Its text
-  character(len=32) :: buf
-
-  write(buf, '(es16.8)') x
-  s = trim(adjustl(buf))
-end function real_str
 
 !> The number of cells in the zonal direction of the computational domain
 integer function n_i(fx)
@@ -288,8 +268,8 @@ function filter_lines(order, rdt, cfl, iso) result(lines)
   logical, intent(in) :: iso   !< If true, the filter is isotropic
   character(len=60), allocatable :: lines(:) !< The lines of MOM_input text
 
-  lines = [ character(len=60) :: 'INTERFACE_FILTER_TIME = '//real_str(dt_s/rdt), &
-            'INTERFACE_FILTER_ORDER = '//int_str(order), 'INTERFACE_FILTER_MAX_CFL = '//real_str(cfl), &
+  lines = [ character(len=60) :: 'INTERFACE_FILTER_TIME = '//to_string(dt_s/rdt), &
+            'INTERFACE_FILTER_ORDER = '//to_string(order), 'INTERFACE_FILTER_MAX_CFL = '//to_string(cfl), &
             'INTERFACE_FILTER_ISOTROPIC = '//merge("True ", "False", iso) ]
 end function filter_lines
 
@@ -367,11 +347,11 @@ subroutine test_off(error)
                                [8.0, 6.0, 4.0, 2.0], 1, 1)
     call run_filter(fx, st)
     call check_real(error, maxval(abs(st%h - st%h0)), 0.0, thr=0.0, &
-        more="off case "//int_str(icase)//": h is unchanged")
+        more="off case "//to_string(icase)//": h is unchanged")
     call check_real(error, maxval(abs(st%uhtr - uh_start/(st%hconv*fx%US%L_to_m**2))), 0.0, thr=0.0, &
-                    more="off case "//int_str(icase)//": uhtr is unchanged")
+                    more="off case "//to_string(icase)//": uhtr is unchanged")
     call check_real(error, maxval(abs(st%vhtr + 0.5*uh_start/(st%hconv*fx%US%L_to_m**2))), 0.0, thr=0.0, &
-                    more="off case "//int_str(icase)//": vhtr is unchanged")
+                    more="off case "//to_string(icase)//": vhtr is unchanged")
     call finish(fx, st)
   enddo
 end subroutine test_off
@@ -384,14 +364,14 @@ subroutine test_flat(error)
   integer :: order
 
   do order=2,6,2
-    call setup(fx, st, "ifilt_flat"//int_str(order), [ character(len=60) :: filter_lines(order, 0.3, 0.8, .true.) ], &
+    call setup(fx, st, "ifilt_flat"//to_string(order), [ character(len=60) :: filter_lines(order, 0.3, 0.8, .true.) ], &
                [0.0, 0.0, 0.0, 0.0], 1, 1)
     call run_filter(fx, st)
-    call check_real(error, maxval(abs(st%h - st%h0)), 0.0, thr=0.0, more="order "//int_str(order)//": h is unchanged")
+    call check_real(error, maxval(abs(st%h - st%h0)), 0.0, thr=0.0, more="order "//to_string(order)//": h is unchanged")
     call check_real(error, maxval(abs(st%uhtr - uh_start/(st%hconv*fx%US%L_to_m**2))), 0.0, thr=0.0, &
-                    more="order "//int_str(order)//": no zonal transport")
+                    more="order "//to_string(order)//": no zonal transport")
     call check_real(error, maxval(abs(st%vhtr + 0.5*uh_start/(st%hconv*fx%US%L_to_m**2))), 0.0, thr=0.0, &
-                    more="order "//int_str(order)//": no meridional transport")
+                    more="order "//to_string(order)//": no meridional transport")
     call finish(fx, st)
   enddo
 end subroutine test_flat
@@ -415,7 +395,7 @@ subroutine test_decay(error)
   integer :: icase
 
   do icase=1,ncase
-    call setup(fx, st, "ifilt_decay"//int_str(icase), &
+    call setup(fx, st, "ifilt_decay"//to_string(icase), &
                [ character(len=60) :: filter_lines(order(icase), rdt(icase), cfl(icase), iso(icase)) ], &
                [8.0, 6.0, 4.0, 2.0], nn(icase), mm(icase))
     call check(error, fx%GV%ke, 5, more="the test grid has 5 layers")
@@ -423,9 +403,9 @@ subroutine test_decay(error)
     c = pass_coef(fx, s, nn(icase), mm(icase), iso(icase))
     call run_filter(fx, st)
     call check_real(error, eta_error(fx, st, 1.0 - c**(order(icase)/2)), 0.0, thr=1.0e-9, &
-                    more="case "//int_str(icase)//": the mode decays by 1 - c**p")
+                    more="case "//to_string(icase)//": the mode decays by 1 - c**p")
     call check(error, maxval(abs(st%amp)) * c**(order(icase)/2) > 1.0e-5, .true., &
-               more="case "//int_str(icase)//": the filter changes the interface heights by enough to be seen")
+               more="case "//to_string(icase)//": the filter changes the interface heights by enough to be seen")
     call finish(fx, st)
   enddo
 end subroutine test_decay
@@ -445,7 +425,7 @@ subroutine test_transports(error)
   rdt_s = 0.2
   nz = 5
   do ic=1,2
-    call setup(fx, st, "ifilt_tr"//int_str(ic), [ character(len=60) :: filter_lines(2, rdt_s, 0.8, ic == 1) ], &
+    call setup(fx, st, "ifilt_tr"//to_string(ic), [ character(len=60) :: filter_lines(2, rdt_s, 0.8, ic == 1) ], &
                [8.0, 6.0, 4.0, 2.0], 1, 2, multi=.true.)
     call grid_mks(fx, dxm, dym)
     s = min(rdt_s, 0.8)
@@ -482,18 +462,18 @@ subroutine test_transports(error)
     do k=1,nz ; do j=fx%G%jsc,fx%G%jec ; do i=fx%G%isc-1,fx%G%iec
       err = max(err, abs(uhD(i,j,k) - uhe(i,j,k))) ; scale = max(scale, abs(uhe(i,j,k)))
     enddo ; enddo ; enddo
-    call check_real(error, err, 0.0, thr=1.0e-9*scale+1.0e-5, more="form "//int_str(ic)//": zonal transports")
-    call check(error, scale > 1.0e8, .true., more="form "//int_str(ic)//": there are zonal transports to check")
+    call check_real(error, err, 0.0, thr=1.0e-9*scale+1.0e-5, more="form "//to_string(ic)//": zonal transports")
+    call check(error, scale > 1.0e8, .true., more="form "//to_string(ic)//": there are zonal transports to check")
     err = 0.0 ; scale = 0.0
     do k=1,nz ; do j=fx%G%jsc-1,fx%G%jec ; do i=fx%G%isc,fx%G%iec
       err = max(err, abs(vhD(i,j,k) - vhe(i,j,k))) ; scale = max(scale, abs(vhe(i,j,k)))
     enddo ; enddo ; enddo
-    call check_real(error, err, 0.0, thr=1.0e-9*scale+1.0e-5, more="form "//int_str(ic)//": meridional transports")
-    call check(error, scale > 1.0e8, .true., more="form "//int_str(ic)//": there are meridional transports to check")
+    call check_real(error, err, 0.0, thr=1.0e-9*scale+1.0e-5, more="form "//to_string(ic)//": meridional transports")
+    call check(error, scale > 1.0e8, .true., more="form "//to_string(ic)//": there are meridional transports to check")
     ! The periodic points on the western and eastern edges of the domain are the same face
     call check_real(error, &
         maxval(abs(st%uhtr(fx%G%isc-1,fx%G%jsc:fx%G%jec,:) - st%uhtr(fx%G%iec,fx%G%jsc:fx%G%jec,:))) &
-                    * (st%hconv*fx%US%L_to_m**2), 0.0, thr=1.0e-6, more="form "//int_str(ic)//": periodic faces agree")
+                    * (st%hconv*fx%US%L_to_m**2), 0.0, thr=1.0e-6, more="form "//to_string(ic)//": periodic faces agree")
     ! The thickness changes are the convergence of the transports
     err = 0.0 ; derr = 0.0
     do k=1,nz ; do j=fx%G%jsc,fx%G%jec ; do i=fx%G%isc,fx%G%iec
@@ -501,17 +481,17 @@ subroutine test_transports(error)
       err = max(err, abs(du + ((uhD(i,j,k) - uhD(i-1,j,k)) + (vhD(i,j,k) - vhD(i,j-1,k)))))
       derr = max(derr, abs(du))
     enddo ; enddo ; enddo
-    call check_real(error, err, 0.0, thr=1.0e-9*scale+1.0e-5, more="form "//int_str(ic)//": dh is minus the divergence")
-    call check(error, derr > 1.0e7, .true., more="form "//int_str(ic)//": the thicknesses change")
+    call check_real(error, err, 0.0, thr=1.0e-9*scale+1.0e-5, more="form "//to_string(ic)//": dh is minus the divergence")
+    call check(error, derr > 1.0e7, .true., more="form "//to_string(ic)//": the thicknesses change")
     ! The transports that the diagnostics store are the transports divided by the time step
     call check_real(error, maxval(abs(st%CDp%uh_smooth(fx%G%isc-1:fx%G%iec,fx%G%jsc:fx%G%jec,:) * &
                     (dt_s*fx%US%s_to_T) - (uhD(fx%G%isc-1:fx%G%iec,fx%G%jsc:fx%G%jec,:) / &
                     (st%hconv*fx%US%L_to_m**2)))) * (st%hconv*fx%US%L_to_m**2), 0.0, thr=1.0e-9*scale+1.0e-5, &
-                    more="form "//int_str(ic)//": uh_smooth is the transport over the time step")
+                    more="form "//to_string(ic)//": uh_smooth is the transport over the time step")
     call check_real(error, maxval(abs(st%CDp%vh_smooth(fx%G%isc:fx%G%iec,fx%G%jsc-1:fx%G%jec,:) * &
                     (dt_s*fx%US%s_to_T) - (vhD(fx%G%isc:fx%G%iec,fx%G%jsc-1:fx%G%jec,:) / &
                     (st%hconv*fx%US%L_to_m**2)))) * (st%hconv*fx%US%L_to_m**2), 0.0, thr=1.0e-9*scale+1.0e-5, &
-                    more="form "//int_str(ic)//": vh_smooth is the transport over the time step")
+                    more="form "//to_string(ic)//": vh_smooth is the transport over the time step")
     deallocate(uhD, vhD, uhe, vhe)
     call finish(fx, st)
   enddo
@@ -529,22 +509,22 @@ subroutine test_conservation(error)
   integer :: order, i, j, K, n
 
   do order=2,6,2
-    call setup(fx, st, "ifilt_cons"//int_str(order), [ character(len=60) :: filter_lines(order, 0.5, 0.8, .false.) ], &
+    call setup(fx, st, "ifilt_cons"//to_string(order), [ character(len=60) :: filter_lines(order, 0.5, 0.8, .false.) ], &
                [30.0, 50.0, 40.0, 20.0], 1, 1, multi=.true.)
     call layer_volumes(fx, st, st%h0, vol0)
     call run_filter(fx, st)
     call layer_volumes(fx, st, st%h, vol1)
     call check_real(error, maxval(abs(vol1 - vol0) / vol0), 0.0, thr=1.0e-13, &
-                    more="order "//int_str(order)//": the volume of each layer is conserved")
+                    more="order "//to_string(order)//": the volume of each layer is conserved")
     colerr = 0.0
     do j=fx%G%jsc,fx%G%jec ; do i=fx%G%isc,fx%G%iec
       colerr = max(colerr, abs(sum(st%h(i,j,:) - st%h0(i,j,:)) * st%hconv))
     enddo ; enddo
-    call check_real(error, colerr, 0.0, thr=1.0e-10, more="order "//int_str(order)//": column thickness is conserved")
+    call check_real(error, colerr, 0.0, thr=1.0e-10, more="order "//to_string(order)//": column thickness is conserved")
     wall = max(maxval(abs(st%vhtr(fx%G%isc:fx%G%iec,fx%G%jsc-1,:) + 0.5*uh_start/(st%hconv*fx%US%L_to_m**2))), &
                maxval(abs(st%vhtr(fx%G%isc:fx%G%iec,fx%G%jec,:) + 0.5*uh_start/(st%hconv*fx%US%L_to_m**2))))
     call check_real(error, wall * (st%hconv*fx%US%L_to_m**2), 0.0, thr=1.0e-4, &
-                    more="order "//int_str(order)//": no transport through the walls")
+                    more="order "//to_string(order)//": no transport through the walls")
     do K=2,5
       mean = 0.0 ; var0 = 0.0 ; var1 = 0.0
       n = n_i(fx) * n_j(fx)
@@ -556,7 +536,7 @@ subroutine test_conservation(error)
         var1 = var1 + (eta_m(fx, st, st%h, K, i, j) - mean)**2
       enddo ; enddo
       call check(error, var1 < 0.99*var0, .true., &
-                 more="order "//int_str(order)//": the variance of interface "//int_str(K)//" decreases")
+                 more="order "//to_string(order)//": the variance of interface "//to_string(K)//" decreases")
     enddo
     call finish(fx, st)
   enddo
@@ -573,20 +553,20 @@ subroutine test_limiter(error)
   do order=2,4,2
     ! The strength of each pass is the limit of 50 and the layers are as thin as 24 m, so the transports that the
     ! slopes give are well beyond what the cells can supply.
-    call setup(fx, st, "ifilt_limit"//int_str(order), [ character(len=60) :: filter_lines(order, 2500.0, 50.0, &
+    call setup(fx, st, "ifilt_limit"//to_string(order), [ character(len=60) :: filter_lines(order, 2500.0, 50.0, &
         .true.) ], &
                [60.0, 100.0, 60.0, 100.0], 1, 1, multi=.true.)
     call layer_volumes(fx, st, st%h0, vol0)
     c = pass_coef(fx, 50.0, 1, 1, .true.)
-    call check(error, c > 1.0, .true., more="order "//int_str(order)//": the filter without the limiter is unstable")
+    call check(error, c > 1.0, .true., more="order "//to_string(order)//": the filter without the limiter is unstable")
     call run_filter(fx, st)
     call layer_volumes(fx, st, st%h, vol1)
     call check(error, minval(st%h(fx%G%isc:fx%G%iec,fx%G%jsc:fx%G%jec,:)) >= fx%GV%Angstrom_H, .true., &
-               more="order "//int_str(order)//": layers are not thinner than the minimum thickness")
+               more="order "//to_string(order)//": layers are not thinner than the minimum thickness")
     call check_real(error, maxval(abs(vol1 - vol0) / vol0), 0.0, thr=1.0e-13, &
-                    more="order "//int_str(order)//": the limited filter conserves layer volumes")
+                    more="order "//to_string(order)//": the limited filter conserves layer volumes")
     call check(error, maxval(abs(st%h - st%h0)) * st%hconv > 1.0, .true., &
-               more="order "//int_str(order)//": the limited filter moves mass")
+               more="order "//to_string(order)//": the limited filter moves mass")
     call finish(fx, st)
   enddo
 end subroutine test_limiter
@@ -600,7 +580,7 @@ subroutine test_debug(error)
   integer :: ic
 
   do ic=1,2
-    call setup(fx, st, "ifilt_debug"//int_str(ic), [ character(len=60) :: filter_lines(4, 0.2, 0.8, .true.), &
+    call setup(fx, st, "ifilt_debug"//to_string(ic), [ character(len=60) :: filter_lines(4, 0.2, 0.8, .true.), &
                'DEBUG = '//merge("True ", "False", ic == 2) ], [8.0, 6.0, 4.0, 2.0], 1, 1, multi=.true.)
     call run_filter(fx, st)
     if (ic == 1) then
@@ -706,7 +686,7 @@ subroutine test_nonbous(error)
       var0 = var0 + (eta_m(fx, st, st%h0, K2, i, j) - mean)**2
       var1 = var1 + (eta_m(fx, st, st%h, K2, i, j) - mean)**2
     enddo ; enddo
-    call check(error, var1 < 0.999*var0, .true., more="order 4: the variance of interface "//int_str(K2)//" decreases")
+    call check(error, var1 < 0.999*var0, .true., more="order 4: the variance of interface "//to_string(K2)//" decreases")
   enddo
   call finish(fx, st)
 end subroutine test_nonbous

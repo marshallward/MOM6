@@ -13,18 +13,19 @@ module MOM_grid_initialize_tests
 
 use MOM_dyn_horgrid, only : dyn_horgrid_type
 use MOM_grid_initialize, only : initialize_masks, Adcroft_reciprocal
-use MOM_init_test_utils, only : build_dyn_grid, release_dyn_grid, nc_check
+use MOM_init_test_utils, only : build_dyn_grid, release_dyn_grid
 use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end
 use MOM_unit_scaling, only : unit_scale_type
 use netcdf, only : nf90_create, nf90_def_dim, nf90_def_var, nf90_put_var, nf90_enddef, nf90_close
 use netcdf, only : NF90_CLOBBER, NF90_DOUBLE
 use testdrive, only : error_type, new_unittest, unittest_type
-use MOM_testdrive_utils, only : check, check_real, check_real_array
+use MOM_testdrive_utils, only : check, check_real, check_real_array, nc_check, remove_file
 
 implicit none ; private
 
 public :: collect_tests
 
+character(len=*), parameter :: supergrid_file = "grid_initialize_supergrid.nc" !< The supergrid file that is written
 real, parameter :: pi = 4.0*atan(1.0) !< The ratio of the circumference of a circle to its diameter [nondim]
 real, parameter :: deg = pi / 180.0 !< The conversion from degrees to radians [radian degree-1]
 real, parameter :: tight = 1.0e-12 !< The relative tolerance for expressions that are evaluated directly [nondim]
@@ -204,8 +205,12 @@ subroutine test_spherical(error)
     area_sum = area_sum + dG%areaT(i,j)*fx%US%L_to_m**2
   enddo ; enddo
   band = 6.0e6**2 * (40.0*deg) * (sin(30.0*deg) - sin(-30.0*deg))
-  ! The midpoint rule for cos(lat) with 20-degree rows is accurate to 0.6% in this band.
+  ! The midpoint rule for cos(lat) with 20-degree rows is accurate to 0.6% in this band, and is tested in detail by
+  ! the cell areas of check_sphere_metrics.
   call check_real(error, area_sum, band, more="sum of spherical cell areas vs. band area", thr=1.0e-2, rel=.true.)
+  ! The sum of the areas of 4 columns of cells that are 10 degrees wide in three rows of 20 degrees at -20, 0 and 20.
+  call check_real(error, area_sum, 4.0 * ((6.0e6**2 * (10.0*deg) * (20.0*deg)) * (1.0 + 2.0*cos(20.0*deg))), &
+                  more="sum of spherical cell areas by the midpoint rule", thr=1.0e-12, rel=.true.)
   call check_real(error, dG%Rad_Earth_L*fx%US%L_to_m, 6.0e6, more="RAD_EARTH", thr=tight, rel=.true.)
   call check_real_array(error, dG%gridLonB(0:4), [(10.0 + 10.0*real(i), i=0,4)], more="gridLonB", thr=1.0e-9)
   call check_real_array(error, dG%gridLatT(1:3), [-20.0, 0.0, 20.0], more="gridLatT", thr=1.0e-9)
@@ -388,12 +393,13 @@ subroutine test_mosaic(error)
   real :: area_sum ! The sum of the cell areas [m2]
   integer :: n, i, j ! A case index and grid indices
 
-  call write_supergrid_file("test_supergrid.nc", 4, 3, 10.0, -30.0, 10.0, 20.0, 6.0e6)
+  call remove_file(supergrid_file)
+  call write_supergrid_file(supergrid_file, 4, 3, 10.0, -30.0, 10.0, 20.0, 6.0e6)
   do n=1,2
     bug_line = 'USE_TRIPOLAR_GEOLONB_BUG = False'
     if (n == 2) bug_line = 'USE_TRIPOLAR_GEOLONB_BUG = True'
     call test_fixture_init(fx, "mosaic", [character(len=60) :: 'GRID_CONFIG = "mosaic"', &
-                           'GRID_FILE = "test_supergrid.nc"', 'AXIS_UNITS = "degrees"', 'RAD_EARTH = 6.0e6', &
+                           'GRID_FILE = "'//supergrid_file//'"', 'AXIS_UNITS = "degrees"', 'RAD_EARTH = 6.0e6', &
                            'ROTATION = "2omegasinlat"', bug_line])
     call build_dyn_grid(fx, dG)
     call check_sphere_metrics(error, dG, fx%US, 10.0, -30.0, 10.0, 20.0, 6.0e6, .true., "mosaic")
@@ -412,6 +418,7 @@ subroutine test_mosaic(error)
     call release_dyn_grid(dG)
     call test_fixture_end(fx)
   enddo
+  call remove_file(supergrid_file)
 end subroutine test_mosaic
 
 !> The tracer mask is 0 where the depth does not exceed the larger of MASKING_DEPTH, or MINIMUM_DEPTH when
@@ -457,8 +464,12 @@ subroutine test_masks_depth(error)
       call check_real(error, dG%mask2dCu(i,j), dG%mask2dT(i,j)*dG%mask2dT(i+1,j), more=label//": mask2dCu", thr=0.0)
       call check_real(error, dG%dy_Cu(i,j), dG%mask2dCu(i,j)*dG%dyCu(i,j), more=label//": dy_Cu", thr=0.0)
       call check_real(error, dG%areaCu(i,j), dG%dxCu(i,j)*dG%dy_Cu(i,j), more=label//": areaCu", thr=0.0)
-      call check_real(error, dG%IareaCu(i,j), dG%mask2dCu(i,j)/dG%areaCu(i,j), more=label//": IareaCu", &
-                      thr=1.0e-12*dG%IareaCu(i,j))
+      ! The inverse area is zero, not infinite, where the open face area is zero.
+      if (dG%areaCu(i,j) > 0.0) then
+        call check_real(error, dG%IareaCu(i,j), 1.0/dG%areaCu(i,j), more=label//": IareaCu", rel=.true., thr=1.0e-12)
+      else
+        call check_real(error, dG%IareaCu(i,j), 0.0, more=label//": IareaCu of a closed face", thr=0.0)
+      endif
     enddo ; enddo
     do j=dG%jsc-1,dG%jec ; do i=dG%isc,dG%iec
       call check_real(error, dG%mask2dCv(i,j), dG%mask2dT(i,j)*dG%mask2dT(i,j+1), more=label//": mask2dCv", thr=0.0)

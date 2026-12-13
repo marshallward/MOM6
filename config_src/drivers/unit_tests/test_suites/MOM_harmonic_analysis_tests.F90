@@ -17,7 +17,7 @@ use MOM_time_manager, only : time_type, set_time
 use MOM_tidal_forcing, only : tidal_frequency
 use MOM_unit_scaling, only : unit_scale_type, unit_no_scaling_init, unit_scaling_end
 use MOM_testdrive_utils, only : check, check_real, check_real_array
-use testdrive, only : error_type, new_unittest, unittest_type
+use testdrive, only : error_type, new_unittest, unittest_type, to_string
 
 implicit none ; private
 
@@ -275,16 +275,16 @@ subroutine test_register(error)
 
   call unit_no_scaling_init(US)
   call setup_cs(CS, (/1.0e-4/), (/0.0/), (/1.0/), (/0.0/), US)
-  call check(error, CS%length, 1)
-  call check(error, trim(CS%list%this%key) == "ssh")
-  call check(error, CS%list%this%grid == "h")
+  call check(error, CS%length, 1, more="one field is registered")
+  call check(error, trim(CS%list%this%key) == "ssh", .true., more="the first key")
+  call check(error, CS%list%this%grid == "h", .true., more="the first grid")
   call HA_register("ubt", "u", CS)
-  call check(error, CS%length, 2)
-  call check(error, trim(CS%list%this%key) == "ubt")
-  call check(error, trim(CS%list%next%this%key) == "ssh")
+  call check(error, CS%length, 2, more="two fields are registered")
+  call check(error, trim(CS%list%this%key) == "ubt", .true., more="the newest field is the head of the list")
+  call check(error, trim(CS%list%next%this%key) == "ssh", .true., more="the older field is next")
   CS%HAready = .false.
   call HA_register("vbt", "v", CS)
-  call check(error, CS%length, 2) ! No registration if the analysis is not ready
+  call check(error, CS%length, 2, more="no registration if the analysis is not ready")
   call unit_scaling_end(US)
 end subroutine test_register
 
@@ -514,10 +514,9 @@ subroutine test_unfitted_far(error)
   do k=2,9 ; do j=1,nj ; do i=1,ni
     errmax = max(errmax, abs(x(i,j,k) - (pat(i,j) * merge(a(k/2), b(k/2), mod(k,2) == 0))) / pat(i,j))
   enddo ; enddo ; enddo
-  write(*,'(a,es10.3)') "  [far unfitted] max coefficient error / amplitude = ", errmax / amp
-  call check(error, errmax < 0.005 * amp, &
-             "far unfitted constituent changed a coefficient by more than 0.5% of its " // &
-             "amplitude")
+  call check(error, errmax < 0.005 * amp, .true., &
+             more="far unfitted constituent changed a coefficient by more than 0.5% of its amplitude, error / " // &
+             "amplitude = "//to_string(errmax / amp))
   call unit_scaling_end(US)
 end subroutine test_unfitted_far
 
@@ -540,9 +539,9 @@ subroutine test_unfitted_near(error)
   call four_constituents(CS, US)
   call accumulate(CS, G, 0.0, hour, 1440, 0.0, a, b, x, ref, xom=2.0 * tidal_frequency("M2"), xamp=amp)
   errfar = hypot(x(1,1,2) - (pat(1,1) * a(1)), x(1,1,3) - (pat(1,1) * b(1))) / pat(1,1)
-  write(*,'(a,2es10.3)') "  [N2 vs M4 unfitted] M2 error / amplitude = ", errnear / amp, errfar / amp
-  call check(error, errnear > 10.0 * errfar, &
-             "N2 (unfitted, near M2) should perturb M2 more than 10 times as much as M4")
+  call check(error, errnear > 10.0 * errfar, .true., &
+             more="N2 (unfitted, near M2) should perturb M2 more than 10 times as much as M4, M2 error / amplitude = " &
+             //to_string(errnear / amp)//" and "//to_string(errfar / amp))
   call unit_scaling_end(US)
 end subroutine test_unfitted_near
 
@@ -560,7 +559,7 @@ subroutine test_window_ignored(error)
   CS%time_start = set_time(10 * 3600) ; CS%time_end = set_time(20 * 3600)
   data = 1.0
   call HA_accum("ssh", data, set_time(5 * 3600), G, CS)
-  call check(error, .not.allocated(CS%list%this%FtF), "accumulated a sample before the window start")
+  call check(error, .not.allocated(CS%list%this%FtF), .true., more="accumulated a sample before the window start")
   call HA_accum("ssh", data, set_time(10 * 3600), G, CS)
   call HA_accum("ssh", data, set_time(12 * 3600), G, CS)
   call HA_accum("ssh", data, set_time(14 * 3600), G, CS)
@@ -586,7 +585,7 @@ subroutine test_unregistered_key(error)
   call four_constituents(CS, US)
   data = 1.0
   call HA_accum("bsl", data, set_time(3600), G, CS)
-  call check(error, .not.allocated(CS%list%this%FtF), "accumulated an unregistered key")
+  call check(error, .not.allocated(CS%list%this%FtF), .true., more="accumulated an unregistered key")
   call HA_accum("ssh", data, set_time(3600), G, CS)
   call HA_accum("bsl", data, set_time(7200), G, CS)
   call check_real(error, CS%list%this%FtF(1,1), 1.0, more="only the registered field is accumulated", thr=0.0)

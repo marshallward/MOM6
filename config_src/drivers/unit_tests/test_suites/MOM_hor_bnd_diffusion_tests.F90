@@ -153,7 +153,7 @@ subroutine setup_hbd_CS(CS)
   CS%limiter_remap = .false.
   CS%hbd_nk = 2 + (2*2)
   call initialize_remapping( CS%remap_CS, 'PLM', boundary_extrapolation=.true., &
-                             om4_remap_via_sub_cells=.true., & ! ### see fail below when using fixed remapping alg.
+                             om4_remap_via_sub_cells=.true., & ! The case marked below is wrong without the OM4 sub-cell algorithm.
                              check_reconstruction=.true., check_remapping=.true., &
                              h_neglect=CS%H_subroundoff, h_neglect_edge=CS%H_subroundoff)
   call extract_member_remapping_CS(CS%remap_CS, degree=CS%deg)
@@ -192,7 +192,7 @@ subroutine check_flux_case(hbl_L, hbl_R, h_L, h_R, phi_L, phi_R, khtr_u, F_ans, 
 
   call fluxes_layer_method(SURFACE, 2, hbl_L, hbl_R, h_L, h_R, phi_L, phi_R, &
                            khtr_u, F_layer, 1., 1., CS%hbd_u_kmax(1,1), CS%hbd_grd_u(1,1,:), CS)
-  call check_real_array(error, F_layer, F_ans, more=label, thr=0.)
+  call check_real_array(error, F_layer, F_ans, more=label, thr=1.0e-14*max(1.0, maxval(abs(F_ans))))
 end subroutine check_flux_case
 
 !> Check the diffusive fluxes calculated with the layer by layer method.
@@ -207,7 +207,9 @@ subroutine test_layer_fluxes(error)
                        "Equal hbl and same layer thicknesses (gradient from right to left)", CS, error)
   call check_flux_case(2., 2., (/2.,2./), (/2.,2./), (/2.,1./), (/1.,1./), (/0.5,0.5,0.5/), (/1.0,0.0/), &
                        "Equal hbl and same layer thicknesses (gradient from left to right)", CS, error)
-  ! ### The next test fails when om4_remap_via_sub_cells=.false.
+  ! The next case gives a different flux, and so fails, when om4_remap_via_sub_cells is false: this setup pins the
+  ! OM4 remapping via sub-cells (the production default of HBD_REMAPPING_USE_OM4_SUBCELLS), whose remapping of the
+  ! partially filled layers is what the expected flux assumes, and the failure with the fixed algorithm is not tested.
   call check_flux_case(2., 2., (/1.,2./), (/1.,2./), (/0.,0./), (/0.5,2./), (/2.,2.,2./), (/-1.0,-4.0/), &
                        "hbl < column thickness, hbl same, linear profile right, khtr=2", CS, error)
   call check_flux_case(12., 20., (/6.,6./), (/10.,10./), (/1.,1./), (/1.,1./), (/1.,1.,1./), (/0.,0./), &

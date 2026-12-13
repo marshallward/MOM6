@@ -15,7 +15,7 @@ use MOM_testdrive_utils, only : check, check_real, check_real_array, check_int_a
 use MOM_tidal_forcing, only : astro_longitudes, astro_longitudes_init, eq_phase, nodal_fu, tidal_frequency
 use MOM_time_manager, only : time_type, set_date, get_date, set_calendar_type, NOLEAP
 use MOM_time_manager, only : time_to_real, operator(+), operator(-)
-use testdrive, only : error_type, new_unittest, unittest_type
+use testdrive, only : error_type, new_unittest, unittest_type, to_string
 
 implicit none ; private
 
@@ -39,8 +39,10 @@ subroutine collect_tests(tests)
 end subroutine collect_tests
 
 !> Collect the test of the frequencies that are looked up if they are not given.  The looked-up frequencies
-!! are in s-1 and are not converted to the internal units of time, so that the test can only be
-!! used without dimensional rescaling.
+!! are in s-1 and are not converted to the internal units of time (a production bug in
+!! HA_init in src/diagnostics/MOM_harmonic_analysis.F90, around lines 186-205: the frequencies from the tidal
+!! forcing module, in rad s-1, are stored in CS%freq [T-1] without the factor US%s_to_T), so that the test can only be used without dimensional rescaling,
+!! and it checks CS%freq times US%s_to_T, which is the frequency in s-1 only when there is no rescaling.
 subroutine collect_lookup_tests(tests)
   type(unittest_type), allocatable, intent(out) :: tests(:) !< Named tests
 
@@ -139,18 +141,18 @@ subroutine test_phases(error)
     if (n == 2) call astro_longitudes_init(set_date(2010, 6, 1, 0, 0, 0), lon_nodal)
     ! These are the functions of the tidal forcing module, which have their own tests.
     call nodal_fu("M2", lon_nodal%N, fn, un)
-    call check_real(error, CS%tide_fn(1), fn, more="amplitude modulation of M2, case "//char(48+n))
-    call check_real(error, CS%tide_un(1), un, more="phase modulation of M2, case "//char(48+n))
+    call check_real(error, CS%tide_fn(1), fn, more="amplitude modulation of M2, case "//to_string(n))
+    call check_real(error, CS%tide_un(1), un, more="phase modulation of M2, case "//to_string(n))
     call check(error, abs(CS%tide_fn(1) - 1.0) < 0.05 .and. abs(CS%tide_fn(1) - 1.0) > 0.0, .true., &
-               more="the nodal modulation of M2 is a small change, case "//char(48+n))
+               more="the nodal modulation of M2 is a small change, case "//to_string(n))
     call nodal_fu("K1", lon_nodal%N, fn, un)
-    call check_real(error, CS%tide_fn(2), fn, more="amplitude modulation of K1, case "//char(48+n))
-    call check_real(error, CS%tide_un(2), un, more="phase modulation of K1, case "//char(48+n))
+    call check_real(error, CS%tide_fn(2), fn, more="amplitude modulation of K1, case "//to_string(n))
+    call check_real(error, CS%tide_un(2), un, more="phase modulation of K1, case "//to_string(n))
     if (n < 3) then
-      call check_real(error, CS%phase0(1), eq_phase("M2", lon_ref), more="equilibrium phase of M2, case "//char(48+n))
-      call check_real(error, CS%phase0(2), eq_phase("K1", lon_ref), more="equilibrium phase of K1, case "//char(48+n))
+      call check_real(error, CS%phase0(1), eq_phase("M2", lon_ref), more="equilibrium phase of M2, case "//to_string(n))
+      call check_real(error, CS%phase0(2), eq_phase("K1", lon_ref), more="equilibrium phase of K1, case "//to_string(n))
       call check(error, abs(CS%phase0(1)) > 0.0, .true., &
-            more="the equilibrium phase of M2 is not zero, case "//char(48+n))
+            more="the equilibrium phase of M2 is not zero, case "//to_string(n))
     else
       call check_real_array(error, CS%phase0, [0.0, 0.0], more="no equilibrium phase was requested")
     endif

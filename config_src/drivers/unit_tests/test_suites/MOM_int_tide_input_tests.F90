@@ -23,6 +23,7 @@ use MOM_int_tide_input, only : int_tide_input_CS, int_tide_input_type, int_tide_
 use MOM_int_tide_input, only : set_int_tide_input, get_input_TKE, get_barotropic_tidal_vel
 use MOM_io, only : create_MOM_file, MOM_write_field, MOM_field, MOM_infra_file, vardesc, var_desc, SINGLE_FILE
 use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end
+use MOM_test_fixture, only : shared_grid_copy, save_shared_grid, restore_shared_grid
 use MOM_testdrive_utils, only : check, check_real, check_real_array
 use MOM_time_manager, only : set_time
 use MOM_variables, only : thermo_var_ptrs
@@ -80,7 +81,8 @@ end subroutine collect_tests
 subroutine collect_diag_tests(tests)
   type(unittest_type), allocatable, intent(out) :: tests(:) !< Named tests
 
-  tests = [ new_unittest("diagnostics of the energy input are registered, filled and posted", test_diagnostics) ]
+  tests = [ new_unittest("diagnostics of the energy input are registered and do not change the energy input", &
+                           test_diagnostics) ]
 end subroutine collect_diag_tests
 
 !> Collect the single test of the energy input with the fully non-Boussinesq equations
@@ -433,8 +435,6 @@ subroutine test_n2_bottom(error)
                     rel=.true., thr=1.0e-9, more="N2 at the bottom with a roughness of "// &
                     to_string(h_amp(i - fx%G%isc + 1))//" m")
   enddo
-  call check(error, n2_expected(fx, h_amp(1)) > n2_expected(fx, h_amp(2)), .true., &
-             more="the density jumps increase toward the bottom, so a rougher bottom averages in weaker N2")
   call check(error, (c%itide%Nb(fx%G%isc,fx%G%jsc)) > (c%itide%Nb(fx%G%isc+3,fx%G%jsc)), .true., &
              more="the bottom stratification of the smoothest column is larger than that of the roughest")
   call finish(fx, c)
@@ -534,16 +534,16 @@ subroutine test_land(error)
   type(test_fixture_type) :: fx ! The model setup
   type(it_case), target :: c ! The state and structures of the test
   real, allocatable :: tke(:,:,:) ! The energy input returned by the module [H Z2 T-3 ~> m3 s-3 or W m-2]
-  real :: mask_save ! The mask of the column that is made land [nondim]
+  type(shared_grid_copy) :: gcopy ! The copy of the shared grids that is restored at the end
   integer :: i0, j0 ! The indices of that column
 
   call begin(fx, c, "it_land", [character(len=60) :: 'UTIDE = 0.2'], 2500.0, 0.0)
   i0 = fx%G%isc + 1 ; j0 = fx%G%jsc + 1
-  mask_save = fx%G%mask2dT(i0,j0)
+  call save_shared_grid(fx, gcopy)
   fx%G%mask2dT(i0,j0) = 0.0
   call run_input(fx, c)
   call get_tke(fx, c, tke)
-  fx%G%mask2dT(i0,j0) = mask_save
+  call restore_shared_grid(fx, gcopy)
   call check_real(error, c%itide%Nb(i0,j0), 0.0, thr=0.0, more="no bottom buoyancy frequency on land")
   call check_real(error, tke(i0,j0,1), 0.0, thr=0.0, more="no energy input on land")
   call check(error, tke(i0+1,j0,1) > 0.0, .true., more="the neighboring ocean column has energy input")
@@ -573,7 +573,7 @@ subroutine test_source(error)
   do fr=1,2 ; do j=fx%G%jsc,fx%G%jec ; do i=fx%G%isc,fx%G%iec
     expected = 0.0
     if ((i == fx%G%isc + 1) .and. (j == fx%G%jsc + 2)) expected = 1.0
-    call check_real(error, tke(i,j,fr) * to_W_m2(fx), expected, rel=.true., thr=1.0e-12, &
+    call check_real(error, tke(i,j,fr) * to_W_m2(fx), expected, rel=(expected > 0.0), thr=1.0e-12, &
                     more="point source in x,y, cell "//to_string(i)//","//to_string(j)//", frequency "//to_string(fr))
   enddo ; enddo ; enddo
   call finish(fx, c)
@@ -598,7 +598,7 @@ subroutine test_source(error)
     ig = i + fx%G%idg_offset ; jg = j + fx%G%jdg_offset
     expected = 0.0
     if ((ig == 3) .and. (jg == 2)) expected = 1.0
-    call check_real(error, tke(i,j,1) * to_W_m2(fx), expected, rel=.true., thr=1.0e-12, &
+    call check_real(error, tke(i,j,1) * to_W_m2(fx), expected, rel=(expected > 0.0), thr=1.0e-12, &
                     more="point source at global indices, cell "//to_string(i)//","//to_string(j))
   enddo ; enddo
   call finish(fx, c)
@@ -641,7 +641,8 @@ subroutine test_smoothing(error)
   call finish(fx, c)
 end subroutine test_smoothing
 
-!> With the diagnostics requested, the energy input and the bottom stratification are posted.
+!> With the diagnostics requested, the energy input and the bottom stratification are posted, but the posted values
+!! are not read back, so this only checks that they are registered and that posting them changes nothing.
 subroutine test_diagnostics(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
   type(test_fixture_type) :: fx ! The model setup

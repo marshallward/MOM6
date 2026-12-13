@@ -17,6 +17,7 @@ use MOM_EOS, only : EOS_type, EOS_init
 use MOM_geothermal, only : geothermal_CS, geothermal_init, geothermal_end
 use MOM_geothermal, only : geothermal_in_place, geothermal_entraining
 use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end
+use MOM_test_fixture, only : shared_grid_copy, save_shared_grid, restore_shared_grid
 use MOM_testdrive_utils, only : check, check_real
 use MOM_variables, only : thermo_var_ptrs
 use testdrive, only : error_type, new_unittest, unittest_type
@@ -26,7 +27,7 @@ implicit none ; private
 public :: collect_tests
 
 real, parameter :: dt_s = 1800.0     !< The time step used for the test [s]
-character(len=60), parameter :: eos_lines(6) = [ character(len=60) :: 'EQN_OF_STATE = "LINEAR"', &
+character(len=60), parameter :: params_lines(6) = [ character(len=60) :: 'EQN_OF_STATE = "LINEAR"', &
     'RHO_T0_S0 = 1000.0', 'DRHO_DT = -0.2', 'DRHO_DS = 0.8', 'GEOTHERMAL_SCALE = 100.0', &
     'GEOTHERMAL_THICKNESS = 30.0'] !< The parameters of the linear equation of state and the heating
 
@@ -50,10 +51,10 @@ subroutine test_geothermal_diags(error)
   real, allocatable :: T0(:,:,:), h0(:,:,:) ! The initial temperatures [C ~> degC] and thicknesses [H]
   real, allocatable :: T_on(:,:,:), h_on(:,:,:), Q_on(:,:), B_on(:,:), BFlx(:,:) ! The results with the diagnostics
   real, allocatable :: T_e_on(:,:,:), h_e_on(:,:,:), Q_e_on(:,:) ! The results of the entraining heating with them
-  real :: Rlay_save(5) ! The original layer densities [R ~> kg m-3]
-  integer :: k, nkmb_save, isd, ied, jsd, jed
+  type(shared_grid_copy) :: gcopy ! The copy of the shared grids that is restored at the end
+  integer :: k, isd, ied, jsd, jed
 
-  call test_fixture_init(fx, "geo_diags", eos_lines)
+  call test_fixture_init(fx, "geo_diags", params_lines)
   isd = fx%G%isd ; ied = fx%G%ied ; jsd = fx%G%jsd ; jed = fx%G%jed
   call geothermal_init(fx%Time, fx%G, fx%GV, fx%US, fx%PF, fx%diag, CS, .false.)
   call check(error, CS%id_geothermal_buoyancy_flux > 0, more="the buoyancy flux is registered")
@@ -70,7 +71,7 @@ subroutine test_geothermal_diags(error)
   allocate(tv%internal_heat(isd:ied,jsd:jed), source=0.0)
   allocate(BFlx(isd:ied,jsd:jed), source=0.0)
   ! Layers 3 to 5 have densities of 1025, 1026 and 1027 kg m-3 and are isopycnal layers with those target densities.
-  nkmb_save = fx%GV%nk_rho_varies ; Rlay_save(:) = fx%GV%Rlay(:)
+  call save_shared_grid(fx, gcopy)
   fx%GV%nk_rho_varies = 2
   do k=1,5
     tv%T(:,:,k) = ((1028.0 - (1022.0 + real(k))) / 0.2) * fx%US%degC_to_C
@@ -84,6 +85,9 @@ subroutine test_geothermal_diags(error)
   call enable_averaging(dt_s*fx%US%s_to_T, fx%Time, fx%diag)
   call geothermal_in_place(h, tv, dt_s*fx%US%s_to_T, fx%G, fx%GV, fx%US, CS, BFlx)
   T_on = tv%T ; h_on = h ; Q_on = tv%internal_heat ; B_on = BFlx
+  ! The heat that is applied is the heat flux times the time step over the heat capacity [kg degC m-2].
+  call check_real(error, Q_on(fx%G%isc,fx%G%jsc) * (fx%US%C_to_degC * fx%US%R_to_kg_m3 * fx%US%Z_to_m), &
+                  100.0 * dt_s / 3992.0, rel=.true., thr=1.0e-9, more="the heat applied in place [kg degC m-2]")
   tv%T = T0 ; h = h0 ; tv%internal_heat(:,:) = 0.0 ; eb(:,:,:) = 0.0
   call geothermal_entraining(h, tv, dt_s*fx%US%s_to_T, ea, eb, fx%G, fx%GV, fx%US, CS)
   T_e_on = tv%T ; h_e_on = h ; Q_e_on = tv%internal_heat
@@ -111,7 +115,7 @@ subroutine test_geothermal_diags(error)
   call check(error, sum(abs(h_e_on - h0)) > 0.0, more="the entraining heating moved water")
   call disable_averaging(fx%diag)
 
-  fx%GV%nk_rho_varies = nkmb_save ; fx%GV%Rlay(:) = Rlay_save(:)
+  call restore_shared_grid(fx, gcopy)
   deallocate(tv%T, tv%S, tv%internal_heat)
   call geothermal_end(CS)
   call test_fixture_end(fx)

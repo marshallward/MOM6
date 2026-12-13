@@ -19,6 +19,7 @@ use MOM_EOS, only : EOS_type, EOS_init
 use MOM_geothermal, only : geothermal_CS, geothermal_init, geothermal_end
 use MOM_geothermal, only : geothermal_in_place, geothermal_entraining
 use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end
+use MOM_test_fixture, only : shared_grid_copy, save_shared_grid, restore_shared_grid
 use MOM_testdrive_utils, only : check, check_real
 use MOM_variables, only : thermo_var_ptrs
 use testdrive, only : error_type, new_unittest, unittest_type
@@ -386,16 +387,13 @@ end subroutine test_entraining_in_place
 
 !> Set up a state with two layers of variable density over three isopycnal layers, with target densities that increase
 !! by 1 kg m-3 per layer, and the layers at those densities.
-subroutine set_up_isopycnal(fx, st, nkmb_save, Rlay_save)
+subroutine set_up_isopycnal(fx, st)
   type(test_fixture_type), intent(inout) :: fx !< The model setup
   type(geo_state), target, intent(inout) :: st !< The state
-  integer,                 intent(out)   :: nkmb_save !< The original number of variable density layers
-  real,                    intent(out)   :: Rlay_save(5) !< The original target densities [R ~> kg m-3]
   ! Local variables
   real :: rho ! The density of a layer [kg m-3]
   integer :: k
 
-  nkmb_save = fx%GV%nk_rho_varies ; Rlay_save(:) = fx%GV%Rlay(:)
   fx%GV%nk_rho_varies = 2
   do k=1,5
     fx%GV%Rlay(k) = (1022.0 + real(k)) * fx%US%kg_m3_to_R
@@ -417,19 +415,19 @@ subroutine test_entraining_isopycnal(error)
   type(geothermal_CS) :: CS ! The control structure
   real, allocatable :: T0(:,:,:), h0(:,:,:) ! The initial temperature [C ~> degC] and thicknesses [H ~> m or kg m-2]
   real :: QH, h_tr, T4_exp ! The heat per Cp [degC H], the thickness that moves [H] and the expected T of layer 4 [degC]
-  real :: Rlay_save(5) ! The original target densities [R ~> kg m-3]
-  integer :: nkmb_save, i, j, k, is, js
+  type(shared_grid_copy) :: gcopy ! The copy of the shared grids that is restored at the end
+  integer :: i, j, k, is, js
 
   call test_fixture_init(fx, "geo_entraining_iso", [ eos_lines, [ character(len=60) :: &
       'GEOTHERMAL_SCALE = 100.0', 'GEOTHERMAL_THICKNESS = 0.1' ] ])
   call init_geo(fx, CS, .false.)
   call set_up_state(fx, st)
-  call set_up_isopycnal(fx, st, nkmb_save, Rlay_save)
+  call save_shared_grid(fx, gcopy)
+  call set_up_isopycnal(fx, st)
   is = fx%G%isc ; js = fx%G%jsc
   T0 = st%tv%T ; h0 = st%h
   call geothermal_entraining(st%h, st%tv, dt_s*fx%US%s_to_T, st%ea, st%eb, fx%G, fx%GV, fx%US, CS)
 
-  QH = (Q_mks * dt_s / Cp_mks) * fx%GV%kg_m2_to_H * fx%GV%H_to_MKS * fx%GV%H_to_kg_m2 / fx%GV%H_to_MKS
   QH = (Q_mks * dt_s / Cp_mks) * fx%GV%kg_m2_to_H
   h_tr = 0.2 * QH / 1.0
   do j=js,fx%G%jec ; do i=is,fx%G%iec
@@ -447,7 +445,7 @@ subroutine test_entraining_isopycnal(error)
     enddo
   enddo ; enddo
   ! The water that moves is heated by QH / h_tr = 5 degC, which is as much as is needed to lower the density by 1.
-  call check_real(error, QH / h_tr, 5.0, thr=1.0e-12, more="the heated water warms by 5 degC")
+  ! This is a consequence of how h_tr is set above, so it is checked through the temperature that the code gives.
   T4_exp = (h0(is,js,4)*T0(is,js,4) + h_tr*(T0(is,js,5) + 5.0*fx%US%degC_to_C) ) / (h0(is,js,4) + h_tr)
   call check_real(error, st%tv%T(is,js,4) * fx%US%C_to_degC, T4_exp * fx%US%C_to_degC, thr=1.0e-9, &
                   more="the layer above takes on the temperature of the mixture [degC]")
@@ -458,7 +456,7 @@ subroutine test_entraining_isopycnal(error)
   call check_real(error, fx%GV%H_to_RZ * sum(st%h(is,js,:) * st%tv%T(is,js,:) - h0(is,js,:) * T0(is,js,:)), &
                   st%tv%internal_heat(is,js), thr=rel_tol*st%tv%internal_heat(is,js), &
                   more="the change in the column heat is the internal heat")
-  fx%GV%nk_rho_varies = nkmb_save ; fx%GV%Rlay(:) = Rlay_save(:)
+  call restore_shared_grid(fx, gcopy)
   call clean_up_state(st)
   call geothermal_end(CS)
   call test_fixture_end(fx)
@@ -475,14 +473,15 @@ subroutine test_entraining_partial(error)
   real :: QH, dT5, dRcv, h_tr, T5, T4_exp ! The heat per Cp [degC H], the in-place warming of the bottom layer
                          ! [degC], the density difference to the layer above [kg m-3], the thickness that
                          ! moves [H], and the temperatures of layers 5 and 4 [degC]
-  real :: Rlay_save(5) ! The original target densities [R ~> kg m-3]
-  integer :: nkmb_save, is, js
+  type(shared_grid_copy) :: gcopy ! The copy of the shared grids that is restored at the end
+  integer :: is, js
 
   call test_fixture_init(fx, "geo_entraining_partial", [ eos_lines, [ character(len=60) :: &
       'GEOTHERMAL_SCALE = 100.0', 'GEOTHERMAL_THICKNESS = 0.1', 'GEOTHERMAL_DRHO_DT_INPLACE = -0.5' ] ])
   call init_geo(fx, CS, .false.)
   call set_up_state(fx, st)
-  call set_up_isopycnal(fx, st, nkmb_save, Rlay_save)
+  call save_shared_grid(fx, gcopy)
+  call set_up_isopycnal(fx, st)
   is = fx%G%isc ; js = fx%G%jsc
   T0 = st%tv%T ; h0 = st%h
   call geothermal_entraining(st%h, st%tv, dt_s*fx%US%s_to_T, st%ea, st%eb, fx%G, fx%GV, fx%US, CS)
@@ -502,7 +501,7 @@ subroutine test_entraining_partial(error)
   call check_real(error, fx%GV%H_to_RZ * sum(st%h(is,js,:) * st%tv%T(is,js,:) - h0(is,js,:) * T0(is,js,:)), &
                   st%tv%internal_heat(is,js), thr=rel_tol*st%tv%internal_heat(is,js), &
                   more="the change in the column heat is the internal heat")
-  fx%GV%nk_rho_varies = nkmb_save ; fx%GV%Rlay(:) = Rlay_save(:)
+  call restore_shared_grid(fx, gcopy)
   call clean_up_state(st)
   call geothermal_end(CS)
   call test_fixture_end(fx)
@@ -517,14 +516,15 @@ subroutine test_entraining_large(error)
   type(geo_state), target :: st ! The state
   type(geothermal_CS) :: CS ! The control structure
   real, allocatable :: T0(:,:,:), h0(:,:,:) ! The initial temperature [C ~> degC] and thicknesses [H ~> m or kg m-2]
-  real :: Rlay_save(5) ! The original target densities [R ~> kg m-3]
-  integer :: nkmb_save, is, js
+  type(shared_grid_copy) :: gcopy ! The copy of the shared grids that is restored at the end
+  integer :: is, js
 
   call test_fixture_init(fx, "geo_entraining_large", [ eos_lines, [ character(len=60) :: &
       'GEOTHERMAL_SCALE = 300000.0', 'GEOTHERMAL_THICKNESS = 0.1' ] ])
   call init_geo(fx, CS, .false.)
   call set_up_state(fx, st)
-  call set_up_isopycnal(fx, st, nkmb_save, Rlay_save)
+  call save_shared_grid(fx, gcopy)
+  call set_up_isopycnal(fx, st)
   is = fx%G%isc ; js = fx%G%jsc
   T0 = st%tv%T ; h0 = st%h
   call geothermal_entraining(st%h, st%tv, dt_s*fx%US%s_to_T, st%ea, st%eb, fx%G, fx%GV, fx%US, CS)
@@ -540,7 +540,7 @@ subroutine test_entraining_large(error)
   call check(error, st%tv%internal_heat(is,js) > 0.0, more="heat was applied")
   call check(error, st%tv%internal_heat(is,js) * (fx%US%C_to_degC * fx%US%R_to_kg_m3 * fx%US%Z_to_m) < &
                     300000.0 * dt_s / Cp_mks * (1.0 + 1.0e-10), more="no more than the available heat is applied")
-  fx%GV%nk_rho_varies = nkmb_save ; fx%GV%Rlay(:) = Rlay_save(:)
+  call restore_shared_grid(fx, gcopy)
   call clean_up_state(st)
   call geothermal_end(CS)
   call test_fixture_end(fx)
@@ -557,18 +557,18 @@ subroutine test_entraining_buffer(error)
   type(geo_state), target :: st ! The state
   type(geothermal_CS) :: CS ! The control structure
   real, allocatable :: T0(:,:,:), h0(:,:,:) ! The initial temperature [C ~> degC] and thicknesses [H ~> m or kg m-2]
-  real :: Rlay_save(5) ! The original layer densities [R ~> kg m-3]
+  type(shared_grid_copy) :: gcopy ! The copy of the shared grids that is restored at the end
   real :: QH, h_tr ! The heat per Cp [degC H] and the thickness that moves [H]
   real :: rho_exp(5) ! The densities of the layers [kg m-3]
   real, parameter :: Rlay_mks(5) = [1020.0, 1021.0, 1022.0, 1023.0, 1025.0] ! Target densities [kg m-3]
-  integer :: nkmb_save, k, is, js
+  integer :: k, is, js
 
   call test_fixture_init(fx, "geo_entraining_buffer", [ eos_lines, [ character(len=60) :: &
       'GEOTHERMAL_SCALE = 100.0', 'GEOTHERMAL_THICKNESS = 0.1' ] ])
   call init_geo(fx, CS, .false.)
   call set_up_state(fx, st)
   is = fx%G%isc ; js = fx%G%jsc
-  nkmb_save = fx%GV%nk_rho_varies ; Rlay_save(:) = fx%GV%Rlay(:)
+  call save_shared_grid(fx, gcopy)
   fx%GV%nk_rho_varies = 2
   ! The densities are 1028 - 0.2 T when the salinity is 35 ppt
   rho_exp(:) = [1023.0, 1024.0, 1024.5, 1024.8, 1025.0]
@@ -579,8 +579,7 @@ subroutine test_entraining_buffer(error)
   T0 = st%tv%T ; h0 = st%h
   call geothermal_entraining(st%h, st%tv, dt_s*fx%US%s_to_T, st%ea, st%eb, fx%G, fx%GV, fx%US, CS)
   ! The thickness that is moved is that which warms by 5 degC, which has a density that is 1 kg m-3 lighter than layer
-  ! 5,
-  ! and the same density as layer 2, whose density is 1024 kg m-3.
+  ! 5, and the same density as layer 2, whose density is 1024 kg m-3.
   QH = (Q_mks * dt_s / Cp_mks) * fx%GV%kg_m2_to_H
   h_tr = 0.2 * QH / 1.0
   call check_real(error, st%h(is,js,5) * fx%GV%H_to_kg_m2, (h0(is,js,5) - h_tr) * fx%GV%H_to_kg_m2, &
@@ -597,7 +596,7 @@ subroutine test_entraining_buffer(error)
   call check_real(error, fx%GV%H_to_RZ * sum(st%h(is,js,:) * st%tv%T(is,js,:) - h0(is,js,:) * T0(is,js,:)), &
                   st%tv%internal_heat(is,js), thr=rel_tol*st%tv%internal_heat(is,js), &
                   more="the change in the column heat is the internal heat")
-  fx%GV%nk_rho_varies = nkmb_save ; fx%GV%Rlay(:) = Rlay_save(:)
+  call restore_shared_grid(fx, gcopy)
   call clean_up_state(st)
   call geothermal_end(CS)
   call test_fixture_end(fx)

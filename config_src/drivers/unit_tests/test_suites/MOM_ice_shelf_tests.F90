@@ -21,9 +21,9 @@ use MOM_ice_shelf, only : ice_shelf_CS, initialize_ice_shelf, shelf_calc_flux, i
 use MOM_ice_shelf, only : add_shelf_forces, adjust_ice_sheet_frazil, ice_sheet_calving_to_ocean_sfc
 use MOM_ice_shelf, only : initialize_ice_shelf_fluxes, initialize_ice_shelf_forces, add_shelf_pressure
 use MOM_ice_shelf, only : change_thickness_using_melt, integrate_over_ice_sheet_area, ice_shelf_save_restart
-use MOM_ice_shelf_test_utils, only : write_T_file, delete_file
+use MOM_ice_shelf_test_utils, only : write_T_file
 use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end
-use MOM_testdrive_utils, only : check, check_real, check_real_array, fail
+use MOM_testdrive_utils, only : check, check_real, check_real_array, fail, remove_file, remove_files
 use MOM_time_manager, only : time_type, set_time
 use MOM_unit_scaling, only : unit_scale_type
 use MOM_variables, only : surface
@@ -51,6 +51,7 @@ type :: shelf_setup
   type(mech_forcing) :: forces !< The mechanical forcing
   type(forcing) :: fluxes !< The thermodynamic forcing
   type(surface) :: sfc !< The ocean surface state
+  character(len=60) :: thick_file = "" !< The name of the file of shelf thicknesses that was written
 end type shelf_setup
 
 contains
@@ -97,6 +98,7 @@ subroutine setup_shelf(fx, name, extra, S, with_mask)
   lines = [ character(len=60) :: 'ICE_PROFILE_CONFIG = "FILE"', 'ICE_THICKNESS_FILE = "'//name//'_thick.nc"', &
       'SHELF_THERMO = True', 'REENTRANT_X = False', 'DENSITY_ICE = 900.0', 'DRAG_BG_VEL_SHELF = 0.0' ]
   lines = [ lines, [ character(len=60) :: extra ] ]
+  S%thick_file = name//"_thick.nc"
   call test_fixture_init(fx, name, lines)
   allocate(data(fx%G%isd:fx%G%ied, fx%G%jsd:fx%G%jed, 3), source=0.0)
   do j=fx%G%jsd,fx%G%jed ; do i=fx%G%isd,fx%G%ied
@@ -120,6 +122,14 @@ subroutine setup_shelf(fx, name, extra, S, with_mask)
   call initialize_ice_shelf_fluxes(S%CS, fx%G, fx%US, S%fluxes)
   call initialize_ice_shelf_forces(S%CS, fx%G, fx%US, S%forces)
 end subroutine setup_shelf
+
+!> End the ice shelf and delete the file of thicknesses that was written for it.
+subroutine end_shelf(S)
+  type(shelf_setup), intent(inout) :: S !< The shelf, its forcing and ocean state
+
+  call ice_shelf_end(S%CS)
+  call remove_file(S%thick_file)
+end subroutine end_shelf
 
 !> Set the ocean surface state under the shelf to uniform values.
 subroutine set_ocean(fx, S, sst, sss, u, v, mass)
@@ -177,6 +187,7 @@ subroutine test_setup(error)
   real, allocatable :: frac(:,:) ! The area fraction of the shelf [nondim]
   real, allocatable :: mass(:,:) ! The mass of the shelf [R Z ~> kg m-2]
   real :: cmass(4) ! The expected mass of the shelf in the first four cells [kg m-2]
+  logical :: file_exists ! True if the restart file exists
   integer :: i, j, n ! Indices
 
   call setup_shelf(fx, "ishelf_setup", [character(len=60) :: 'KV_ICE = 1.0e10', 'SAVE_INITIAL_CONDS = True', &
@@ -263,10 +274,15 @@ subroutine test_setup(error)
                   2.0*3.0*2.5*G%areaT(G%isc,G%jsc)*fx%US%L_to_m**2, thr=1e-10, rel=.true., &
                   more="integral of a uniform field over the shelf is 2 times the shelf area of 3 rows of 2.5 cells")
 
-  ! The restart file with the shelf is written (the first two lines delete files from earlier runs)
-  call delete_file("ishelf_restart/Shelf.res.nc")
-  call ice_shelf_save_restart(S%CS, set_time(0), directory=".")
-  call ice_shelf_end(S%CS)
+  ! The restart file with the shelf is written to the directory, which needs the trailing slash because the file name
+  ! is appended to it as it is.  A file from an earlier run is deleted first.
+  call remove_files([character(len=40) :: "Shelf.res.nc", ".Shelf.res.nc"])
+  call ice_shelf_save_restart(S%CS, set_time(0), directory="./")
+  inquire(file="Shelf.res.nc", exist=file_exists)
+  call check(error, file_exists, .true., more="setup: the restart file of the shelf is written")
+  call remove_files([character(len=40) :: "Shelf.res.nc", ".Shelf.res.nc"])
+  call remove_file("ishelf_setup_IC.nc")
+  call end_shelf(S)
   call test_fixture_end(fx)
 end subroutine test_setup
 
@@ -305,7 +321,7 @@ subroutine test_two_eq(error)
     more="two-equation: no melt in open water")
   call check_real(error, S%CS%ISS%tflux_ocn(S%CS%Grid%iec,S%CS%Grid%jsc+1), 0.0, &
     more="two-equation: no heat flux in open water")
-  call ice_shelf_end(S%CS)
+  call end_shelf(S)
   call test_fixture_end(fx)
 end subroutine test_two_eq
 
@@ -365,7 +381,7 @@ subroutine test_three_eq_const(error)
       call check_real(error, S%CS%ISS%water_flux(i,j)*fx%US%RZ_T_to_kg_m2s, wf, thr=1e-9, rel=.true., &
                       more="three-equation: melt from the heat flux")
     enddo
-    call ice_shelf_end(S%CS)
+    call end_shelf(S)
     call test_fixture_end(fx)
   enddo
 end subroutine test_three_eq_const
@@ -431,7 +447,7 @@ subroutine test_three_eq_iterate(error)
                         more="three-equation: the salt and heat exchange differ by their molecular terms")
       endif
     enddo
-    call ice_shelf_end(S%CS)
+    call end_shelf(S)
     call test_fixture_end(fx)
   enddo
 end subroutine test_three_eq_iterate
@@ -475,7 +491,7 @@ subroutine test_freezing_point(error)
                     more="freezing: the water flux is minus the heat flux over L_f")
     call check_real(error, S%CS%ISS%tflux_shelf(i,j), 0.0, more="freezing: no heat conducted into the ice")
   enddo
-  call ice_shelf_end(S%CS)
+  call end_shelf(S)
   call test_fixture_end(fx)
 end subroutine test_freezing_point
 
@@ -560,7 +576,7 @@ subroutine test_melt_limits(error)
                           more="flux factor: the melt is scaled")
         enddo
     end select
-    call ice_shelf_end(S%CS)
+    call end_shelf(S)
     call test_fixture_end(fx)
   enddo
 end subroutine test_melt_limits
@@ -661,7 +677,7 @@ subroutine test_ustar(error)
                         more="ustar: the friction velocity is at least USTAR_SHELF_BG")
     end select
     call check_real(error, S%fluxes%ustar_shelf(S%CS%Grid%iec,j), 0.0, more="ustar: none in the open water")
-    call ice_shelf_end(S%CS)
+    call end_shelf(S)
     call test_fixture_end(fx)
   enddo
 end subroutine test_ustar
@@ -719,7 +735,7 @@ subroutine test_add_flux(error)
       endif
     enddo
   enddo
-  call ice_shelf_end(S%CS)
+  call end_shelf(S)
   call test_fixture_end(fx)
 end subroutine test_add_flux
 
@@ -781,7 +797,7 @@ subroutine test_thinning(error)
     call check_real(error, S%fluxes%frac_shelf_h(i,j), f_cell(n), thr=1e-12, &
                     more="thinning: the shelf fraction of the fluxes is set from the area when the shelf moves")
   enddo
-  call ice_shelf_end(S%CS)
+  call end_shelf(S)
   call test_fixture_end(fx)
 end subroutine test_thinning
 
@@ -877,7 +893,7 @@ subroutine test_frazil(error)
         call check_real(error, S%CS%ISS%frazil(i,j), 0.0, more="frazil: all of the frazil is used up")
       enddo
     endif
-    call ice_shelf_end(S%CS)
+    call end_shelf(S)
     call test_fixture_end(fx)
   enddo
 end subroutine test_frazil
@@ -919,13 +935,13 @@ subroutine test_constant_sea_level(error)
                     more="sea level: the balancing flux carries salt at the restoring salinity")
   enddo
   call check_real(error, S%fluxes%vprec(S%CS%Grid%isc,j), 0.0, more="sea level: no balancing flux under the full shelf")
-  call ice_shelf_end(S%CS)
+  call end_shelf(S)
   call test_fixture_end(fx)
 end subroutine test_constant_sea_level
 
-!> The diagnostics that the driver requests are registered when the shelf is initialized and are posted by the
-!! flux calculation, which is checked by having the handles of the diagnostics be valid.  The melt that is posted
-!! is the melt that is also saved in the fluxes.
+!> The diagnostics that the driver requests are registered when the shelf is initialized.  The values that are posted
+!! are not read back, but the melt that is handed to the fluxes is that of the shelf, and with an ocean that is above
+!! the freezing point it is a melt.
 subroutine test_diagnostics(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
   type(test_fixture_type), target :: fx ! The model setup
@@ -954,8 +970,10 @@ subroutine test_diagnostics(error)
   call calc_flux(fx, S)
   call check_real(error, S%fluxes%iceshelf_melt(S%CS%Grid%isc,S%CS%Grid%jsc+1)*fx%US%RZ_T_to_kg_m2s, &
                   S%CS%ISS%water_flux(S%CS%Grid%isc,S%CS%Grid%jsc+1)*fx%US%RZ_T_to_kg_m2s, thr=1e-12, rel=.true., &
-                  more="diagnostics: the melt that is posted is the melt of the shelf")
-  call ice_shelf_end(S%CS)
+                  more="diagnostics: the melt that is passed out in the fluxes is the melt of the shelf")
+  call check(error, S%CS%ISS%water_flux(S%CS%Grid%isc,S%CS%Grid%jsc+1) > 0.0, .true., &
+             more="diagnostics: a warm ocean melts the shelf")
+  call end_shelf(S)
   call test_fixture_end(fx)
 end subroutine test_diagnostics
 

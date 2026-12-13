@@ -22,14 +22,16 @@ use MOM_regridding, only : set_regrid_params, getCoordinateShortName, getCoordin
 use MOM_regridding, only : regridding_preadjust_reqs
 use MOM_remapping, only : remapping_CS, initialize_remapping, end_remapping
 use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end
+use MOM_test_fixture, only : shared_grid_copy, save_shared_grid, restore_shared_grid
 use MOM_variables, only : thermo_var_ptrs
 use testdrive, only : error_type, new_unittest, unittest_type, to_string
-use MOM_testdrive_utils, only : check, check_real, check_real_array
+use MOM_testdrive_utils, only : check, check_real, check_real_array, remove_file
 
 implicit none ; private
 
 public :: collect_tests
 
+character(len=*), parameter :: coord_file = "hybgen_regrid_driver_coord.nc" !< The name of the coordinate file
 character(len=*), parameter :: mdl = "MOM_hybgen_regrid_driver_tests" !< The module name used to read parameters
 real, parameter :: depth_m = 1000.0 !< The depth of the flat bottom of the shared grid [m]
 !> The target densities of the layers [kg m-3]
@@ -58,13 +60,11 @@ subroutine collect_tests(tests)
     new_unittest("hybgen coordinate file is read", test_coord_file) ]
 end subroutine collect_tests
 
-!> Set the target layer densities of the vertical grid, which Hybgen takes as its targets, and save the
-!! previous ones so that they can be restored.
-subroutine set_Rlay(fx, Rlay_save)
+!> Set the target layer densities of the vertical grid, which Hybgen takes as its targets.  A test that calls this
+!! takes a copy of the shared grids with save_shared_grid first, and restores them when it is done.
+subroutine set_Rlay(fx)
   type(test_fixture_type), intent(in)  :: fx !< The test fixture
-  real,                    intent(out) :: Rlay_save(:) !< The layer densities to be restored [R ~> kg m-3]
 
-  Rlay_save(:) = fx%GV%Rlay(:)
   fx%GV%Rlay(:) = fx%US%kg_m3_to_R * rho_tgt(:)
 end subroutine set_Rlay
 
@@ -138,13 +138,14 @@ subroutine test_params(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
   type(test_fixture_type) :: fx ! The test fixture
   type(hybgen_regrid_CS), pointer :: CS => NULL() ! The Hybgen control structure
-  real :: Rlay_save(5) ! The layer densities of the vertical grid that the test replaces [R ~> kg m-3]
+  type(shared_grid_copy) :: gcopy ! The copy of the shared grids that is restored at the end
   real :: ref_pressure, hybiso, dp00i, qhybrlx, dpns, dsns, min_dilate, max_dilate, thkbot, topiso ! Parameters
   real :: dp0k(5), ds0k(5), target_density(5) ! Parameters that are profiles
   integer :: nk, nsigma ! Parameters that are integers
 
   call test_fixture_init(fx, "hybgen_params", [character(len=60) :: base_params, match_line])
-  call set_Rlay(fx, Rlay_save)
+  call save_shared_grid(fx, gcopy)
+  call set_Rlay(fx)
   call init_hybgen_regrid(CS, fx%GV, fx%US, fx%PF)
   call get_hybgen_regrid_params(CS, nk=nk, ref_pressure=ref_pressure, hybiso=hybiso, nsigma=nsigma, dp00i=dp00i, &
                                 qhybrlx=qhybrlx, dp0k=dp0k, ds0k=ds0k, dpns=dpns, dsns=dsns, min_dilate=min_dilate, &
@@ -175,7 +176,7 @@ subroutine test_params(error)
   call get_hybgen_regrid_params(CS)
   call end_hybgen_regrid(CS)
   call check(error, associated(CS), .false., more="control structure is released")
-  fx%GV%Rlay(:) = Rlay_save(:)
+  call restore_shared_grid(fx, gcopy)
   call test_fixture_end(fx)
 end subroutine test_params
 
@@ -185,7 +186,7 @@ subroutine test_sigma_min_thickness(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
   type(test_fixture_type) :: fx ! The test fixture
   type(hybgen_regrid_CS), pointer :: CS => NULL() ! The Hybgen control structure
-  real :: Rlay_save(5) ! The layer densities of the vertical grid that the test replaces [R ~> kg m-3]
+  type(shared_grid_copy) :: gcopy ! The copy of the shared grids that is restored at the end
   real :: dp00i, dpns, dsns ! Parameters [H ~> m or kg m-2]
   real :: dp0k(5), ds0k(5) ! Parameters that are profiles [H ~> m or kg m-2]
 
@@ -193,7 +194,8 @@ subroutine test_sigma_min_thickness(error)
                          'HYBGEN_DEEP_DZ_PR0FILE = 100., 150., 200., 250., 300.', &
                          'HYBGEN_SHALLOW_DZ_PR0FILE = 10., 20., 30., 40., 50.', 'HYBGEN_N_SIGMA = 3', &
                          'HYBGEN_MIN_THICKNESS = 120.', 'HYBGEN_ISOPYCNAL_DZ_MIN = 80.'])
-  call set_Rlay(fx, Rlay_save)
+  call save_shared_grid(fx, gcopy)
+  call set_Rlay(fx)
   call init_hybgen_regrid(CS, fx%GV, fx%US, fx%PF)
   call get_hybgen_regrid_params(CS, dp00i=dp00i, dp0k=dp0k, ds0k=ds0k, dpns=dpns, dsns=dsns)
   ! The minimum layer thickness of 120 m raises the first deep minimum, of 100 m, and the isopycnal minimum
@@ -208,7 +210,7 @@ subroutine test_sigma_min_thickness(error)
   call check_real(error, dpns*fx%GV%H_to_m, 470.0, more="depth to start terrain following [m]", thr=1.0e-9)
   call check_real(error, dsns*fx%GV%H_to_m, 60.0, more="depth to stop terrain following [m]", thr=1.0e-9)
   call end_hybgen_regrid(CS)
-  fx%GV%Rlay(:) = Rlay_save(:)
+  call restore_shared_grid(fx, gcopy)
   call test_fixture_end(fx)
 end subroutine test_sigma_min_thickness
 
@@ -221,12 +223,13 @@ subroutine test_equilibrium(error)
   type(EOS_type), target :: EOS ! The equation of state
   real, allocatable :: h(:,:,:), dzI(:,:,:), nom_depth(:,:) ! Thicknesses, interface motion and depth [H ~> m or kg m-2]
   logical, allocatable :: PCM_cell(:,:,:) ! True where PCM remapping is used
-  real :: Rlay_save(5) ! The layer densities of the vertical grid that the test replaces [R ~> kg m-3]
+  type(shared_grid_copy) :: gcopy ! The copy of the shared grids that is restored at the end
   integer :: i, j ! Grid indices
 
   call test_fixture_init(fx, "hybgen_equilibrium", [character(len=60) :: 'EQN_OF_STATE = "LINEAR"', &
                          'HYBGEN_DEEP_DZ_PR0FILE = 200., 10., 10., 10., 10.', match_line])
-  call set_Rlay(fx, Rlay_save)
+  call save_shared_grid(fx, gcopy)
+  call set_Rlay(fx)
   call init_hybgen_regrid(CS, fx%GV, fx%US, fx%PF)
   call set_layers(fx, h, at_rest=.true.)
   call set_state(fx, h, EOS, tv, at_targets=.true.)
@@ -244,7 +247,7 @@ subroutine test_equilibrium(error)
   endif ; enddo ; enddo
   call end_state(tv)
   call end_hybgen_regrid(CS)
-  fx%GV%Rlay(:) = Rlay_save(:)
+  call restore_shared_grid(fx, gcopy)
   call test_fixture_end(fx)
 end subroutine test_equilibrium
 
@@ -296,7 +299,7 @@ subroutine test_driver_vs_column(error)
   type(EOS_type), target :: EOS ! The equation of state
   real, allocatable :: h(:,:,:), dzI(:,:,:), nom_depth(:,:) ! Thicknesses, interface motion and depth [H ~> m or kg m-2]
   logical, allocatable :: PCM_cell(:,:,:) ! True where PCM remapping is used
-  real :: Rlay_save(5) ! The layer densities of the vertical grid that the test replaces [R ~> kg m-3]
+  type(shared_grid_copy) :: gcopy ! The copy of the shared grids that is restored at the end
   real :: dz_ref(6) ! The interface motion from the column routines [H ~> m or kg m-2]
   real :: h_new(5) ! The new thicknesses of a column [m]
   logical :: PCM_ref(5) ! True where the column routines would use PCM remapping
@@ -308,7 +311,8 @@ subroutine test_driver_vs_column(error)
   do n = 1, 3
     call test_fixture_init(fx, "hybgen_driver"//to_string(n), [character(len=60) :: base_params, sigma_line(n), &
                            match(n)])
-    call set_Rlay(fx, Rlay_save)
+    call save_shared_grid(fx, gcopy)
+  call set_Rlay(fx)
     call init_hybgen_regrid(CS, fx%GV, fx%US, fx%PF)
     call set_layers(fx, h, at_rest=.false.)
     call set_state(fx, h, EOS, tv, at_targets=.false.)
@@ -336,7 +340,7 @@ subroutine test_driver_vs_column(error)
     deallocate(h, dzI, nom_depth, PCM_cell)
     call end_state(tv)
     call end_hybgen_regrid(CS)
-    fx%GV%Rlay(:) = Rlay_save(:)
+    call restore_shared_grid(fx, gcopy)
     call test_fixture_end(fx)
   enddo
 end subroutine test_driver_vs_column
@@ -350,11 +354,12 @@ subroutine test_land(error)
   type(EOS_type), target :: EOS ! The equation of state
   real, allocatable :: h(:,:,:), dzI(:,:,:), nom_depth(:,:) ! Thicknesses, interface motion and depth [H ~> m or kg m-2]
   logical, allocatable :: PCM_cell(:,:,:) ! True where PCM remapping is used
-  real :: Rlay_save(5) ! The layer densities of the vertical grid that the test replaces [R ~> kg m-3]
+  type(shared_grid_copy) :: gcopy ! The copy of the shared grids that is restored at the end
   integer :: il, jl ! The indices of the land point
 
   call test_fixture_init(fx, "hybgen_land", [character(len=60) :: base_params, match_line])
-  call set_Rlay(fx, Rlay_save)
+  call save_shared_grid(fx, gcopy)
+  call set_Rlay(fx)
   call init_hybgen_regrid(CS, fx%GV, fx%US, fx%PF)
   call set_layers(fx, h, at_rest=.false.)
   call set_state(fx, h, EOS, tv, at_targets=.false.)
@@ -371,7 +376,7 @@ subroutine test_land(error)
   deallocate(h, dzI, nom_depth, PCM_cell)
   call end_state(tv)
   call end_hybgen_regrid(CS)
-  fx%GV%Rlay(:) = Rlay_save(:)
+  call restore_shared_grid(fx, gcopy)
   call test_fixture_end(fx)
 end subroutine test_land
 
@@ -388,14 +393,15 @@ subroutine test_regridding_main(error)
   type(EOS_type), target :: EOS ! The equation of state
   real, allocatable :: h(:,:,:), h_new(:,:,:), dzI(:,:,:), dzD(:,:,:), nom_depth(:,:) ! Thicknesses and motion [H ~> m]
   logical, allocatable :: PCM_cell(:,:,:), PCM_direct(:,:,:) ! True where PCM remapping is used
-  real :: Rlay_save(5) ! The layer densities of the vertical grid that the test replaces [R ~> kg m-3]
+  type(shared_grid_copy) :: gcopy ! The copy of the shared grids that is restored at the end
   logical :: do_conv, do_unmix ! The pre-adjustment requirements
   integer :: nk_shared ! The number of layers of the shared control structure
   integer :: i, j, k ! Grid indices
 
   call test_fixture_init(fx, "hybgen_main", [character(len=60) :: base_params, match_line, &
                          'USE_HYBGEN_UNMIX = True'])
-  call set_Rlay(fx, Rlay_save)
+  call save_shared_grid(fx, gcopy)
+  call set_Rlay(fx)
   call initialize_regridding(CS, fx%G, fx%GV, fx%US, fx%G%max_depth, fx%PF, mdl, "HYBGEN", "", "")
   call set_regrid_params(CS, use_depth_based_time_filter=.true.)
   call check(error, get_regrid_size(CS), 5, more="Hybgen layers")
@@ -436,7 +442,7 @@ subroutine test_regridding_main(error)
   call end_state(tv)
   deallocate(h, h_new, dzI, dzD, nom_depth, PCM_cell, PCM_direct)
   call end_regridding(CS)
-  fx%GV%Rlay(:) = Rlay_save(:)
+  call restore_shared_grid(fx, gcopy)
   call test_fixture_end(fx)
 end subroutine test_regridding_main
 
@@ -467,16 +473,17 @@ subroutine test_coord_file(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
   type(test_fixture_type) :: fx ! The test fixture
   type(hybgen_regrid_CS), pointer :: CS => NULL() ! The Hybgen control structure
-  real :: Rlay_save(5) ! The layer densities of the vertical grid that the test replaces [R ~> kg m-3]
+  type(shared_grid_copy) :: gcopy ! The copy of the shared grids that is restored at the end
   real :: dp0k(5), ds0k(5), tgt(5) ! Profiles from the control structure
 
+  call remove_file(coord_file)
   call test_fixture_init(fx, "hybgen_file_write")
-  call write_coord_file(fx, "hybgen_coord_test.nc", [100., 150., 200., 250., 300.], [10., 20., 30., 40., 50.], rho_tgt)
+  call write_coord_file(fx, coord_file, [100., 150., 200., 250., 300.], [10., 20., 30., 40., 50.], rho_tgt)
   call test_fixture_end(fx)
 
-  call test_fixture_init(fx, "hybgen_file_read", [character(len=60) :: 'HYBGEN_COORD_FILE = "hybgen_coord_test.nc"', &
+  call test_fixture_init(fx, "hybgen_file_read", [character(len=60) :: 'HYBGEN_COORD_FILE = "'//coord_file//'"', &
                          'HYBGEN_TGT_DENSITY_VAR = "Rho_tgt"', 'HYBGEN_MIN_THICKNESS = 120.'])
-  Rlay_save(:) = fx%GV%Rlay(:)
+  call save_shared_grid(fx, gcopy)
   fx%GV%Rlay(:) = 0.0 ! The vertical grid has no information on the target densities
   call init_hybgen_regrid(CS, fx%GV, fx%US, fx%PF)
   call get_hybgen_regrid_params(CS, dp0k=dp0k, ds0k=ds0k, target_density=tgt)
@@ -488,8 +495,9 @@ subroutine test_coord_file(error)
   call check_real_array(error, tgt*fx%US%R_to_kg_m3, rho_tgt, more="target densities read from the file [kg m-3]", &
                         thr=1.0e-9)
   call end_hybgen_regrid(CS)
-  fx%GV%Rlay(:) = Rlay_save(:)
+  call restore_shared_grid(fx, gcopy)
   call test_fixture_end(fx)
+  call remove_file(coord_file)
 end subroutine test_coord_file
 
 end module MOM_hybgen_regrid_driver_tests

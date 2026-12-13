@@ -34,7 +34,7 @@ use MOM_variables, only : thermo_var_ptrs
 use MOM_wave_speed, only : wave_speed
 use netcdf, only : nf90_create, nf90_def_dim, nf90_def_var, nf90_put_att, nf90_enddef, nf90_put_var, nf90_close
 use netcdf, only : nf90_strerror, NF90_CLOBBER, NF90_DOUBLE, NF90_NOERR
-use testdrive, only : error_type, new_unittest, unittest_type
+use testdrive, only : error_type, new_unittest, unittest_type, to_string
 
 implicit none ; private
 
@@ -123,26 +123,6 @@ end subroutine collect_diag_tests
 !  Helpers
 ! ----------------------------------------------------------------------------------------------------------------
 
-!> The text of a real number
-function real_str(x) result(s)
-  real, intent(in) :: x !< The number
-  character(len=:), allocatable :: s !< Its text
-  character(len=32) :: buf
-
-  write(buf, '(g0)') x
-  s = trim(buf)
-end function real_str
-
-!> The text of an integer
-function int_str(n) result(s)
-  integer, intent(in) :: n !< The integer
-  character(len=:), allocatable :: s !< Its text
-  character(len=16) :: buf
-
-  write(buf, '(i0)') n
-  s = trim(buf)
-end function int_str
-
 !> The lines of MOM_input text that every internal tide test needs, followed by any others
 function it_lines(extra, nfreq, nangle, nmode, periods) result(lines)
   character(len=*), optional, intent(in) :: extra(:) !< Further lines of MOM_input text
@@ -158,13 +138,13 @@ function it_lines(extra, nfreq, nangle, nmode, periods) result(lines)
   if (present(nfreq)) nf = nfreq
   if (present(nangle)) na = nangle
   if (present(nmode)) nm = nmode
-  lines = [ character(len=80) :: 'INTERNAL_TIDES = True', 'INTERNAL_TIDE_FREQS = '//int_str(nf), &
-            'INTERNAL_TIDE_ANGLES = '//int_str(na), 'INTERNAL_TIDE_MODES = '//int_str(nm), &
+  lines = [ character(len=80) :: 'INTERNAL_TIDES = True', 'INTERNAL_TIDE_FREQS = '//to_string(nf), &
+            'INTERNAL_TIDE_ANGLES = '//to_string(na), 'INTERNAL_TIDE_MODES = '//to_string(nm), &
             'H2_FILE = "it_h2.nc"' ]
   if (present(periods)) then
     lines = [ lines, [ character(len=80) :: 'TIDAL_PERIODS = "'//trim(periods)//'"' ] ]
   else
-    lines = [ lines, [ character(len=80) :: 'TIDAL_PERIODS = '//real_str(period_s) ] ]
+    lines = [ lines, [ character(len=80) :: 'TIDAL_PERIODS = '//to_string(period_s) ] ]
   endif
   if (present(extra)) lines = [ lines, [ character(len=80) :: extra ] ]
 end function it_lines
@@ -556,7 +536,7 @@ subroutine test_init_defaults(error)
     ! The squared roughness is limited to 0.01 of the squared depth, and cannot be negative
     h2_lim = max(min((0.1*depth_m)**2, h2(ig,jg)), 0.0)
     call check_near(error, st%CS%TKE_itidal_loss_fixed(i,j) * conv, 0.5*(fx%GV%Rho0*fx%US%R_to_kg_m3)*kappa*h2_lim, &
-                    "the fixed part of the wave drag at ig="//int_str(ig)//" jg="//int_str(jg), 1.0e-12)
+                    "the fixed part of the wave drag at ig="//to_string(ig)//" jg="//to_string(jg), 1.0e-12)
     call check_near(error, st%CS%refl_pref(i,j), 1.0, "reflection is total without a file", 0.0)
     call check_near(error, st%CS%refl_angle(i,j), nullangle, "no reflection angle without a file", 0.0)
     call check_near(error, st%CS%residual(i,j), 0.0, "no residual without a file", 0.0)
@@ -622,7 +602,7 @@ subroutine test_init_params(error)
   call check_near(error, st%CS%uniform_test_cg * fx%US%L_T_to_m_s, 2.5, "the uniform test speed", 1.0e-13)
   call check(error, st%CS%En_restart_power, 3, more="the restart power")
   do j=fx%G%jsc,fx%G%jec ; do i=fx%G%isc,fx%G%iec
-    call check_near(error, st%CS%decay_rate_2d(i,j,2,2) * fx%US%s_to_T, 2.0e-6, "the decay rate at i="//int_str(i), &
+    call check_near(error, st%CS%decay_rate_2d(i,j,2,2) * fx%US%s_to_T, 2.0e-6, "the decay rate at i="//to_string(i), &
                     1.0e-13)
   enddo ; enddo
   call end_tides(fx, st)
@@ -679,15 +659,15 @@ subroutine test_init_files(error)
     call init_state(fx, st, .false., 200.0)
     call init_tides(fx, st, .false.)
     i = (3 - fx%G%idg_offset) ; j = (4 - fx%G%jdg_offset)
-    call check_near(error, st%CS%refl_angle(i,j), 0.5*pi, "the reflection angle, case "//int_str(n), 1.0e-13)
-    call check_near(error, st%CS%refl_angle(i+1,j), nullangle, "no reflection angle, case "//int_str(n), 0.0)
-    call check(error, st%CS%refl_pref_logical(i,j), .true., more="partial reflection at (3,4), case "//int_str(n))
+    call check_near(error, st%CS%refl_angle(i,j), 0.5*pi, "the reflection angle, case "//to_string(n), 1.0e-13)
+    call check_near(error, st%CS%refl_angle(i+1,j), nullangle, "no reflection angle, case "//to_string(n), 0.0)
+    call check(error, st%CS%refl_pref_logical(i,j), .true., more="partial reflection at (3,4), case "//to_string(n))
     call check(error, st%CS%refl_pref_logical(5 - fx%G%idg_offset, 5 - fx%G%jdg_offset), .false., &
-               more="zero reflection is not partial, case "//int_str(n))
+               more="zero reflection is not partial, case "//to_string(n))
     call check(error, st%CS%refl_dbl(6 - fx%G%idg_offset, 2 - fx%G%jdg_offset), .true., &
-               more="the ridge cell, case "//int_str(n))
-    call check(error, st%CS%refl_dbl(i,j), .false., more="a cell that is not a ridge, case "//int_str(n))
-    call check_near(error, st%CS%trans(i,j), 0.1, "the transmission, case "//int_str(n), 1.0e-13)
+               more="the ridge cell, case "//to_string(n))
+    call check(error, st%CS%refl_dbl(i,j), .false., more="a cell that is not a ridge, case "//to_string(n))
+    call check_near(error, st%CS%trans(i,j), 0.1, "the transmission, case "//to_string(n), 1.0e-13)
     select case (n)
       case (1)
         ! The residual is 1 - (R - T) if the bug is recovered, which is the default, and the amounts of the
@@ -732,12 +712,12 @@ subroutine test_register_restarts(error)
     nullify(CS) ; nullify(restart_CS)
     call restart_init(fx%PF, restart_CS)
     call register_int_tide_restarts(fx%G, fx%GV, fx%US, fx%PF, CS, restart_CS)
-    call check(error, associated(CS), .true., more="the control structure is allocated, case "//int_str(n))
-    call check(error, allocated(CS%En_restart_mode1), .true., more="restart for mode 1, case "//int_str(n))
-    call check(error, allocated(CS%En_restart_mode2), n /= 2, more="restart for mode 2, case "//int_str(n))
-    call check(error, allocated(CS%En_restart_mode3), n == 1, more="restart for mode 3, case "//int_str(n))
-    call check(error, allocated(CS%En_restart_mode4), n == 1, more="restart for mode 4, case "//int_str(n))
-    call check(error, allocated(CS%En_restart_mode5), n == 1, more="restart for mode 5, case "//int_str(n))
+    call check(error, associated(CS), .true., more="the control structure is allocated, case "//to_string(n))
+    call check(error, allocated(CS%En_restart_mode1), .true., more="restart for mode 1, case "//to_string(n))
+    call check(error, allocated(CS%En_restart_mode2), n /= 2, more="restart for mode 2, case "//to_string(n))
+    call check(error, allocated(CS%En_restart_mode3), n == 1, more="restart for mode 3, case "//to_string(n))
+    call check(error, allocated(CS%En_restart_mode4), n == 1, more="restart for mode 4, case "//to_string(n))
+    call check(error, allocated(CS%En_restart_mode5), n == 1, more="restart for mode 5, case "//to_string(n))
     if (n == 1) then
       call check_int_array(error, shape(CS%En), [fx%G%ied, fx%G%jed, 8, 2, 5], more="the shape of the energy array")
       call check_int_array(error, shape(CS%En_restart_mode5), [fx%G%ied, fx%G%jed, 8, 2], &
@@ -840,7 +820,7 @@ subroutine test_halo_rotation(error)
       end select
       do a=1,24 ; expected(modulo(a - 1 + s, 24) + 1) = real(a) + 100.0*real(n) ; enddo
       call check_real_array(error, En3(i(n),j,:), expected, thr=0.0, &
-                            more="the bins are shifted by "//int_str(s)//", version "//int_str(iter))
+                            more="the bins are shifted by "//to_string(s)//", version "//to_string(iter))
     enddo
   enddo
   call test_fixture_end(fx)
@@ -864,20 +844,20 @@ subroutine test_ppm_angular(error)
     do a=-1,26 ; En2d(a) = 10.0 + 0.5*real(a) ; enddo
     call PPM_angular_advect(En2d, CFL, Flux, 24, 100.0, 2)
     do a=0,24 ; expected(a) = c * (10.0 + 0.5*(real(a) + 0.5 - 0.5*c)) ; enddo
-    call check_real_array(error, Flux, expected, thr=1.0e-13, more="flux of a linear profile, CFL "//real_str(c))
+    call check_real_array(error, Flux, expected, thr=1.0e-13, more="flux of a linear profile, CFL "//to_string(c))
 
     ! A single maximum is advected at the upwind value, with no new extrema from the parabola
     En2d(:) = 10.0 ; En2d(10) = 20.0
     call PPM_angular_advect(En2d, CFL, Flux, 24, 100.0, 2)
     expected(:) = 10.0 * c
     if (c > 0.0) then ; expected(10) = 20.0 * c ; else ; expected(9) = 20.0 * c ; endif
-    call check_real_array(error, Flux, expected, thr=1.0e-13, more="flux at a maximum, CFL "//real_str(c))
+    call check_real_array(error, Flux, expected, thr=1.0e-13, more="flux at a maximum, CFL "//to_string(c))
 
     ! A smooth profile is advected without an overshoot of the values of the bins
     do a=-1,26 ; En2d(a) = 10.0 + 8.0*sin(0.2*real(a)) ; enddo
     call PPM_angular_advect(En2d, CFL, Flux, 24, 100.0, 2)
-    call check(error, all(abs(Flux(1:23)) <= abs(c) * maxval(En2d)), .true., more="no overshoot, CFL "//real_str(c))
-    call check(error, all(Flux(1:23) * c > 0.0), .true., more="flux has the sign of the CFL number, CFL "//real_str(c))
+    call check(error, all(abs(Flux(1:23)) <= abs(c) * maxval(En2d)), .true., more="no overshoot, CFL "//to_string(c))
+    call check(error, all(Flux(1:23) * c > 0.0), .true., more="flux has the sign of the CFL number, CFL "//to_string(c))
   enddo
 end subroutine test_ppm_angular
 
@@ -927,7 +907,7 @@ subroutine test_refract(error)
       expected(ic(n),jc,dn) = E0*max(-cfl_lo, 0.0)
       call check(error, abs(cfl_hi) > 1.0e-3 .or. abs(cfl_lo) > 1.0e-3, .true., more="the test has refraction")
     enddo
-    call check_near(error, max_diff(En, expected), 0.0, "the energy after refraction, case "//int_str(k), 0.0, &
+    call check_near(error, max_diff(En, expected), 0.0, "the energy after refraction, case "//to_string(k), 0.0, &
                     1.0e-13*E0)
     call check_near(error, sum(En(fx%G%isc:fx%G%iec,fx%G%jsc:fx%G%jec,:)), 2.0*E0, "refraction conserves energy", &
                     1.0e-14)
@@ -1114,7 +1094,7 @@ subroutine test_turning_latitude(error)
     call turning_latitude(En, 24, freq2, st%CS, fx%G, LB)
     ! Points south of the critical latitude are not changed
     call check_near(error, max_diff(En(:,fx%G%jsc:jlo-1,:), En0(:,fx%G%jsc:jlo-1,:)), 0.0, &
-                    "no turning where f is below the frequency, case "//int_str(k), 0.0)
+                    "no turning where f is below the frequency, case "//to_string(k), 0.0)
     do jg=jlo,fx%G%jec
       if (k == 1) then
         ! The bins 2 to 12 are mirrored to 24 to 14, as 26 - a.
@@ -1130,9 +1110,9 @@ subroutine test_turning_latitude(error)
         expected([2,3,4,5,6,7,8,9,10,11,12,14,15,16,17,18,19,20,21,22,23,24]) = 0.0
       endif
       ig = fx%G%isc + 2
-      call check_real_array(error, En(ig,jg,:), expected, thr=1.0e-13, more="the bins at jg="//int_str(jg)// &
-                            ", case "//int_str(k))
-      if (k /= 2) call check_near(error, sum(En(ig,jg,:)), 300.0, "turning conserves energy, case "//int_str(k), &
+      call check_real_array(error, En(ig,jg,:), expected, thr=1.0e-13, more="the bins at jg="//to_string(jg)// &
+                            ", case "//to_string(k))
+      if (k /= 2) call check_near(error, sum(En(ig,jg,:)), 300.0, "turning conserves energy, case "//to_string(k), &
                                   1.0e-14)
     enddo
   enddo
@@ -1223,9 +1203,9 @@ subroutine test_lowmode_loss(error)
     do a=1,24
       expect = 10.0*real(a) / (1.0 + dt_s*Ltot/Etot)
       call check_near(error, En(ca(1),ca(2),a,1,1) * J_per_int(fx), expect, "the energy after the loss, bin "// &
-                      int_str(a)//", case "//int_str(nbous), 1.0e-9)
+                      to_string(a)//", case "//to_string(nbous), 1.0e-9)
       call check_near(error, loss(ca(1),ca(2),a,1,1) * W_per_int(fx), (10.0*real(a) - expect)/dt_s, &
-                      "the loss rate, bin "//int_str(a)//", case "//int_str(nbous), 1.0e-9)
+                      "the loss rate, bin "//to_string(a)//", case "//to_string(nbous), 1.0e-9)
     enddo
     ! No loss without energy, outside the computational domain, or if the stratification is negative
     call check_near(error, maxval(abs(En(cb(1),cb(2),:,1,1))) + maxval(abs(loss(cb(1),cb(2),:,1,1))), 0.0, &
@@ -1307,7 +1287,7 @@ subroutine test_subcycles(error)
   enddo
   do i=0,3
     call check_near(error, st%CS%En_restart_mode1(ic+i-1,jc,1,1) * J_per_int(fx), row(i), &
-                    "the energy "//int_str(i)//" cells downwind after the substeps", 1.0e-10, 1.0e-12)
+                    "the energy "//to_string(i)//" cells downwind after the substeps", 1.0e-10, 1.0e-12)
   enddo
   call check_near(error, total_energy(fx, st, 1, 1), 500.0*1.0e10, "energy is conserved", 1.0e-13)
   call end_tides(fx, st)
@@ -1353,14 +1333,14 @@ subroutine test_ppm_blob(error)
       x1 = x1 + real(ig)*st%CS%En_restart_mode1(i,j,1,1) * J_per_int(fx)
     enddo
     shift = x1/mass1 - x0/mass0
-    call check_near(error, mass1, mass0, "the blob conserves energy, scheme "//int_str(n), 1.0e-13)
+    call check_near(error, mass1, mass0, "the blob conserves energy, scheme "//to_string(n), 1.0e-13)
     call check(error, minval(st%CS%En_restart_mode1(fx%G%isc:fx%G%iec,fx%G%jsc:fx%G%jec,:,1)) >= 0.0, .true., &
-               more="the blob stays positive, scheme "//int_str(n))
-    call check_near(error, shift, expected_shift, "the center of mass moves by the CFL number, scheme "//int_str(n), &
+               more="the blob stays positive, scheme "//to_string(n))
+    call check_near(error, shift, expected_shift, "the center of mass moves by the CFL number, scheme "//to_string(n), &
                     0.0, 0.03)
     do a=2,24
       call check_near(error, maxval(abs(st%CS%En_restart_mode1(fx%G%isc:fx%G%iec,fx%G%jsc:fx%G%jec,a,1))), 0.0, &
-                      "no energy in other bins, scheme "//int_str(n), 0.0, 1.0e-6)
+                      "no energy in other bins, scheme "//to_string(n), 0.0, 1.0e-6)
     enddo
     call end_tides(fx, st)
   enddo
@@ -1384,24 +1364,24 @@ subroutine test_walls(error)
     st%CS%En_restart_mode1(:,:,a,1) = E0 / J_per_int(fx)
     c = 0.3 * abs(cgy_bin(a, 24))
     call do_step(fx, st, dt_prop_s)
-    call check_near(error, total_energy(fx, st, 1, 1), 64.0*1.0e10*E0, "one step conserves energy, bin "//int_str(a), &
+    call check_near(error, total_energy(fx, st, 1, 1), 64.0*1.0e10*E0, "one step conserves energy, bin "//to_string(a), &
                     1.0e-13)
     call check_near(error, st%CS%En_restart_mode1(i,fx%G%jsc+3,a,1) * J_per_int(fx), E0, &
-                    "the interior is unchanged, bin "//int_str(a), 1.0e-12)
+                    "the interior is unchanged, bin "//to_string(a), 1.0e-12)
     call check_near(error, st%CS%En_restart_mode1(i,js,a,1) * J_per_int(fx), merge(1.0 - c, 1.0 + c, k == 1) * E0, &
-                    "the southernmost row after one step, bin "//int_str(a), 1.0e-12)
+                    "the southernmost row after one step, bin "//to_string(a), 1.0e-12)
     call check_near(error, st%CS%En_restart_mode1(i,jn,a,1) * J_per_int(fx), merge(1.0 + c, 1.0 - c, k == 1) * E0, &
-                    "the northernmost row after one step, bin "//int_str(a), 1.0e-12)
+                    "the northernmost row after one step, bin "//to_string(a), 1.0e-12)
     do n=2,12 ; call do_step(fx, st, dt_prop_s) ; enddo
-    call check_near(error, total_energy(fx, st, 1, 1), 64.0*1.0e10*E0, "12 steps conserve energy, bin "//int_str(a), &
+    call check_near(error, total_energy(fx, st, 1, 1), 64.0*1.0e10*E0, "12 steps conserve energy, bin "//to_string(a), &
                     1.0e-12)
     call check(error, minval(st%CS%En_restart_mode1(fx%G%isc:fx%G%iec,fx%G%jsc:fx%G%jec,:,1)) >= 0.0, .true., &
-               more="the energy stays positive, bin "//int_str(a))
+               more="the energy stays positive, bin "//to_string(a))
     ! The energy collects at the wall that the waves travel towards
     call check(error, st%CS%En_restart_mode1(i,merge(jn, js, k == 1),a,1) * J_per_int(fx) > 2.0*E0, .true., &
-               more="the energy builds up at the far wall, bin "//int_str(a))
+               more="the energy builds up at the far wall, bin "//to_string(a))
     call check(error, st%CS%En_restart_mode1(i,merge(js, jn, k == 1),a,1) * J_per_int(fx) < 0.5*E0, .true., &
-               more="the energy is depleted at the near wall, bin "//int_str(a))
+               more="the energy is depleted at the near wall, bin "//to_string(a))
   enddo
   call end_tides(fx, st)
 end subroutine test_walls
@@ -1432,9 +1412,9 @@ subroutine test_evanescent(error)
     endif
     do j=fx%G%jsc,fx%G%jec ; do i=fx%G%isc,fx%G%iec
       call check_real_array(error, [(st%CS%En_restart_mode1(i,j,a,1) * J_per_int(fx), a=1,24)], expected, &
-                            thr=1.0e-11, more="the bins at i="//int_str(i)//" j="//int_str(j)//", case "//int_str(k))
+                            thr=1.0e-11, more="the bins at i="//to_string(i)//" j="//to_string(j)//", case "//to_string(k))
     enddo ; enddo
-    call check_near(error, total_energy(fx, st, 1, 1), 64.0*1.0e10*240.0, "energy is conserved, case "//int_str(k), &
+    call check_near(error, total_energy(fx, st, 1, 1), 64.0*1.0e10*240.0, "energy is conserved, case "//to_string(k), &
                     1.0e-13)
   enddo
   call restore_coriolis(fx, fB, f2B)
@@ -1474,7 +1454,7 @@ subroutine test_forcing(error)
       case (1)
         do a=1,24
           call check_near(error, st%CS%En_restart_mode1(ic,jc,a,1) * J_per_int(fx), dt_s*(1.0 - q)/24.0, &
-                          "the input to each bin, bin "//int_str(a), 1.0e-12)
+                          "the input to each bin, bin "//to_string(a), 1.0e-12)
         enddo
         call check_near(error, total_energy(fx, st, 1, 1), dt_s*(1.0 - q)*1.0e10, "the total input", 1.0e-12)
         call do_step(fx, st, dt_s)
@@ -1545,17 +1525,17 @@ subroutine test_decay_and_quad_drag(error)
     endif
     do a=1,24
       call check_near(error, st%CS%En_restart_mode1(fx%G%isc+2,fx%G%jsc+3,a,1) * J_per_int(fx), E2, &
-                      "the energy after the drags, bin "//int_str(a)//", case "//int_str(n), 1.0e-11)
+                      "the energy after the drags, bin "//to_string(a)//", case "//to_string(n), 1.0e-11)
     enddo
     i = fx%G%isc + 1 ; j = fx%G%jsc + 1
     call check_near(error, st%CS%tot_leak_loss(i,j) * W_per_int(fx), leak, "the loss to background drag, case "// &
-                    int_str(n), 1.0e-11)
+                    to_string(n), 1.0e-11)
     call check_near(error, st%CS%tot_quad_loss(i,j) * W_per_int(fx), quad, "the loss to quadratic drag, case "// &
-                    int_str(n), 1.0e-11)
+                    to_string(n), 1.0e-11)
     call check_near(error, st%CS%tot_allprocesses_loss(i,j) * W_per_int(fx), leak + quad, "the total loss, case "// &
-                    int_str(n), 1.0e-11)
+                    to_string(n), 1.0e-11)
     call check_near(error, sum(st%CS%TKE_leak_loss(i,j,:,1,1)) * W_per_int(fx), leak, "the loss in the bins, case "// &
-                    int_str(n), 1.0e-11)
+                    to_string(n), 1.0e-11)
     if (n == 1) first(:,:,:) = st%CS%En_restart_mode1(fx%G%isc:fx%G%iec, fx%G%jsc:fx%G%jec, :, 1)
     if (n == 2) call check_near(error, max_diff(first, st%CS%En_restart_mode1(fx%G%isc:fx%G%iec, &
                                 fx%G%jsc:fx%G%jec, :, 1)), 0.0, "the non-Boussinesq form is the same", 0.0, &
@@ -1612,11 +1592,11 @@ subroutine test_wave_drag_froude(error)
     if (Fr2 > 1.0) then ; expect = expect / Fr2 ; n_break = n_break + 1 ; endif
     do a=1,24,7
       call check_near(error, st%CS%En_restart_mode1(i,j,a,1) * J_per_int(fx), expect, "the energy at ig="// &
-                      int_str(ig)//" j="//int_str(j)//", bin "//int_str(a), 1.0e-7)
+                      to_string(ig)//" j="//to_string(j)//", bin "//to_string(a), 1.0e-7)
     enddo
     call check_near(error, st%CS%tot_itidal_loss(i,j) * W_per_int(fx), &
                     24.0*(E0/24.0) / (1.0) * (1.0 - 1.0/(1.0 + dt_s*Ltot/E0)) / dt_s, &
-                    "the loss to wave drag at ig="//int_str(ig)//" j="//int_str(j), 1.0e-7)
+                    "the loss to wave drag at ig="//to_string(ig)//" j="//to_string(j), 1.0e-7)
     call check_near(error, st%CS%cp(i,j,1,1) * fx%US%L_T_to_m_s, cn, "the phase speed is the wave speed at f = 0", &
                     1.0e-14)
   enddo ; enddo
@@ -1722,7 +1702,7 @@ subroutine test_multi_band(error)
   call do_step(fx, st, dt_s)
   do m=1,5 ; do fr=1,2
     call check_near(error, total_energy(fx, st, fr, m), dt_s*(1.0 - q)*frac(fr,m)*1.0e10, &
-                    "the input to band "//int_str(fr)//", mode "//int_str(m), 1.0e-12)
+                    "the input to band "//to_string(fr)//", mode "//to_string(m), 1.0e-12)
   enddo ; enddo
   call end_tides(fx, st)
 end subroutine test_multi_band
@@ -1810,11 +1790,11 @@ subroutine test_lowmode_diffusivity(error)
     i = fx%G%isc + 2
     do m=1,5
       call check_real_array(error, Kd(i,:,m) / kd_conv, int_exp(:,m), thr=1.0e-12*maxval(int_exp), &
-                            more="the interface diffusivity of the mechanism "//int_str(m)//", case "//int_str(n))
+                            more="the interface diffusivity of the mechanism "//to_string(m)//", case "//to_string(n))
       call check_real_array(error, prof(i,:,m) * fx%GV%m_to_H, frac(:,m) / dz, thr=1.0e-12/sum(dz), &
-                            more="the profile of the mechanism "//int_str(m)//", case "//int_str(n))
-      call check_near(error, sum(prof(i,:,m) * h(i,j,:)), 1.0, "the profile "//int_str(m)//" integrates to one, case " &
-                      //int_str(n), 1.0e-12)
+                            more="the profile of the mechanism "//to_string(m)//", case "//to_string(n))
+      call check_near(error, sum(prof(i,:,m) * h(i,j,:)), 1.0, "the profile "//to_string(m)//" integrates to one, case " &
+                      //to_string(n), 1.0e-12)
     enddo
     sum_lay(:) = 0.0 ; sum_int(:) = 0.0
     do m=1,5
@@ -1822,9 +1802,9 @@ subroutine test_lowmode_diffusivity(error)
       do k=1,6 ; sum_int(k) = sum_int(k) + merge(min(int_exp(k,m), kdmax_mks), int_exp(k,m), kdmax_mks >= 0.0) ; enddo
     enddo
     call check_real_array(error, Kd_lay(i,:) / kd_conv, sum_lay, thr=1.0e-12*maxval(sum_lay), &
-                          more="the total layer diffusivity, case "//int_str(n))
+                          more="the total layer diffusivity, case "//to_string(n))
     if (kdmax_mks >= 0.0) call check_real_array(error, Kd_int(i,:) / kd_conv, sum_int, thr=1.0e-12*maxval(sum_int), &
-                          more="the total interface diffusivity, case "//int_str(n))
+                          more="the total interface diffusivity, case "//to_string(n))
     ! The energy that is lost is what mixes the water column: the integral over depth of the layer diffusivity
     ! over TKE_to_Kd (without a limit) and the efficiency is the lost energy of the mechanisms that are not limited.
     if (n == 1) call check_near(error, sum(Kd_lay(i,:) / kd_conv), sum(sum_lay), "the sum over the layers", 1.0e-12)

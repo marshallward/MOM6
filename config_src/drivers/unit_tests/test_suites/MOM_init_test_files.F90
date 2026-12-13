@@ -9,9 +9,9 @@
 !! convention of the depths) that the model's own file routines do not provide.
 module MOM_init_test_files
 
-use MOM_error_handler, only : MOM_error, FATAL
+use MOM_testdrive_utils, only : nc_check
 use netcdf, only : nf90_create, nf90_def_dim, nf90_def_var, nf90_put_att, nf90_enddef, nf90_put_var, nf90_close
-use netcdf, only : nf90_strerror, NF90_CLOBBER, NF90_DOUBLE, NF90_NOERR, NF90_UNLIMITED
+use netcdf, only : NF90_CLOBBER, NF90_DOUBLE, NF90_UNLIMITED
 
 implicit none ; private
 
@@ -167,12 +167,5 @@ subroutine write_profile_file(filename, axis, names, data)
   enddo
   call nc_check(nf90_close(ncid))
 end subroutine write_profile_file
-
-!> Stop with a message if a netCDF call has failed
-subroutine nc_check(status)
-  integer, intent(in) :: status !< The status that a netCDF call returned
-
-  if (status /= NF90_NOERR) call MOM_error(FATAL, "MOM_init_test_files: netCDF error: "//trim(nf90_strerror(status)))
-end subroutine nc_check
 
 end module MOM_init_test_files

@@ -23,7 +23,7 @@ use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_
 use MOM_testdrive_utils, only : check, check_real, check_real_array
 use MOM_tracer_registry, only : tracer_registry_type, tracer_registry_init, register_tracer, tracer_registry_end
 use MOM_variables, only : vertvisc_type
-use testdrive, only : error_type, new_unittest, unittest_type
+use testdrive, only : error_type, new_unittest, unittest_type, to_string
 
 implicit none ; private
 
@@ -167,16 +167,6 @@ subroutine layer_weights(hbl, w)
   enddo
 end subroutine layer_weights
 
-!> The text of a small integer
-function ichar_str(n) result(s)
-  integer, intent(in) :: n !< The integer
-  character(len=:), allocatable :: s !< Its text
-  character(len=12) :: buf
-
-  write(buf, '(i0)') n
-  s = trim(buf)
-end function ichar_str
-
 !> Check that the module reports that it is not used, and has no control structure, by default
 subroutine test_init_unused(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
@@ -209,6 +199,8 @@ subroutine test_init_defaults(error)
   call check(error, st%CS%debug, .false., more="default HBD_DEBUG")
   call check(error, st%CS%hbd_nk, 2 + 2*fx%GV%ke, more="the HBD grid has up to two layers per native layer plus two")
   call check(error, st%CS%deg, 1, more="the default remapping scheme is PLM")
+  call check(error, st%CS%remap_CS%boundary_extrapolation, .false., more="default HBD_BOUNDARY_EXTRAP")
+  call check(error, st%CS%remap_CS%om4_remap_via_sub_cells, .true., more="default HBD_REMAPPING_USE_OM4_SUBCELLS")
   call check_real(error, st%CS%H_subroundoff, fx%GV%H_subroundoff, thr=0.0, more="H_subroundoff from the grid")
   call check(error, size(st%CS%hbd_grd_u, 3), st%CS%hbd_nk, more="HBD grid at u-points has hbd_nk levels")
   call check(error, size(st%CS%hbd_grd_v, 3), st%CS%hbd_nk, more="HBD grid at v-points has hbd_nk levels")
@@ -235,6 +227,8 @@ subroutine test_init_overrides(error)
   call check(error, st%CS%limiter_remap, .true., more="APPLY_LIMITER_REMAP")
   call check(error, st%CS%debug, .true., more="HBD_DEBUG")
   call check(error, st%CS%deg, 2, more="PPM_H4 remapping has a polynomial of degree 2")
+  call check(error, st%CS%remap_CS%boundary_extrapolation, .true., more="HBD_BOUNDARY_EXTRAP")
+  call check(error, st%CS%remap_CS%om4_remap_via_sub_cells, .false., more="HBD_REMAPPING_USE_OM4_SUBCELLS")
   call end_state(fx, st)
   call test_fixture_end(fx)
 end subroutine test_init_overrides
@@ -290,11 +284,11 @@ subroutine test_uniform_boundary_layer(error)
     call hor_bnd_diffusion(fx%G, fx%GV, fx%US, st%h, st%Coef_x, st%Coef_y, 1.0 * fx%US%s_to_T, st%Reg, st%visc, st%CS)
     do k=1,fx%GV%ke ; do j=fx%G%jsc,fx%G%jec ; do i=fx%G%isc,fx%G%iec
       call check_real(error, st%tr1(i,j,k), t1_exp(i,j,k), thr=1e-9, rel=.true., &
-                      more="tracer 1, "//trim(label)//", layer "//ichar_str(k)//" at i="// &
-                      ichar_str(i)//" j="//ichar_str(j))
+                      more="tracer 1, "//trim(label)//", layer "//to_string(k)//" at i="// &
+                      to_string(i)//" j="//to_string(j))
       call check_real(error, st%tr2(i,j,k), t2_exp(i,j,k), thr=1e-9, rel=.true., &
-                      more="tracer 2, "//trim(label)//", layer "//ichar_str(k)//" at i="// &
-                      ichar_str(i)//" j="//ichar_str(j))
+                      more="tracer 2, "//trim(label)//", layer "//to_string(k)//" at i="// &
+                      to_string(i)//" j="//to_string(j))
     enddo ; enddo ; enddo
     deallocate(t1_0, t1_exp, t2_exp)
     call end_state(fx, st)
@@ -351,8 +345,8 @@ subroutine test_varying_boundary_layer(error)
     call hor_bnd_diffusion(fx%G, fx%GV, fx%US, st%h, st%Coef_x, st%Coef_y, 1.0 * fx%US%s_to_T, st%Reg, st%visc, st%CS)
     do k=1,fx%GV%ke ; do j=fx%G%jsc,fx%G%jec ; do i=fx%G%isc,fx%G%iec
       call check_real(error, st%tr1(i,j,k), t1_exp(i,j,k), thr=1e-9, rel=.true., &
-                      more="tracer, "//trim(label)//", layer "//ichar_str(k)//" at i="//ichar_str(i)// &
-                      " j="//ichar_str(j))
+                      more="tracer, "//trim(label)//", layer "//to_string(k)//" at i="//to_string(i)// &
+                      " j="//to_string(j))
     enddo ; enddo ; enddo
     ! The HBD grid has layers with the interfaces of the columns and the deepest boundary layer
     call check(error, st%CS%hbd_u_kmax(fx%G%isc,fx%G%jsc), 1, more="HBD grid between 100 m boundary layers")
@@ -436,8 +430,8 @@ subroutine test_flux_limiters(error)
     call hor_bnd_diffusion(fx%G, fx%GV, fx%US, st%h, st%Coef_x, st%Coef_y, 1.0 * fx%US%s_to_T, st%Reg, st%visc, st%CS)
     do k=1,fx%GV%ke ; do j=fx%G%jsc,fx%G%jec ; do i=fx%G%isc,fx%G%iec
       call check_real(error, st%tr1(i,j,k), t1_exp(i,j,k), thr=1e-9, rel=.true., &
-                      more="limited tracer, "//trim(label)//", layer "//ichar_str(k)//" at i="//ichar_str(i)// &
-                      " j="//ichar_str(j))
+                      more="limited tracer, "//trim(label)//", layer "//to_string(k)//" at i="//to_string(i)// &
+                      " j="//to_string(j))
     enddo ; enddo ; enddo
     deallocate(t1_0, t1_exp, t1_unlimited)
     call end_state(fx, st)
@@ -468,12 +462,12 @@ subroutine test_grid_and_conservation(error)
 
     ! The HBD grid of the boundary layer of 250 m and layers of 100 m has layers of 100, 100 and 50 m
     do j=fx%G%jsc,fx%G%jec ; do i=fx%G%isc,fx%G%iec-1
-      call check(error, st%CS%hbd_u_kmax(i,j), 3, more="HBD grid layers at u-point "//ichar_str(i)//","//ichar_str(j))
+      call check(error, st%CS%hbd_u_kmax(i,j), 3, more="HBD grid layers at u-point "//to_string(i)//","//to_string(j))
       call check_real(error, st%CS%hbd_grd_u(i,j,3) * fx%GV%H_to_m, 50.0, thr=1e-9, rel=.true., &
                       more="HBD grid ends at the boundary layer")
     enddo ; enddo
     do j=fx%G%jsc,fx%G%jec-1 ; do i=fx%G%isc,fx%G%iec
-      call check(error, st%CS%hbd_v_kmax(i,j), 3, more="HBD grid layers at v-point "//ichar_str(i)//","//ichar_str(j))
+      call check(error, st%CS%hbd_v_kmax(i,j), 3, more="HBD grid layers at v-point "//to_string(i)//","//to_string(j))
     enddo ; enddo
     call check(error, st%CS%hbd_u_kmax(fx%G%isc-1,fx%G%jsc), 0, more="no HBD grid at a coast")
     call check(error, st%CS%hbd_v_kmax(fx%G%isc,fx%G%jec), 0, more="no HBD grid at a coast in y")
@@ -481,18 +475,18 @@ subroutine test_grid_and_conservation(error)
     do k=1,fx%GV%ke
       c0 = sum(t1_0(fx%G%isc:fx%G%iec,fx%G%jsc:fx%G%jec,k))
       c1 = sum(st%tr1(fx%G%isc:fx%G%iec,fx%G%jsc:fx%G%jec,k))
-      call check_real(error, c1, c0, thr=1e-12, rel=.true., more="tracer 1 content of layer "//ichar_str(k)// &
+      call check_real(error, c1, c0, thr=1e-12, rel=.true., more="tracer 1 content of layer "//to_string(k)// &
                       " is conserved in "//trim(label))
       c0 = sum(t2_0(fx%G%isc:fx%G%iec,fx%G%jsc:fx%G%jec,k))
       c1 = sum(st%tr2(fx%G%isc:fx%G%iec,fx%G%jsc:fx%G%jec,k))
-      call check_real(error, c1, c0, thr=1e-12, rel=.true., more="tracer 2 content of layer "//ichar_str(k)// &
+      call check_real(error, c1, c0, thr=1e-12, rel=.true., more="tracer 2 content of layer "//to_string(k)// &
                       " is conserved in "//trim(label))
     enddo
     ! Layers with centers below the boundary layer are not changed
     do k=4,5
       call check_real_array(error, reshape(st%tr1(fx%G%isc:fx%G%iec,fx%G%jsc:fx%G%jec,k), [12]), &
                             reshape(t1_0(fx%G%isc:fx%G%iec,fx%G%jsc:fx%G%jec,k), [12]), thr=0.0, &
-                            more="layer "//ichar_str(k)//" is below the boundary layer in "//trim(label))
+                            more="layer "//to_string(k)//" is below the boundary layer in "//trim(label))
     enddo
     tmin = minval(t1_0(fx%G%isc:fx%G%iec,fx%G%jsc:fx%G%jec,1))
     tmax = maxval(t1_0(fx%G%isc:fx%G%iec,fx%G%jsc:fx%G%jec,1))

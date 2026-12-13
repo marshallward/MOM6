@@ -17,7 +17,7 @@ use MOM_ice_shelf_initialize, only : initialize_ice_flow_from_file, initialize_i
 use MOM_ice_shelf_initialize, only : initialize_ice_C_basal_friction, initialize_ice_AGlen
 use MOM_ice_shelf_test_utils, only : write_T_file, write_TB_file
 use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end
-use MOM_testdrive_utils, only : check, check_real, check_real_array, fail
+use MOM_testdrive_utils, only : check, check_real, check_real_array, fail, remove_files
 use MOM_time_manager, only : time_type, set_time
 use testdrive, only : error_type, new_unittest, unittest_type
 use user_shelf_init, only : USER_initialize_shelf_mass, USER_update_shelf_mass, user_ice_shelf_CS
@@ -103,6 +103,7 @@ subroutine test_thickness_file(error)
   do pass=1,2
     stress_line = 'LEN_SIDE_STRESS = 0.0'
     if (pass == 2) stress_line = 'LEN_SIDE_STRESS = 140.0'
+    call remove_files([character(len=40) :: "iinit_file_thick.nc"])
     call test_fixture_init(fx, "iinit_file", [character(len=60) :: 'ICE_PROFILE_CONFIG = "FILE"', &
         'ICE_THICKNESS_FILE = "iinit_file_thick.nc"', stress_line])
     allocate(h(fx%G%isd:fx%G%ied,fx%G%jsd:fx%G%jed), a(fx%G%isd:fx%G%ied,fx%G%jsd:fx%G%jed), source=0.0)
@@ -133,8 +134,10 @@ subroutine test_thickness_file(error)
     else
       call check_real(error, h(fx%G%isc,j)*fx%US%Z_to_m, 300.0, thr=1e-9, rel=.true., &
                       more="side stress: thickness upstream of the length is unchanged")
-      ! The code compares the reduced thickness with 25 in the units of the thickness, not 25 m (marked ### there),
-      ! so that the cell is removed if the thickness in m is below 25 in the units of the model.
+      ! A production bug in initialize_ice_thickness (src/ice_shelf/MOM_ice_shelf_initialize.F90, near line 181,
+      ! marked ### there): the reduced thickness is compared with 25 in the units of the thickness of the model, not
+      ! with 25 m, so that the cell is removed if the thickness in m is below 25 in those units, and what is
+      ! expected here depends on the rescaling of the thickness.  This pins that behavior.
       udh = 300.0*exp(-2.0)
       if (udh*fx%US%m_to_Z <= 25.0) udh = 0.0
       call check_real(error, h(fx%G%isc+1,j)*fx%US%Z_to_m, udh, thr=1e-9, rel=.true., &
@@ -146,6 +149,7 @@ subroutine test_thickness_file(error)
     deallocate(h, a, m, mm, data)
     call test_fixture_end(fx)
   enddo
+  call remove_files([character(len=40) :: "iinit_file_thick.nc"])
 end subroutine test_thickness_file
 
 !> The channel boundary conditions mark the cells at the west boundary as an inflow (mask of 3) with the thickness
@@ -199,6 +203,10 @@ subroutine test_flow_files(error)
   real, allocatable :: hb(:,:), hm(:,:), hs(:,:) ! Boundary thickness, shelf mask and thickness
   integer :: i, j
 
+  call remove_files([character(len=40) :: "iinit_flow_bc.nc", &
+                    "iinit_flow_bed.nc", &
+                    "iinit_flow_thick.nc", &
+                    "iinit_flow_vel.nc"])
   call test_fixture_init(fx, "iinit_flow", [character(len=60) :: 'ICE_VELOCITY_FILE = "iinit_flow_vel.nc"', &
       'BED_TOPO_FILE = "iinit_flow_bed.nc"', 'ICE_SHELF_BC_FILE = "iinit_flow_bc.nc"', &
       'ICE_THICKNESS_FILE = "iinit_flow_thick.nc"'])
@@ -260,6 +268,10 @@ subroutine test_flow_files(error)
     call check_real(error, hb(G%isc,j), 0.0, more="boundary file: no boundary thickness elsewhere")
   enddo
   call test_fixture_end(fx)
+  call remove_files([character(len=40) :: "iinit_flow_bc.nc", &
+                    "iinit_flow_bed.nc", &
+                    "iinit_flow_thick.nc", &
+                    "iinit_flow_vel.nc"])
 end subroutine test_flow_files
 
 !> The basal friction coefficient is the constant of the parameter file (in Pa), or from a file.  The ice stiffness
@@ -275,6 +287,7 @@ subroutine test_friction_stiffness(error)
 
   do pass=1,2
     if (pass == 1) then
+      call remove_files([character(len=40) :: "iinit_prop_aglen.nc", "iinit_prop_fric.nc"])
       call test_fixture_init(fx, "iinit_prop1", [character(len=60) :: 'ICE_BASAL_FRICTION_CONFIG = "CONSTANT"', &
           'BASAL_FRICTION_COEFF = 2.0e8', 'ICE_A_GLEN_CONFIG = "CONSTANT"', 'A_GLEN = 1.5e-25'])
     else
@@ -315,6 +328,7 @@ subroutine test_friction_stiffness(error)
     deallocate(c, a, tdat)
     call test_fixture_end(fx)
   enddo
+  call remove_files([character(len=40) :: "iinit_prop_aglen.nc", "iinit_prop_fric.nc"])
 end subroutine test_friction_stiffness
 
 !> The shelf of the user configuration is the same as the channel: an edge at 250 km with the thickness 200, 100

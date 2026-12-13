@@ -263,7 +263,9 @@ subroutine test_plm_pcm_thin(error)
   call hybgen_plm_coefs(s, dp, slope, nk, 1, thin)
   call check_real(error, slope(4,1), 0.0, thr=0.0, more="massless layer")
   call check_real(error, slope(6,1), 0.0, thr=0.0, more="layer with dpi == thin")
-  call check_real(error, sum(abs(slope(:,1))), sum(abs(slope(:,1))), thr=0.0, more="finite slopes")
+  ! Layers 1, 2 and 8 do not neighbor the changed layers, so their slopes are those of the original column.
+  call check_real_array(error, slope([1,2,8],1), slope_ref([1,2,8],1), thr=0.0, &
+                        more="slopes away from the massless and thin layers")
   ! The slopes with a thicker thin are those of the original for the layers that are unaffected.
   call hybgen_plm_coefs(s, dp_nu, slope, nk, 1, 0.6)
   call check_real(error, slope(3,1), 0.0, thr=0.0, more="layer 3 (0.5 thick) with thin=0.6")

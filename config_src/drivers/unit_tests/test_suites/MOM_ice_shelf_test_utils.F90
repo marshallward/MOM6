@@ -7,10 +7,11 @@ module MOM_ice_shelf_test_utils
 
 use MOM_io, only : create_MOM_file, MOM_write_field, MOM_field, MOM_infra_file, vardesc, var_desc, SINGLE_FILE
 use MOM_test_fixture, only : test_fixture_type
+use MOM_testdrive_utils, only : remove_file
 
 implicit none ; private
 
-public :: write_shelf_input_nml, delete_file, write_T_file, write_TB_file
+public :: write_shelf_input_nml, write_T_file, write_TB_file
 
 contains
 
@@ -33,15 +34,6 @@ subroutine write_shelf_input_nml()
   endif
 end subroutine write_shelf_input_nml
 
-!> Delete a file if it exists, so that a test that writes it can be run again in the same directory
-subroutine delete_file(filename)
-  character(len=*), intent(in) :: filename !< The name of the file
-  integer :: unit, ios ! A file unit and an I/O status
-
-  open(newunit=unit, file=filename, status='old', iostat=ios)
-  if (ios == 0) close(unit, status='delete')
-end subroutine delete_file
-
 !> Write fields at tracer points to a netCDF file on the horizontal grid of the fixture.  Any existing file is deleted.
 subroutine write_T_file(fx, filename, varnames, data)
   type(test_fixture_type), intent(in) :: fx       !< The model setup
@@ -55,7 +47,7 @@ subroutine write_T_file(fx, filename, varnames, data)
   real, allocatable :: a(:,:) ! A copy of a field to write [A]
   integer :: n ! A field index
 
-  call delete_file(filename)
+  call remove_file(filename)
   allocate(vars(size(varnames)), fields(size(varnames)))
   do n=1,size(varnames)
     vars(n) = var_desc(trim(varnames(n)), "none", "A field for the unit tests", z_grid='1', t_grid='1')
@@ -84,7 +76,7 @@ subroutine write_TB_file(fx, filename, tnames, tdata, bnames, bdata)
   real, allocatable :: a(:,:) ! A copy of a field to write [A]
   integer :: n, nt, nb ! A field index and the numbers of fields at tracer and corner points
 
-  call delete_file(filename)
+  call remove_file(filename)
   nt = size(tnames) ; nb = size(bnames)
   allocate(vars(nt+nb), fields(nt+nb))
   do n=1,nt
