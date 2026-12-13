@@ -44,6 +44,8 @@ use testdrive, only : error_type, new_unittest, unittest_type
 implicit none ; private
 
 public :: collect_tests, collect_diag_tests, collect_diag_legacy_tests
+! These are shared with the tests of the layered mode.
+public :: dia_case, begin, finish, step, col_heat, col_salt, col_depth, rho0_mks, dt_s, Cp_mks
 
 real, parameter :: dt_s = 900.0     !< The time step used for the tests [s]
 real, parameter :: dz_m = 100.0     !< The thickness of each layer [m]
@@ -87,6 +89,8 @@ type :: dia_case
   real, allocatable :: sp_rate(:,:) !< The inverse restoring time of the sponge [T-1 ~> s-1]
   real, allocatable :: sp_h(:,:,:)  !< The thicknesses of the sponge target layers [H ~> m or kg m-2]
   real, allocatable :: sp_T(:,:,:)  !< The temperature target of the sponge [C ~> degC]
+  integer :: save_nkml = -1        !< The number of mixed layers of the shared grid to restore, if it was changed
+  integer :: save_nkmb = -1        !< The number of mixed and buffer layers of the shared grid to restore
 end type dia_case
 
 !> The results of a column of a scenario in MKS units
@@ -165,7 +169,7 @@ end function with_defaults
 
 !> Set up the parameters, the control structure and the arrays of the state for a test, with a uniform salinity
 !! of 35 ppt, no velocity and a stable temperature profile.
-subroutine begin(fx, c, name, params, ALE, lamult, sponge)
+subroutine begin(fx, c, name, params, ALE, lamult, sponge, nkml, nkbl)
   type(test_fixture_type), target, intent(inout) :: fx !< The model setup, which gets the parameters of the test
   type(dia_case), target,  intent(inout) :: c      !< The state and structures of the test
   character(len=*),        intent(in)    :: name   !< The name of the test
@@ -174,11 +178,19 @@ subroutine begin(fx, c, name, params, ALE, lamult, sponge)
   logical,       optional, intent(in)    :: lamult !< If true, the forcing has a Langmuir enhancement factor
   logical,       optional, intent(in)    :: sponge !< If true, set up a sponge that restores temperature to 10 degC
                                                      !! with a time scale of 3600 s
+  integer,       optional, intent(in)    :: nkml   !< If present, the number of mixed layers, which the shared grid has
+                                                   !! until finish
+  integer,       optional, intent(in)    :: nkbl   !< The number of buffer layers, 1 by default
   integer :: isd, ied, jsd, jed, nz, k
   logical :: use_ALE
 
   use_ALE = .true. ; if (present(ALE)) use_ALE = ALE
   call test_fixture_init(fx, name, with_defaults(params))
+  if (present(nkml)) then
+    c%save_nkml = fx%GV%nkml ; c%save_nkmb = fx%GV%nk_rho_varies
+    fx%GV%nkml = nkml ; fx%GV%nk_rho_varies = nkml + 1
+    if (present(nkbl)) fx%GV%nk_rho_varies = nkml + nkbl
+  endif
   call EOS_init(fx%PF, c%EOS, fx%US)
   isd = fx%G%isd ; ied = fx%G%ied ; jsd = fx%G%jsd ; jed = fx%G%jed ; nz = fx%GV%ke
   allocate(c%h(isd:ied,jsd:jed,nz), c%T(isd:ied,jsd:jed,nz), c%S(isd:ied,jsd:jed,nz), source=0.0)
@@ -234,6 +246,7 @@ subroutine finish(fx, c)
   deallocate(c%tv%frazil, c%tv%salt_deficit, c%tv%TempxPmE, c%tv%internal_heat)
   deallocate(c%h, c%u, c%v, c%T, c%S, c%BLD, c%tfc, c%stoch)
   if (allocated(c%sp_rate)) deallocate(c%sp_rate, c%sp_h, c%sp_T)
+  if (c%save_nkml >= 0) then ; fx%GV%nkml = c%save_nkml ; fx%GV%nk_rho_varies = c%save_nkmb ; endif
   call test_fixture_end(fx)
 end subroutine finish
 
