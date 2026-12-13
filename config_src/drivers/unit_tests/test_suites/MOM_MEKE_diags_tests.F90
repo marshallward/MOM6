@@ -68,7 +68,8 @@ subroutine test_diagnostics(error)
   call setup_meke(fx, st, "meke_diags", full_lines())
   ids = get_ids(st%CS)
   ! The diagnostic of the biharmonic friction source is not registered, as the field that it posts is not allocated
-  ! when MEKE is initialized.
+  ! when MEKE is initialized.  This is a production bug in MEKE_alloc_register (MOM_MEKE.F90), which reads the
+  ! parameter "MEKE_bhFRCOEFF" where the initialization reads "MEKE_BHFRCOEFF".
   call check(error, all(ids(1:14) > 0) .and. all(ids(16:27) > 0), &
              more="every diagnostic that the full set of terms needs is registered")
   call enable_averaging(4.0e3, fx%Time, fx%diag)

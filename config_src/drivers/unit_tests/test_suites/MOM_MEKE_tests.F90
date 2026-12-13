@@ -23,11 +23,10 @@ use MOM_MEKE_types, only : MEKE_type
 use MOM_time_manager, only : set_calendar_type, GREGORIAN
 use MOM_restart, only : MOM_restart_CS, restart_init, restart_end, set_initialized
 use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end
-use MOM_testdrive_utils, only : check, check_real, check_real_array
+use MOM_testdrive_utils, only : check, check_real, check_real_array, nc_check, remove_file
 use MOM_variables, only : thermo_var_ptrs, vertvisc_type
 use netcdf, only : nf90_create, nf90_def_dim, nf90_def_var, nf90_put_att, nf90_enddef, nf90_put_var, nf90_close
-use netcdf, only : nf90_strerror, NF90_CLOBBER, NF90_DOUBLE, NF90_NOERR, NF90_UNLIMITED
-use MOM_error_handler, only : MOM_error, FATAL
+use netcdf, only : NF90_CLOBBER, NF90_DOUBLE, NF90_UNLIMITED
 use testdrive, only : error_type, new_unittest, unittest_type, to_string
 
 implicit none ; private
@@ -137,7 +136,8 @@ end subroutine setup_meke
 
 !> Allocate the field of the biharmonic friction source if it is needed and is not allocated.  The allocation routine
 !! looks for the parameter with the name MEKE_bhFRCOEFF, which does not match the name MEKE_BHFRCOEFF that
-!! the initialization reads, so this field is never allocated by the routine.
+!! the initialization reads, so this field is never allocated by the routine.  This is a production bug in
+!! MEKE_alloc_register (MOM_MEKE.F90, which reads "MEKE_bhFRCOEFF"), which this routine works around.
 subroutine ensure_bh(fx, st)
   type(test_fixture_type), intent(in)    :: fx !< The model setup
   type(meke_state),        intent(inout) :: st !< The model state and control structures
@@ -1347,13 +1347,6 @@ subroutine test_total_depth(error)
   enddo
 end subroutine test_total_depth
 
-!> Stop with a message if a netCDF call has failed
-subroutine nc_check(status)
-  integer, intent(in) :: status !< The status that a netCDF call returned
-
-  if (status /= NF90_NOERR) call MOM_error(FATAL, "MOM_MEKE_tests: netCDF error: "//trim(nf90_strerror(status)))
-end subroutine nc_check
-
 !> Write a two-dimensional field on the global grid of the model to a netCDF file
 subroutine write_field_file(filename, varname, a)
   character(len=*),        intent(in) :: filename !< The name of the file
@@ -1398,6 +1391,7 @@ subroutine test_eke_file(error)
   allocate(data(fx%G%ieg-fx%G%isg+1, fx%G%jeg-fx%G%jsg+1))
   do j=1,size(data,2) ; do i=1,size(data,1) ; data(i,j) = 0.01*pat(i,j) ; enddo ; enddo
   call test_fixture_end(fx)
+  call remove_file("meke_eke.nc")
   call write_field_file("meke_eke.nc", "eke", data)
   call setup_meke(fx, st, "meke_file", [ character(len=80) :: 'EKE_SOURCE = "file"', 'EKE_FILE = "meke_eke.nc"', &
                                          'EKE_VARIABLE = "eke"' ])
@@ -1405,6 +1399,7 @@ subroutine test_eke_file(error)
   Er = get_E(fx, st) ; allocate(Eexp, mold=Er) ; Eexp = data(1:nx(fx),1:ny(fx))
   call check_field(error, Er, Eexp, "the energy is read from the file", 1.0e-12)
   call end_meke(fx, st)
+  call remove_file("meke_eke.nc")
 end subroutine test_eke_file
 
 !> The average of a quantity over the interior interfaces is weighted by the sum of the thicknesses of the layers on

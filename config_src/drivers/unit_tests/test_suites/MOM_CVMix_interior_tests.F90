@@ -20,7 +20,7 @@ use MOM_CVMix_shear, only : CVMix_shear_cs, CVMix_shear_init, calculate_CVMix_sh
 use MOM_CVMix_shear, only : CVMix_shear_end
 use MOM_EOS, only : EOS_type, EOS_init
 use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end
-use MOM_testdrive_utils, only : check, check_real, check_real_array
+use MOM_testdrive_utils, only : check, check_real, check_real_array, to_string
 use MOM_variables, only : thermo_var_ptrs
 use testdrive, only : error_type, new_unittest, unittest_type
 
@@ -357,7 +357,7 @@ subroutine test_shear_smoothing(error)
   call test_fixture_end(fx)
   do n=1,3
     call run_shear(fx, "shear_smooth", [character(len=80) :: 'USE_LMD94 = True', &
-                   'N_SMOOTH_RI = '//char(ichar('0')+n)], CS, st, 0.3, kd1, kv1)
+                   'N_SMOOTH_RI = '//to_string(n)], CS, st, 0.3, kd1, kv1)
     call check_real_array(error, kd1(i,j,:), kd0(i,j,:), more="smoothing a uniform Richardson number, diffusivity", &
                           thr=1.0e-9 * 5.0e-3)
     call check_real_array(error, kv1(i,j,:), kv0(i,j,:), more="smoothing a uniform Richardson number, viscosity", &

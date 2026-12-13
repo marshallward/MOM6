@@ -29,7 +29,7 @@ use MOM_diag_mediator, only : enable_averaging, disable_averaging
 use MOM_Zanna_Bolton, only : ZB2020_CS, ZB2020_init, ZB2020_end, ZB2020_lateral_stress
 use MOM_Zanna_Bolton, only : ZB2020_copy_gradient_and_thickness, filter_3D
 use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end
-use MOM_testdrive_utils, only : check, check_real
+use MOM_testdrive_utils, only : check, check_real, to_string
 use testdrive, only : error_type, new_unittest, unittest_type
 
 implicit none ; private
@@ -96,16 +96,6 @@ end subroutine collect_diag_tests
 ! ----------------------------------------------------------------------------------------------------------------
 !  Helpers
 ! ----------------------------------------------------------------------------------------------------------------
-
-!> The text of an integer
-function int_str(n) result(s)
-  integer, intent(in) :: n !< The integer
-  character(len=:), allocatable :: s !< Its text
-  character(len=16) :: buf
-
-  write(buf, '(i0)') n
-  s = trim(buf)
-end function int_str
 
 !> The text of a real number as a parameter value
 function real_str(x) result(s)
@@ -533,8 +523,8 @@ subroutine test_uniform(error)
 
   dxm = cell_m
   do ic=1,ncase
-    call zb_setup(fx, st, "zb_uniform"//int_str(ic), [ character(len=60) :: 'ZB_SCALING = 1.3', &
-                  'ZB_TRACE_MODE = '//int_str(ztype(ic)), 'ZB_SCHEME = '//int_str(zcons(ic)) ])
+    call zb_setup(fx, st, "zb_uniform"//to_string(ic), [ character(len=60) :: 'ZB_SCALING = 1.3', &
+                  'ZB_TRACE_MODE = '//to_string(ztype(ic)), 'ZB_SCHEME = '//to_string(zcons(ic)) ])
     st%kind = 1 ; st%a = a(ic) ; st%b = b(ic) ; st%c = c(ic) ; st%amp = 1.3
     call fill_fields(fx, st, .false.)
     call zb_run(fx, st)
@@ -551,15 +541,15 @@ subroutine test_uniform(error)
                      abs(st%CS%Tyy(i,j,k) * fx%US%L_T_to_m_s**2 - Tyy * layer_factor(k)**2))
     enddo ; enddo ; enddo
     call check_real(error, err, 0.0, thr=1.0e-12*scale*layer_factor(fx%GV%ke)**2, &
-                    more="case "//int_str(ic)//": the diagonal stress is kappa (-vort sh_xy + (...)/2)")
+                    more="case "//to_string(ic)//": the diagonal stress is kappa (-vort sh_xy + (...)/2)")
     err = 0.0
     do k=1,fx%GV%ke ; do j=fx%G%jsc,fx%G%jec-1 ; do i=fx%G%IscB,fx%G%IecB
       err = max(err, abs(st%CS%Txy(i,j,k) * fx%US%L_T_to_m_s**2 - Txy * layer_factor(k)**2))
     enddo ; enddo ; enddo
     call check_real(error, err, 0.0, thr=1.0e-12*scale*layer_factor(fx%GV%ke)**2, &
-                    more="case "//int_str(ic)//": the off-diagonal stress is kappa vort sh_xx")
+                    more="case "//to_string(ic)//": the off-diagonal stress is kappa vort sh_xx")
     call check_real(error, abs(st%CS%Txy(fx%G%isc,fx%G%jsc-1,1)) + abs(st%CS%Txy(fx%G%isc,fx%G%jec,1)), 0.0, &
-                    thr=0.0, more="case "//int_str(ic)//": no off-diagonal stress on the walls")
+                    thr=0.0, more="case "//to_string(ic)//": no off-diagonal stress on the walls")
     ! The divergence of a uniform stress is zero, except where the wall cuts off the stress at one side of the point
     err = 0.0
     do k=1,fx%GV%ke
@@ -570,7 +560,7 @@ subroutine test_uniform(error)
         err = max(err, abs(st%diffv(i,j,k)) * fx%US%L_T2_to_m_s2)
       enddo ; enddo
     enddo
-    call check_real(error, err, 0.0, thr=1.0e-14, more="case "//int_str(ic)//": no divergence of a uniform stress")
+    call check_real(error, err, 0.0, thr=1.0e-14, more="case "//to_string(ic)//": no divergence of a uniform stress")
     ! Next to the walls the stress has the value of the interior at one side and none at the other
     k = 2
     err = 0.0 ; scale = 0.0
@@ -580,9 +570,9 @@ subroutine test_uniform(error)
     enddo
     scale = abs(Txy) / dxm
     call check_real(error, err, 0.0, thr=1.0e-10*scale+1.0e-16, &
-                    more="case "//int_str(ic)//": the divergence next to the walls is minus or plus Txy over dx")
+                    more="case "//to_string(ic)//": the divergence next to the walls is minus or plus Txy over dx")
     if (ztype(ic) /= 2 .and. a(ic)*c(ic) /= 0.0) call check(error, scale > 1.0e-7, .true., &
-                    more="case "//int_str(ic)//": there is a divergence at the walls to check")
+                    more="case "//to_string(ic)//": there is a divergence at the walls to check")
     call zb_finish(fx, st)
   enddo
 end subroutine test_uniform
@@ -601,21 +591,21 @@ subroutine test_stress_forms(error)
   integer :: ic, i, j, k
 
   do ic=1,ncase
-    call zb_setup(fx, st, "zb_forms"//int_str(ic), [ character(len=60) :: 'ZB_SCALING = 0.8', &
-                  'ZB_TRACE_MODE = '//int_str(ztype(ic)), 'ZB_SCHEME = '//int_str(zcons(ic)) ])
+    call zb_setup(fx, st, "zb_forms"//to_string(ic), [ character(len=60) :: 'ZB_SCALING = 0.8', &
+                  'ZB_TRACE_MODE = '//to_string(ztype(ic)), 'ZB_SCHEME = '//to_string(zcons(ic)) ])
     st%kind = 2 ; st%amp = 0.8
     call fill_fields(fx, st, .true.)
     call zb_run(fx, st)
     call cmp_stress_h(fx, st, ztype(ic), zcons(ic), 1, n_j(fx), err, scale)
-    call check_real(error, err, 0.0, thr=1.0e-12*scale, more="case "//int_str(ic)//": diagonal stress")
-    call check(error, scale > 1.0e-3, .true., more="case "//int_str(ic)//": there is stress to check")
+    call check_real(error, err, 0.0, thr=1.0e-12*scale, more="case "//to_string(ic)//": diagonal stress")
+    call check(error, scale > 1.0e-3, .true., more="case "//to_string(ic)//": there is stress to check")
     call cmp_stress_q(fx, st, ztype(ic), err0, scale0)
     call check_real(error, err0, 0.0, thr=1.0e-12*max(scale0, scale), &
-        more="case "//int_str(ic)//": off-diagonal stress")
+        more="case "//to_string(ic)//": off-diagonal stress")
     if (ztype(ic) == 2) then
-      call check_real(error, scale0, 0.0, thr=0.0, more="case "//int_str(ic)//": trace-only has no Txy")
+      call check_real(error, scale0, 0.0, thr=0.0, more="case "//to_string(ic)//": trace-only has no Txy")
       call check_real(error, maxval(abs(st%CS%Txx - st%CS%Tyy)), 0.0, thr=0.0, &
-                      more="case "//int_str(ic)//": trace-only has Txx = Tyy")
+                      more="case "//to_string(ic)//": trace-only has Txx = Tyy")
     endif
     ! The two schemes differ in the product of the vorticity and shearing strain, so the stress differs by it
     if (zcons(ic) == 1 .and. ztype(ic) /= 2) then
@@ -625,7 +615,7 @@ subroutine test_stress_forms(error)
         call expect_txx(fx, st, i, j, k, ztype(ic), 1, T1xx, T1yy)
         diff_schemes = max(diff_schemes, abs(T0xx - T1xx))
       enddo ; enddo ; enddo
-      call check(error, diff_schemes > 1.0e-9*scale, .true., more="case "//int_str(ic)//": the schemes differ")
+      call check(error, diff_schemes > 1.0e-9*scale, .true., more="case "//to_string(ic)//": the schemes differ")
     endif
     call zb_finish(fx, st)
   enddo
@@ -643,7 +633,7 @@ subroutine test_scaling(error)
   integer :: ic
 
   do ic=1,3
-    call zb_setup(fx, st, "zb_scaling"//int_str(ic), [ character(len=60) :: &
+    call zb_setup(fx, st, "zb_scaling"//to_string(ic), [ character(len=60) :: &
                   'ZB_SCALING = '//real_str(merge(2.5, 1.0, ic == 2))])
     st%kind = 2 ; st%amp = merge(2.5, 1.0, ic == 2)
     st%gscale = merge(3.0, 1.0, ic == 3)
@@ -684,7 +674,7 @@ subroutine test_divergence(error)
   integer :: ic, i, j, k
 
   do ic=1,2
-    call zb_setup(fx, st, "zb_div"//int_str(ic), [ character(len=60) :: 'ZB_SCALING = 1.0', &
+    call zb_setup(fx, st, "zb_div"//to_string(ic), [ character(len=60) :: 'ZB_SCALING = 1.0', &
                   'ZB_KLOWER_R_DISS = '//merge("1.0 ", "-1.0", ic == 2), 'ZB_KLOWER_SHEAR = 1' ])
     st%kind = 2
     call fill_fields(fx, st, .true.)
@@ -735,8 +725,8 @@ subroutine test_divergence(error)
         scale = max(scale, abs(fu(i,j,k) - 1.0e-5))
       enddo ; enddo
     enddo
-    call check_real(error, err, 0.0, thr=1.0e-9*scale, more="case "//int_str(ic)//": zonal acceleration")
-    call check(error, scale > 1.0e-8, .true., more="case "//int_str(ic)//": there is a zonal acceleration to check")
+    call check_real(error, err, 0.0, thr=1.0e-9*scale, more="case "//to_string(ic)//": zonal acceleration")
+    call check(error, scale > 1.0e-8, .true., more="case "//to_string(ic)//": there is a zonal acceleration to check")
     err = 0.0 ; scale = 0.0
     do k=1,fx%GV%ke
       do j=fx%G%JscB+1,fx%G%JecB-1 ; do i=fx%G%isc,fx%G%iec
@@ -744,13 +734,13 @@ subroutine test_divergence(error)
         scale = max(scale, abs(fv(i,j,k) + 1.0e-5))
       enddo ; enddo
     enddo
-    call check_real(error, err, 0.0, thr=1.0e-9*scale, more="case "//int_str(ic)//": meridional acceleration")
+    call check_real(error, err, 0.0, thr=1.0e-9*scale, more="case "//to_string(ic)//": meridional acceleration")
     call check(error, scale > 1.0e-8, .true., &
-        more="case "//int_str(ic)//": there is a meridional acceleration to check")
+        more="case "//to_string(ic)//": there is a meridional acceleration to check")
     ! The meridional velocity points on the walls have no area and are not changed
     call check_real(error, maxval(abs(st%diffv(fx%G%isc:fx%G%iec,fx%G%JscB,:) * fx%US%L_T2_to_m_s2 + 1.0e-5)) + &
                     maxval(abs(st%diffv(fx%G%isc:fx%G%iec,fx%G%JecB,:) * fx%US%L_T2_to_m_s2 + 1.0e-5)), 0.0, &
-                    thr=1.0e-18, more="case "//int_str(ic)//": the acceleration is not changed on the walls")
+                    thr=1.0e-18, more="case "//to_string(ic)//": the acceleration is not changed on the walls")
     deallocate(fu, fv)
     call zb_finish(fx, st)
   enddo
@@ -769,9 +759,9 @@ subroutine test_klower(error)
   integer :: ic, i, j, k
 
   do ic=1,ncase
-    call zb_setup(fx, st, "zb_klower"//int_str(ic), [ character(len=60) :: 'ZB_SCALING = 1.0', &
-                  'ZB_KLOWER_R_DISS = '//real_str(rdiss(ic)), 'ZB_KLOWER_SHEAR = '//int_str(kshear(ic)) ])
-    call check(error, allocated(st%CS%c_diss), rdiss(ic) > 0.0, more="case "//int_str(ic)//": c_diss is allocated")
+    call zb_setup(fx, st, "zb_klower"//to_string(ic), [ character(len=60) :: 'ZB_SCALING = 1.0', &
+                  'ZB_KLOWER_R_DISS = '//real_str(rdiss(ic)), 'ZB_KLOWER_SHEAR = '//to_string(kshear(ic)) ])
+    call check(error, allocated(st%CS%c_diss), rdiss(ic) > 0.0, more="case "//to_string(ic)//": c_diss is allocated")
     st%kind = 2
     call fill_fields(fx, st, .true.)
     call zb_run(fx, st)
@@ -790,9 +780,9 @@ subroutine test_klower(error)
           cmin = min(cmin, st%CS%c_diss(i,j,k)) ; cmax = max(cmax, st%CS%c_diss(i,j,k))
         endif
       enddo ; enddo ; enddo
-      call check_real(error, err, 0.0, thr=1.0e-12, more="case "//int_str(ic)//": c_diss is 1 / (1 + shear / (f R))")
+      call check_real(error, err, 0.0, thr=1.0e-12, more="case "//to_string(ic)//": c_diss is 1 / (1 + shear / (f R))")
       call check(error, cmax < 1.0 .and. cmin > 0.0 .and. cmax - cmin > 1.0e-3, .true., &
-                 more="case "//int_str(ic)//": the attenuation is between 0 and 1 and varies")
+                 more="case "//to_string(ic)//": the attenuation is between 0 and 1 and varies")
     endif
     call zb_finish(fx, st)
   enddo
@@ -839,13 +829,13 @@ subroutine test_filter3d(error)
       err = max(err, abs(x(i,j,k) - expected))
     enddo ; enddo ; enddo
     call check_real(error, err, 0.0, thr=1.0e-13, &
-        more="case "//int_str(icase)//": the mode is multiplied by the factor")
+        more="case "//to_string(icase)//": the mode is multiplied by the factor")
     call check(error, cur_halo, halo_c(icase) - ncase_halo, &
-               more="case "//int_str(icase)//": the available halo is reduced by the iterations")
+               more="case "//to_string(icase)//": the available halo is reduced by the iterations")
     call check(error, remaining, rem_c(icase) - ncase_halo, &
-               more="case "//int_str(icase)//": the remaining iterations are reduced")
+               more="case "//to_string(icase)//": the remaining iterations are reduced")
     call check(error, abs(fac) < 0.99 .and. nn + mm > 0, .true., &
-        more="case "//int_str(icase)//": the filter damps the mode")
+        more="case "//to_string(icase)//": the filter damps the mode")
   enddo
   ! A land point is set to zero by the filter, and its neighbors still see its value
   do k=1,fx%GV%ke ; do j=fx%G%jsd,fx%G%jed ; do i=fx%G%isd,fx%G%ied
@@ -910,9 +900,9 @@ subroutine test_stress_smooth(error)
   integer :: ic, i, j, k, ni, nj, ip, f, iq
 
   do ic=0,ncase
-    call zb_setup(fx, st, "zb_smooth"//int_str(ic), [ character(len=60) :: 'ZB_SCALING = 1.0', &
-                  'STRESS_SMOOTH_PASS = '//int_str(merge(0, npass(max(ic,1)), ic == 0)), &
-                  'ZB_MARCHING_HALO = '//int_str(march(max(ic,1))) ])
+    call zb_setup(fx, st, "zb_smooth"//to_string(ic), [ character(len=60) :: 'ZB_SCALING = 1.0', &
+                  'STRESS_SMOOTH_PASS = '//to_string(merge(0, npass(max(ic,1)), ic == 0)), &
+                  'ZB_MARCHING_HALO = '//to_string(march(max(ic,1))) ])
     ni = n_i(fx) ; nj = n_j(fx)
     st%kind = 2
     call fill_fields(fx, st, .true.)
@@ -955,9 +945,9 @@ subroutine test_stress_smooth(error)
         enddo ; enddo
       enddo
       call check_real(error, err * fx%US%L_T_to_m_s**2, 0.0, thr=1.0e-11*scale*fx%US%L_T_to_m_s**2, &
-                      more="case "//int_str(ic)//": smoothed stress is the stress smoothed with the kernel")
+                      more="case "//to_string(ic)//": smoothed stress is the stress smoothed with the kernel")
       call check(error, chg > 1.0e-3*scale, .true., &
-                 more="case "//int_str(ic)//": smoothing changes the stress")
+                 more="case "//to_string(ic)//": smoothing changes the stress")
       deallocate(r)
     endif
     call zb_finish(fx, st)
@@ -981,9 +971,9 @@ subroutine test_sharpen(error)
   integer :: ic, i, j, k, ni, nj, f, ip, jj
 
   do ic=1,ncase+1
-    call zb_setup(fx, st, "zb_sharp"//int_str(ic), [ character(len=60) :: 'ZB_SCALING = 1.0', 'ZB_SCHEME = 0', &
-                  'VG_SHARP_PASS = '//int_str(npass(min(ic,ncase))), &
-                      'ZB_MARCHING_HALO = '//int_str(march(min(ic,ncase))) ])
+    call zb_setup(fx, st, "zb_sharp"//to_string(ic), [ character(len=60) :: 'ZB_SCALING = 1.0', 'ZB_SCHEME = 0', &
+                  'VG_SHARP_PASS = '//to_string(npass(min(ic,ncase))), &
+                      'ZB_MARCHING_HALO = '//to_string(march(min(ic,ncase))) ])
     ni = n_i(fx) ; nj = n_j(fx)
     allocate(r(ni,-1:nj+1), mh(ni,-1:nj+1), mq(ni,-1:nj+1), source=0.0)
     do j=0,nj+1 ; do i=1,ni
@@ -1015,7 +1005,7 @@ subroutine test_sharpen(error)
         enddo ; enddo
       enddo
       call check_real(error, err, 0.0, thr=1.0e-10*scale, &
-          more="case "//int_str(ic)//": gradients minus smoothed gradients")
+          more="case "//to_string(ic)//": gradients minus smoothed gradients")
       ! The stress is calculated from the sharpened gradients (scheme 0, with the product of the averages)
       err = 0.0 ; scale = 0.0
       do j=fx%G%jsc,fx%G%jec ; do i=fx%G%isc,fx%G%iec
@@ -1028,7 +1018,7 @@ subroutine test_sharpen(error)
         scale = max(scale, abs(Txx))
       enddo ; enddo
       call check_real(error, err * fx%US%L_T_to_m_s**2, 0.0, thr=1.0e-11*scale*fx%US%L_T_to_m_s**2, &
-                      more="case "//int_str(ic)//": the stress is calculated from the sharpened gradients")
+                      more="case "//to_string(ic)//": the stress is calculated from the sharpened gradients")
     else
       ! Uniform gradients: smoothing leaves them alone away from the walls, so sharpening leaves nothing
       st%kind = 1 ; st%a = 1.0e-5 ; st%b = -0.7e-5 ; st%c = 2.0e-5

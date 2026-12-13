@@ -19,7 +19,7 @@ use regrid_edge_values, only : edge_values_explicit_h2, edge_values_implicit_h4,
 use regrid_interp, only : interp_CS_type, set_interp_scheme, set_interp_extrap, set_interp_answer_date
 use regrid_interp, only : regridding_set_ppolys, build_and_interpolate_grid, DEGREE_MAX
 use testdrive, only : error_type, new_unittest, unittest_type, to_string
-use MOM_testdrive_utils, only : check, check_real, check_real_array
+use MOM_testdrive_utils, only : check, check_real, check_real_array, to_string
 
 implicit none ; private
 
@@ -264,16 +264,9 @@ subroutine test_poly_deriv(error)
     x = 0.7 * real(m)
     fd = (evaluation_polynomial(c, 5, x+dx) - evaluation_polynomial(c, 5, x-dx)) / (2.0*dx)
     call check_real(error, first_derivative_polynomial(c, 5, x), fd, &
-                    more="derivative vs finite difference at x="//real_str(x), thr=1.0e-7)
+                    more="derivative vs finite difference at x="//to_string(x), thr=1.0e-7)
   enddo
 end subroutine test_poly_deriv
-
-!> A short string for a real
-function real_str(r) result(s)
-  real, intent(in) :: r !< The real number
-  character(len=24)   :: s !< The string
-  write(s, '(es12.4)') r
-end function real_str
 
 !> Integrate polynomials, by hand and via the fundamental theorem of calculus
 subroutine test_poly_integral(error)
@@ -299,7 +292,7 @@ subroutine test_poly_integral(error)
   do m=0,3
     x = 0.4 + 0.5 * real(m)
     fd = (integration_polynomial(0.0, x+dx, c, 3) - integration_polynomial(0.0, x-dx, c, 3)) / (2.0*dx)
-    call check_real(error, fd, evaluation_polynomial(c, 4, x), more="d/dx of the integral at x="//real_str(x), &
+    call check_real(error, fd, evaluation_polynomial(c, 4, x), more="d/dx of the integral at x="//to_string(x), &
                     thr=1.0e-6)
   enddo
 end subroutine test_poly_integral

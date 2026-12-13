@@ -39,7 +39,7 @@ use MOM_open_boundary, only : OBC_DIRECTION_E, OBC_DIRECTION_W, OBC_DIRECTION_N,
 use MOM_open_boundary, only : OBC_VORTICITY_ZERO, OBC_VORTICITY_FREESLIP, OBC_VORTICITY_COMPUTED
 use MOM_open_boundary, only : OBC_VORTICITY_SPECIFIED
 use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end
-use MOM_testdrive_utils, only : check, check_real, check_int_array
+use MOM_testdrive_utils, only : check, check_real, check_int_array, to_string
 use MOM_variables, only : accel_diag_ptrs, porous_barrier_type
 use MOM_wave_interface, only : wave_parameters_CS
 use testdrive, only : error_type, new_unittest, unittest_type
@@ -49,7 +49,7 @@ implicit none ; private
 #include <MOM_memory.h>
 
 public :: collect_tests, collect_weno_tests, cor_state, init_cor, fill_fields, run_cor, set_fplane, restore_f
-public :: scheme_names, n_scheme, int_str
+public :: scheme_names, n_scheme
 
 integer, parameter :: n_scheme = 9  !< The number of Coriolis schemes
 character(len=24), parameter :: scheme_names(n_scheme) = [ character(len=24) :: 'SADOURNY75_ENERGY', &
@@ -109,16 +109,6 @@ end subroutine collect_tests
 ! ----------------------------------------------------------------------------------------------------------------
 !  Helpers
 ! ----------------------------------------------------------------------------------------------------------------
-
-!> A non-negative integer as a string
-function int_str(n) result(s)
-  integer, intent(in) :: n !< The integer
-  character(len=:), allocatable :: s !< The string
-  character(len=16) :: buf
-
-  write(buf, '(i0)') n
-  s = trim(buf)
-end function int_str
 
 !> Wrap a tracer point index into the computational domain, as the domain is periodic in x
 integer function iw(G, i)
@@ -400,7 +390,7 @@ subroutine test_stencil(error)
 
   ! The WENO schemes need a wider halo of vorticity points: 4 points for 7th order, 3 for 5th and 2 otherwise.
   do n=1,n_scheme
-    call init_cor(fx, st, "cor_stencil_"//int_str(n), &
+    call init_cor(fx, st, "cor_stencil_"//to_string(n), &
                   [character(len=60) :: 'CORIOLIS_SCHEME = '//trim(scheme_names(n))])
     select case (n)
       case (8) ; call check(error, CoriolisAdv_stencil(st%CS), 3, "stencil of 5th order WENO")
@@ -421,7 +411,7 @@ subroutine test_rest(error)
   integer :: n ! A scheme index
 
   do n=1,n_scheme
-    call init_cor(fx, st, "cor_rest_"//int_str(n), [character(len=60) :: &
+    call init_cor(fx, st, "cor_rest_"//to_string(n), [character(len=60) :: &
         'CORIOLIS_SCHEME = '//trim(scheme_names(n)), 'PV_ADV_SCHEME = PV_ADV_UPWIND1'])
     call fill_fields(fx, st, 2, 0, 0)
     call run_cor(fx, st)
@@ -454,7 +444,7 @@ subroutine test_uniform_fplane(error)
     ! The pseudo-enstrophy scheme takes the thickness from the transport / velocity, which is within 2e-10 of the
     ! thickness because of the tiny velocity that it adds to the denominator.
     tol = 1.0e-9 ; if (n == 3) tol = 1.0e-8
-    call init_cor(fx, st, "cor_uniform_"//int_str(m)//"_"//int_str(n), [character(len=60) :: &
+    call init_cor(fx, st, "cor_uniform_"//to_string(m)//"_"//to_string(n), [character(len=60) :: &
         'CORIOLIS_SCHEME = '//trim(scheme_names(n)), 'KE_SCHEME = '//trim(ke_list(m)), &
         'PV_ADV_SCHEME = '//trim(pv_list(m))])
     call set_fplane(fx, 1.0e-4, f_save)
@@ -469,16 +459,18 @@ subroutine test_uniform_fplane(error)
     call run_cor(fx, st)
     do k=1,ke ; ev(:,:,k) = -f * st%u(fx%G%isc,fx%G%jsc,k) ; enddo
     call check_real(error, max_rel_v(fx, st%CAv, ev, ke, fx%G%jsc, fx%G%jec-1), 0.0, thr=tol, &
-                    more="CAv = -f u for uniform u on an f-plane, "//trim(scheme_names(n))//" variant "//int_str(m))
+                    more="CAv = -f u for uniform u on an f-plane, "//trim(scheme_names(n))//" variant "//to_string(m))
     call check_real(error, maxval(abs(st%CAu(fx%G%IscB:fx%G%IecB,fx%G%jsc:fx%G%jec,:))), 0.0, &
                     thr=tol*abs(f*maxval(st%u)), &
-                    more="CAu = 0 for uniform u on an f-plane, "//trim(scheme_names(n))//" variant "//int_str(m))
+                    more="CAu = 0 for uniform u on an f-plane, "//trim(scheme_names(n))//" variant "//to_string(m))
     if ((n == 1) .or. (n == 4)) then
       ev(:,:,:) = 0.5 * ev(:,:,:)
       call check_real(error, max_rel_v(fx, st%CAv, ev, ke, fx%G%JscB, fx%G%JscB), 0.0, thr=tol, &
-                      more="CAv at the southern wall is half of -f u, "//trim(scheme_names(n))//" variant "//int_str(m))
+                      more="CAv at the southern wall is half of -f u, "//trim(scheme_names(n))//" variant "// &
+                          to_string(m))
       call check_real(error, max_rel_v(fx, st%CAv, ev, ke, fx%G%JecB, fx%G%JecB), 0.0, thr=tol, &
-                      more="CAv at the northern wall is half of -f u, "//trim(scheme_names(n))//" variant "//int_str(m))
+                      more="CAv at the northern wall is half of -f u, "//trim(scheme_names(n))//" variant "// &
+                          to_string(m))
     endif
     ! A uniform meridional flow, including through the walls, gives CAu = f v away from the walls, and CAv = 0 away
     ! from the faces whose kinetic energy is changed by the wall
@@ -486,18 +478,18 @@ subroutine test_uniform_fplane(error)
     call run_cor(fx, st)
     do k=1,ke ; eu(:,:,k) = f * st%v(fx%G%isc,fx%G%jsc,k) ; enddo
     call check_real(error, max_rel_u(fx, st%CAu, eu, ke, fx%G%jsc+1, fx%G%jec-1), 0.0, thr=tol, &
-                    more="CAu = f v for uniform v on an f-plane, "//trim(scheme_names(n))//" variant "//int_str(m))
+                    more="CAu = f v for uniform v on an f-plane, "//trim(scheme_names(n))//" variant "//to_string(m))
     call check_real(error, maxval(abs(st%CAv(fx%G%isc:fx%G%iec,fx%G%jsc+1:fx%G%jec-2,:))), 0.0, &
                     thr=tol*abs(f*maxval(st%v)), &
-                    more="CAv = 0 for uniform v on an f-plane, "//trim(scheme_names(n))//" variant "//int_str(m))
+                    more="CAv = 0 for uniform v on an f-plane, "//trim(scheme_names(n))//" variant "//to_string(m))
     if ((n == 1) .or. (n == 4)) then
       eu(:,:,:) = 0.5 * eu(:,:,:)
       call check_real(error, max_rel_u(fx, st%CAu, eu, ke, fx%G%jsc, fx%G%jsc), 0.0, thr=tol, &
                       more="CAu on the row at the southern wall is half of f v, "//trim(scheme_names(n))//&
-                      " variant "//int_str(m))
+                      " variant "//to_string(m))
       call check_real(error, max_rel_u(fx, st%CAu, eu, ke, fx%G%jec, fx%G%jec), 0.0, thr=tol, &
                       more="CAu on the row at the northern wall is half of f v, "//trim(scheme_names(n))//&
-                      " variant "//int_str(m))
+                      " variant "//to_string(m))
     endif
     deallocate(eu, ev)
     call restore_f(fx, f_save)
@@ -533,7 +525,7 @@ subroutine test_beta_plane(error)
 
   do n=1,n_scheme-3
     do sign_v=1,2
-      call init_cor(fx, st, "cor_beta_"//int_str(n)//"_"//int_str(sign_v), [character(len=60) :: &
+      call init_cor(fx, st, "cor_beta_"//to_string(n)//"_"//to_string(sign_v), [character(len=60) :: &
           'CORIOLIS_SCHEME = '//trim(scheme_names(n)), 'PV_ADV_SCHEME = PV_ADV_UPWIND1'])
       ! Uniform meridional flow in uniform layers
       call fill_fields(fx, st, 1, 0, 1 + 2*(sign_v-1))
@@ -553,7 +545,7 @@ subroutine test_beta_plane(error)
       enddo ; enddo ; enddo
       call check_real(error, max_rel_u(fx, st%CAu, eu, fx%GV%ke, fx%G%jsc+1, fx%G%jec-1), 0.0, &
                       thr=merge(1.0e-8, 1.0e-9, n == 3), &
-                      more="CAu of uniform v on a beta plane, "//trim(scheme_names(n))//" sign "//int_str(sign_v))
+                      more="CAu of uniform v on a beta plane, "//trim(scheme_names(n))//" sign "//to_string(sign_v))
       deallocate(eu)
       call CoriolisAdv_end(st%CS)
       call test_fixture_end(fx)
@@ -576,7 +568,7 @@ subroutine test_ke_x(error)
                                        'KE_UP3', 'KE_UP3' ]
 
   do m=1,2 ; do n=1,5
-    call init_cor(fx, st, "cor_kex_"//int_str(m)//"_"//int_str(n), [character(len=60) :: &
+    call init_cor(fx, st, "cor_kex_"//to_string(m)//"_"//to_string(n), [character(len=60) :: &
         'KE_SCHEME = '//trim(ke_names(n)), 'KE_USE_LIMITER = '//merge('True ', 'False', n == 4)])
     call set_fplane(fx, 0.0, f_save)
     call alloc_gradKE(fx, st)
@@ -604,9 +596,9 @@ subroutine test_ke_x(error)
       end select
     enddo ; enddo ; enddo
     call check_real(error, max_rel_u(fx, st%CAu, eu, fx%GV%ke, fx%G%jsc, fx%G%jec), 0.0, thr=1.0e-12, &
-                    more="-d(KE)/dx for linear u, "//trim(ke_names(n))//" case "//int_str(n)//" sign "//int_str(m))
+                    more="-d(KE)/dx for linear u, "//trim(ke_names(n))//" case "//to_string(n)//" sign "//to_string(m))
     call check_real(error, max_rel_u(fx, st%AD%gradKEu, eu, fx%GV%ke, fx%G%jsc, fx%G%jec), 0.0, thr=1.0e-12, &
-                    more="gradKEu diagnostic array for linear u, "//trim(ke_names(n))//" case "//int_str(n))
+                    more="gradKEu diagnostic array for linear u, "//trim(ke_names(n))//" case "//to_string(n))
     call check_real(error, maxval(abs(st%CAv(fx%G%isc:fx%G%iec,fx%G%JscB:fx%G%JecB,:))), 0.0, thr=1.0e-30, &
                     more="no meridional acceleration from zonal gradient of u, "//trim(ke_names(n)))
     deallocate(eu)
@@ -633,7 +625,7 @@ subroutine test_ke_y(error)
                                        'KE_UP3', 'KE_UP3' ]
 
   do m=1,2 ; do n=1,5
-    call init_cor(fx, st, "cor_key_"//int_str(m)//"_"//int_str(n), [character(len=60) :: &
+    call init_cor(fx, st, "cor_key_"//to_string(m)//"_"//to_string(n), [character(len=60) :: &
         'KE_SCHEME = '//trim(ke_names(n)), 'KE_USE_LIMITER = '//merge('True ', 'False', n == 4)])
     call set_fplane(fx, 0.0, f_save)
     call alloc_gradKE(fx, st)
@@ -667,9 +659,9 @@ subroutine test_ke_y(error)
     if ((n == 1) .or. (n == 3)) then ; j0 = fx%G%jsc + 1 ; j1 = fx%G%jec - 2 ; endif
     if (n >= 4) then ; j0 = fx%G%jsc + 2 ; j1 = fx%G%jsc + 2 ; endif
     call check_real(error, max_rel_v(fx, st%CAv, ev, fx%GV%ke, j0, j1), 0.0, thr=1.0e-12, &
-                    more="-d(KE)/dy for linear v, "//trim(ke_names(n))//" case "//int_str(n)//" sign "//int_str(m))
+                    more="-d(KE)/dy for linear v, "//trim(ke_names(n))//" case "//to_string(n)//" sign "//to_string(m))
     call check_real(error, max_rel_v(fx, st%AD%gradKEv, ev, fx%GV%ke, j0, j1), 0.0, thr=1.0e-12, &
-                    more="gradKEv diagnostic array for linear v, "//trim(ke_names(n))//" case "//int_str(n))
+                    more="gradKEv diagnostic array for linear v, "//trim(ke_names(n))//" case "//to_string(n))
     call check_real(error, maxval(abs(st%CAu(fx%G%IscB:fx%G%IecB,fx%G%jsc:fx%G%jec,:))), 0.0, thr=1.0e-30, &
                     more="no zonal acceleration from meridional gradient of v, "//trim(ke_names(n)))
     deallocate(ev)
@@ -691,7 +683,7 @@ subroutine test_energy(error)
   integer :: n, hk
 
   do hk=1,2 ; do n=1,6
-    call init_cor(fx, st, "cor_energy_"//int_str(hk)//"_"//int_str(n), [character(len=60) :: &
+    call init_cor(fx, st, "cor_energy_"//to_string(hk)//"_"//to_string(n), [character(len=60) :: &
         'CORIOLIS_SCHEME = '//trim(scheme_names(n))])
     call alloc_gradKE(fx, st)
     call fill_fields(fx, st, hk, 2, 2)
@@ -706,7 +698,7 @@ subroutine test_energy(error)
     elseif (n /= 3) then
       call check_real(error, W / W_abs, 0.0, thr=1.0e-12, &
                       more="net work of "//trim(scheme_names(n))//" relative to the sum of terms, thicknesses "//&
-                      int_str(hk))
+                      to_string(hk))
     endif
     call CoriolisAdv_end(st%CS)
     call test_fixture_end(fx)
@@ -833,7 +825,7 @@ subroutine test_en_dis(error)
   call test_fixture_end(fx)
 
   do n=1,5
-    call init_cor(fx, st, "cor_endis_"//int_str(n), [character(len=60) :: 'CORIOLIS_SCHEME = SADOURNY75_ENERGY', &
+    call init_cor(fx, st, "cor_endis_"//to_string(n), [character(len=60) :: 'CORIOLIS_SCHEME = SADOURNY75_ENERGY', &
                   'CORIOLIS_EN_DIS = True'])
     call alloc_gradKE(fx, st)
     call fill_fields(fx, st, 2, 2, 2)
@@ -849,7 +841,8 @@ subroutine test_en_dis(error)
       st%uh(:,:,:) = fac(n) * st%uh(:,:,:) ; st%vh(:,:,:) = fac(n) * st%vh(:,:,:)
       call run_cor(fx, st)
       call work_done(fx, st, W, W_abs)
-      call check(error, W <= 1.0e-12 * W_abs, "energy dissipating scheme does no net positive work, case "//int_str(n))
+      call check(error, W <= 1.0e-12 * W_abs, "energy dissipating scheme does no net positive work, case "// &
+          to_string(n))
     endif
     call CoriolisAdv_end(st%CS)
     call test_fixture_end(fx)
@@ -870,7 +863,7 @@ subroutine test_bound(error)
   integer :: n, k
 
   do n=1,3
-    call init_cor(fx, st, "cor_bound_"//int_str(n), [character(len=60) :: 'BOUND_CORIOLIS = True', &
+    call init_cor(fx, st, "cor_bound_"//to_string(n), [character(len=60) :: 'BOUND_CORIOLIS = True', &
                   'CORIOLIS_SCHEME = '//trim(scheme_names(merge(1, 2, n < 3)))])
     call set_fplane(fx, 1.0e-4, f_save)
     f = 1.0e-4 * fx%US%T_to_s
@@ -884,14 +877,14 @@ subroutine test_bound(error)
     call run_cor(fx, st)
     do k=1,fx%GV%ke ; eu(:,:,k) = f * st%v(fx%G%isc,fx%G%jsc,k) ; enddo
     call check_real(error, max_rel_u(fx, st%CAu, eu, fx%GV%ke, fx%G%jsc, fx%G%jec), 0.0, thr=1.0e-12, &
-                    more="zonal acceleration limited to f v, case "//int_str(n))
+                    more="zonal acceleration limited to f v, case "//to_string(n))
     call fill_fields(fx, st, 1, 1, 0)
     st%uh(:,:,:) = 5.0 * st%uh(:,:,:) ; st%vh(:,:,:) = 5.0 * st%vh(:,:,:)
     if (n == 2) then ; st%uh(:,:,:) = -st%uh(:,:,:) ; st%vh(:,:,:) = -st%vh(:,:,:) ; endif
     call run_cor(fx, st)
     do k=1,fx%GV%ke ; ev(:,:,k) = -f * st%u(fx%G%isc,fx%G%jsc,k) ; enddo
     call check_real(error, max_rel_v(fx, st%CAv, ev, fx%GV%ke, fx%G%jsc, fx%G%jec-1), 0.0, thr=1.0e-12, &
-                    more="meridional acceleration limited to -f u, case "//int_str(n))
+                    more="meridional acceleration limited to -f u, case "//to_string(n))
     deallocate(eu, ev)
     call restore_f(fx, f_save)
     deallocate(f_save)
@@ -914,7 +907,7 @@ subroutine test_shear(error)
   integer :: n, i, j, k
 
   do n=1,2
-    call init_cor(fx, st, "cor_shear_"//int_str(n), &
+    call init_cor(fx, st, "cor_shear_"//to_string(n), &
                   [character(len=60) :: 'NOSLIP = '//merge('True ', 'False', n == 2), &
                   'CORIOLIS_SCHEME = SADOURNY75_ENERGY'])
     call set_fplane(fx, 0.0, f_save)
@@ -966,8 +959,8 @@ subroutine test_nkblock(error)
   integer, parameter :: nkb(3) = [1, 2, 0] ! The layer block sizes: 1 layer, 2 layers, all of them
 
   do n=1,3
-    call init_cor(fx, st, "cor_nkblock_"//int_str(n), &
-                  [character(len=60) :: 'CORIOLIS_ADV_NKBLOCK = '//int_str(nkb(n)), &
+    call init_cor(fx, st, "cor_nkblock_"//to_string(n), &
+                  [character(len=60) :: 'CORIOLIS_ADV_NKBLOCK = '//to_string(nkb(n)), &
                   'CORIOLIS_SCHEME = ARAKAWA_LAMB81'])
     call fill_fields(fx, st, 2, 2, 2)
     call run_cor(fx, st)
@@ -975,9 +968,9 @@ subroutine test_nkblock(error)
       allocate(ref_u, source=st%CAu) ; allocate(ref_v, source=st%CAv)
     else
       call check_real(error, maxval(abs(st%CAu - ref_u)), 0.0, thr=0.0, &
-                      more="CAu does not depend on the layer block size "//int_str(nkb(n)))
+                      more="CAu does not depend on the layer block size "//to_string(nkb(n)))
       call check_real(error, maxval(abs(st%CAv - ref_v)), 0.0, thr=0.0, &
-                      more="CAv does not depend on the layer block size "//int_str(nkb(n)))
+                      more="CAv does not depend on the layer block size "//to_string(nkb(n)))
     endif
     call CoriolisAdv_end(st%CS)
     call test_fixture_end(fx)
@@ -998,7 +991,7 @@ subroutine test_stokes(error)
   integer :: n, i, j, k
 
   do n=1,2
-    call init_cor(fx, st, "cor_stokes_"//int_str(n), [character(len=60) :: 'CORIOLIS_SCHEME = SADOURNY75_ENERGY'])
+    call init_cor(fx, st, "cor_stokes_"//to_string(n), [character(len=60) :: 'CORIOLIS_SCHEME = SADOURNY75_ENERGY'])
     call alloc_gradKE(fx, st)
     call fill_fields(fx, st, 1, 2, 2)
     call perturb_transports(fx, st)
@@ -1077,7 +1070,7 @@ subroutine test_obc(error)
   character(len=12), parameter :: dir_names(4) = [ character(len=12) :: 'north', 'south', 'east', 'west' ]
 
   do ed=1,2 ; do dir=1,4 ; do config=1,4
-    call init_cor(fx, st, "cor_obc_"//int_str(ed)//int_str(dir)//int_str(config), [character(len=60) :: &
+    call init_cor(fx, st, "cor_obc_"//to_string(ed)//to_string(dir)//to_string(config), [character(len=60) :: &
         'CORIOLIS_SCHEME = SADOURNY75_ENERGY', 'CORIOLIS_EN_DIS = '//merge('True ', 'False', ed == 2)])
     call set_fplane(fx, 1.0e-4, f_save)
     call alloc_gradKE(fx, st)
@@ -1126,7 +1119,7 @@ subroutine test_obc(error)
     enddo
     call check_real(error, err / abs(f * vel), 0.0, thr=1.0e-9, &
                     more="vortex force at the "//trim(dir_names(dir))//" boundary, vorticity configuration "// &
-                    int_str(config)//", energy dissipating = "//int_str(ed-1))
+                    to_string(config)//", energy dissipating = "//to_string(ed-1))
     deallocate(st%OBC%segment(1)%tangential_vel, st%OBC%segment(1)%tangential_grad)
     deallocate(st%OBC%segment) ; deallocate(st%OBC) ; nullify(st%OBC)
     call restore_f(fx, f_save)
@@ -1185,7 +1178,7 @@ subroutine test_weno(error)
   integer :: n, smooth, i, j, k, r, nj
 
   do smooth=0,1 ; do n=7,9
-    call init_cor(fx, st, "cor_weno_"//int_str(smooth)//"_"//int_str(n), [character(len=60) :: &
+    call init_cor(fx, st, "cor_weno_"//to_string(smooth)//"_"//to_string(n), [character(len=60) :: &
         'CORIOLIS_SCHEME = '//trim(scheme_names(n)), 'WENO_VELOCITY_SMOOTH = '//merge('True ', 'False', smooth == 1)])
     nj = fx%G%jec - fx%G%jsc + 1
     call alloc_gradKE(fx, st)
@@ -1219,9 +1212,10 @@ subroutine test_weno(error)
       enddo ; enddo
     enddo
     call check_real(error, err_u / scale, 0.0, thr=1.0e-9, &
-                    more="zonal acceleration of WENO scheme "//trim(scheme_names(n))//", smooth "//int_str(smooth))
+                    more="zonal acceleration of WENO scheme "//trim(scheme_names(n))//", smooth "//to_string(smooth))
     call check_real(error, err_v / scale, 0.0, thr=1.0e-9, &
-                    more="meridional acceleration of WENO scheme "//trim(scheme_names(n))//", smooth "//int_str(smooth))
+                    more="meridional acceleration of WENO scheme "//trim(scheme_names(n))//", smooth "// &
+                        to_string(smooth))
     call CoriolisAdv_end(st%CS)
     call test_fixture_end(fx)
   enddo ; enddo

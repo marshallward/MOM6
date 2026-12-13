@@ -6,7 +6,7 @@
 !!
 !! The routines write text files.  The tests read them back and compare the numbers in each line with the quantities
 !! that were given, in MKS units, which also checks the rescaling of each term.  The numbers are written with
-!! 4 significant digits, so they are compared to a relative tolerance of 1e-3.  Any files left by an earlier run
+!! 4 significant digits, so each is compared to a relative tolerance of 1e-3.  Any files left by an earlier run
 !! are deleted at the start of the test, because the files are opened for appending.
 module MOM_PointAccel_tests
 
@@ -14,7 +14,7 @@ use MOM_get_input, only : directories
 use MOM_PointAccel, only : write_u_accel, write_v_accel, PointAccel_init, PointAccel_CS
 use MOM_time_manager, only : set_calendar_type, NOLEAP
 use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end
-use MOM_testdrive_utils, only : check, check_real, check_real_array
+use MOM_testdrive_utils, only : check, check_real, remove_file, remove_files, to_string
 use MOM_variables, only : ocean_internal_state, accel_diag_ptrs, cont_diag_ptrs
 use testdrive, only : error_type, new_unittest, unittest_type
 
@@ -25,8 +25,8 @@ public :: collect_tests
 integer, parameter :: max_lines = 400 !< The most lines read from a file
 integer, parameter :: line_len = 600 !< The longest line read from a file
 real, parameter :: dt_s = 600.0 !< The time step used for the tests [s]
-real, parameter :: tol = 2.0e-3 !< The absolute tolerance for numbers that are written with 4 digits, as a
-                                !! fraction of the largest magnitude in the line [nondim]
+real, parameter :: tol = 1.0e-3 !< The relative tolerance for numbers that are written with 4 significant digits
+                                !! (a rounding error of up to 5e-4 of the number) [nondim]
 
 !> The state that the truncation reports use
 type :: column_state
@@ -55,19 +55,6 @@ subroutine collect_tests(tests)
       new_unittest("minimal terms and the layer selection", test_minimal), &
       new_unittest("limits on the number of columns", test_limits) ]
 end subroutine collect_tests
-
-!> Delete a file if it exists
-subroutine delete_file(name)
-  character(len=*), intent(in) :: name !< The file name
-  logical :: exists ! True if the file is there
-  integer :: unit ! A unit number
-
-  inquire(file=name, exist=exists)
-  if (exists) then
-    open(newunit=unit, file=name, status='old')
-    close(unit, status='delete')
-  endif
-end subroutine delete_file
 
 !> Read the lines of a text file, returning the number of lines
 subroutine read_lines(name, lines, n)
@@ -235,10 +222,17 @@ subroutine check_line(error, lines, n, label, nth, expect, more)
   integer, intent(in) :: nth !< Which of the matching lines to read
   real, intent(in) :: expect(:) !< The expected numbers [various]
   character(len=*), intent(in) :: more !< The description of the line
+  ! Local variables
+  real :: vals(size(expect)) ! The numbers read from the line [various]
+  integer :: m ! An element index
 
   call check(error, count_values(lines, n, label, nth), size(expect), more="number of values in the line: "//more)
-  call check_real_array(error, line_values(lines, n, label, nth, size(expect)), expect, &
-                        thr=tol*max(maxval(abs(expect)), 1.0e-30), more=more)
+  vals(:) = line_values(lines, n, label, nth, size(expect))
+  ! Each number is written with 4 significant digits, so each is compared to its own relative precision.  This
+  ! catches an error in a small element of a line that has a large element.
+  do m=1,size(expect)
+    call check_real(error, vals(m), expect(m), thr=tol*abs(expect(m)), more=more//", element "//to_string(m))
+  enddo
 end subroutine check_line
 
 !> All of the terms of a u-column report, with the previous velocity, are written for the layers with large
@@ -259,7 +253,7 @@ subroutine test_u_full(error)
   integer :: n, I, j, k, kk, nrec
   character(len=*), parameter :: fname = "pointaccel_u.txt" ! The output file
 
-  call delete_file(fname)
+  call remove_file(fname)
   call test_fixture_init(fx, "pointaccel_u", [character(len=60) :: 'U_TRUNC_FILE = '//fname])
   call set_calendar_type(NOLEAP) ! The reports contain the date
   call fill_state(fx, st)
@@ -335,6 +329,10 @@ subroutine test_u_full(error)
   call check_line(error, lines, n, "vhC+-:", 1, (0.05 + 0.1*kk2) * (10.0 + kk2), "mean meridional transport, east")
   call check_line(error, lines, n, "vhC++:", 1, (0.05 + 0.1*kk2) * (10.0 + kk2), &
                   "mean meridional transport, north east")
+  ! Production bug: write_u_accel (MOM_PointAccel.F90, the vhCp++ line) writes the time mean velocity v_av in place
+  ! of the previous velocity v_prev, so the values of this line are not checked, only that the line is written.
+  call check(error, count_values(lines, n, "vhCp++:", 1), 2, more="mean meridional transport with the previous " &
+             //"velocity, north east, has a value for each layer")
   ! Interface heights are the depth below plus the thicknesses below: at interface 6, -1000 m, and the thicknesses
   ! of layers 5, 4, 3 (massless) and 2 are 15, 14, 0 and 12 m.  The line has interfaces 2, 3 and 5.
   call check_line(error, lines, n, "e-:", 1, [-1000.0 + 15.0 + 14.0 + 12.0, -1000.0 + 15.0 + 14.0, -1000.0 + 15.0], &
@@ -354,6 +352,7 @@ subroutine test_u_full(error)
   call check_line(error, lines, n, "duv:", 2, dt_s * 9.0e-5 * kk2 / du, "normalized vertical viscous terms")
   call check_line(error, lines, n, "KEu:", 2, dt_s * 7.0e-5 * kk2 / du, "normalized kinetic energy terms")
   call check_line(error, lines, n, "Coru:", 2, dt_s * (1.0e-4 - 3.0e-5) * kk2 / du, "normalized Coriolis terms")
+  call remove_file(fname)
   call test_fixture_end(fx)
 end subroutine test_u_full
 
@@ -375,7 +374,7 @@ subroutine test_v_full(error)
   integer :: n, i, J, k, kk, nrec
   character(len=*), parameter :: fname = "pointaccel_v.txt" ! The output file
 
-  call delete_file(fname)
+  call remove_file(fname)
   call test_fixture_init(fx, "pointaccel_v", [character(len=60) :: 'V_TRUNC_FILE = '//fname])
   call set_calendar_type(NOLEAP) ! The reports contain the date
   call fill_state(fx, st)
@@ -417,7 +416,9 @@ subroutine test_v_full(error)
   call check_line(error, lines, n, "vbv:", 1, vm - dt_s * 1.0e-4 * kk2, "velocity before vertical viscosity")
   call check_line(error, lines, n, "dvv:", 1, dt_s * 1.0e-4 * kk2, "vertical viscous accelerations")
   call check_line(error, lines, n, "dv_other:", 1, 3.0e-3 * kk2, "other velocity changes")
-  ! The first dvbt is written on the same line as the previous term, so it is found within the "Stress:" line.
+  ! Production bug: write_v_accel (MOM_PointAccel.F90, the write of "dvbt:" after the stress) has no line break
+  ! before the first dvbt, so it is written at the end of the "Stress:" line.  This pins that behavior; it
+  ! should be a line of its own.
   call check(error, index(lines(find_line(lines, n, "Stress:", 1)), "dvbt:") > 0, .true., &
              more="the barotropic accelerations are written, but on the line of the stress")
   call check_line(error, lines, n, "hvel:", 1, 9.0 + kk2, "layer thicknesses at the velocity point")
@@ -460,6 +461,7 @@ subroutine test_v_full(error)
   call check_line(error, lines, n, "dvv:", 2, dt_s * 1.0e-4 * kk2 / dv, "normalized vertical viscous terms")
   call check_line(error, lines, n, "KEv:", 2, dt_s * 8.0e-5 * kk2 / dv, "normalized kinetic energy terms")
   call check_line(error, lines, n, "Corv:", 2, dt_s * (2.0e-4 - 4.0e-5) * kk2 / dv, "normalized Coriolis terms")
+  call remove_file(fname)
   call test_fixture_end(fx)
 end subroutine test_v_full
 
@@ -481,7 +483,7 @@ subroutine test_minimal(error)
   character(len=*), parameter :: fu = "pointaccel_min_u.txt", fv = "pointaccel_min_v.txt" ! The output files
   character(len=*), parameter :: fu2 = "pointaccel_min2_u.txt" ! The output file of the report that finds no layers
 
-  call delete_file(fu) ; call delete_file(fv) ; call delete_file(fu2)
+  call remove_file(fu) ; call remove_file(fv) ; call remove_file(fu2)
   call set_calendar_type(NOLEAP) ! The reports contain the date
   call test_fixture_init(fx, "pointaccel_min", [character(len=60) :: 'U_TRUNC_FILE = '//fu, &
                          'V_TRUNC_FILE = '//fv, 'DEBUG_FULL_COLUMN = True'])
@@ -530,6 +532,7 @@ subroutine test_minimal(error)
   call check(error, find_line(lines, n, "U: Unable to set ks & ke.", 1) > 0, .true., &
              more="the failure to set the range is noted")
   call check_line(error, lines, n, "Layers:", 1, kfull, "all layers with mass are listed")
+  call remove_files([fu, fv, fu2])
   call test_fixture_end(fx)
 end subroutine test_minimal
 
@@ -549,7 +552,7 @@ subroutine test_limits(error)
   logical :: exists ! True if a file exists
   character(len=*), parameter :: fu = "pointaccel_lim_u.txt" ! The output file
 
-  call delete_file(fu)
+  call remove_file(fu)
   call test_fixture_init(fx, "pointaccel_lim", [character(len=60) :: 'U_TRUNC_FILE = '//fu, &
                          'MAX_TRUNC_FILE_SIZE_PER_PE = 2'])
   call set_calendar_type(NOLEAP) ! The reports contain the date
@@ -574,6 +577,7 @@ subroutine test_limits(error)
              more="the first report is for the column with i = isc")
   inquire(file="pointaccel_lim_v.txt", exist=exists)
   call check(error, exists, .false., more="no v-file is written without a file name")
+  call remove_file(fu)
   call test_fixture_end(fx)
 end subroutine test_limits
 

@@ -35,7 +35,7 @@ use MOM_tracer_registry, only : tracer_registry_type, tracer_registry_init, trac
 use MOM_variables, only : thermo_var_ptrs
 use MOM_verticalGrid, only : verticalGrid_type
 use testdrive, only : error_type, new_unittest, unittest_type, to_string
-use MOM_testdrive_utils, only : check, check_real, check_real_array, fail
+use MOM_testdrive_utils, only : check, check_real, check_real_array, fail, remove_file
 
 implicit none ; private
 
@@ -1464,8 +1464,12 @@ subroutine test_coordinate_file(error)
   type(ALE_CS), pointer :: CS => NULL(), CS2 => NULL() ! The ALE control structures
   real :: coord(6) ! The coordinate interfaces [m]
 
+  call remove_file("./ale_test_Vertical_coordinate.nc")
   call start_ale(fx, "ale_coord_write", [character(len=60) :: 'NK = 5'], CS)
   coord = ALE_getCoordinate(CS)
+  ! The resolution is not uniform, so the coordinate is the cumulative sum of the resolution
+  call check_real_array(error, coord, [0.0, 100.0, 250.0, 500.0, 800.0, 1000.0], thr=1.0e-9, &
+                        more="coordinate interfaces are the cumulative sums of the resolution [m]")
   call ALE_writeCoordinateFile(CS, fx%GV, "./ale_test_")
   call stop_ale(fx, CS)
   call start_ale(fx, "ale_coord_read", [character(len=100) :: 'ALE_COORDINATE_CONFIG = "FILE:./ale_test_'// &
@@ -1473,6 +1477,7 @@ subroutine test_coordinate_file(error)
   call check_real_array(error, ALE_getCoordinate(CS2), coord, more="coordinate read back from the written file [m]", &
                         thr=1.0e-9)
   call stop_ale(fx, CS2)
+  call remove_file("./ale_test_Vertical_coordinate.nc")
 end subroutine test_coordinate_file
 
 !> The regridding set up of the ALE module reads the coordinate mode and the coordinate

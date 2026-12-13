@@ -23,7 +23,7 @@ use MOM_diag_mediator, only : register_diag_field
 use MOM_EOS, only : EOS_type, EOS_init
 use MOM_restart, only : MOM_restart_CS
 use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end
-use MOM_testdrive_utils, only : check, check_real, check_real_array
+use MOM_testdrive_utils, only : check, check_real, check_real_array, to_string
 use MOM_tracer_types, only : tracer_type
 use MOM_variables, only : thermo_var_ptrs
 use MOM_wave_interface, only : wave_parameters_CS
@@ -1318,7 +1318,7 @@ subroutine test_nlt_tracer(error)
   do k=1,nz
     tend(k) = (scalar(i,j,k) - s0(i,j,k)) * (fx%US%S_to_ppt)
     expect = (res%NLTs(i,j,k) - res%NLTs(i,j,k+1)) / dz_m * 2.0e-5 * dt_s
-    call check_real(error, tend(k), expect, more="tracer change in layer "//char(ichar('0')+k)//" [ppt]", &
+    call check_real(error, tend(k), expect, more="tracer change in layer "//to_string(k)//" [ppt]", &
                     thr=1.0e-9*abs(2.0e-5*dt_s*maxval(res%NLTs(i,j,:))/dz_m) + 1.0e-30)
     tot = tot + tend(k) * dz_m
   enddo
@@ -1410,8 +1410,8 @@ subroutine test_smoothing(error)
 
   allocate(prev, source=B0) ; allocate(expect, source=B0)
   do s=1,2
-    call setup(fx, "kpp_smooth"//char(ichar('0')+s), [character(len=60) :: 'INTERP_TYPE = "linear"', &
-        'N_SMOOTH = '//char(ichar('0')+s)], CS, st, 0.01)
+    call setup(fx, "kpp_smooth"//to_string(s), [character(len=60) :: 'INTERP_TYPE = "linear"', &
+        'N_SMOOTH = '//to_string(s)], CS, st, 0.01)
     call run_bld(fx, CS, st, ustar, bf, B1)
     ! The stencil is applied s times, with zero weight for the points outside the domain, where the mask is zero
     prev(:,:) = B0(:,:)
@@ -1433,7 +1433,7 @@ subroutine test_smoothing(error)
       enddo
     end block
     do j=jsc,jec ; do i=isc,iec
-      call check_real(error, B1(i,j), expect(i,j), more="smoothed depth after "//char(ichar('0')+s)//" passes [m]", &
+      call check_real(error, B1(i,j), expect(i,j), more="smoothed depth after "//to_string(s)//" passes [m]", &
                       thr=1.0e-10, rel=.true.)
       call check_real(error, CS%kOBL(i,j), expected_kobl(B1(i,j)), more="the level is found for the smoothed depth", &
                       thr=1.0e-12, rel=.true.)
@@ -1515,16 +1515,16 @@ subroutine test_vanished_layer(error)
 
   hcol = [10.0, 10.0, 0.0, 10.0, 10.0]
   do n=1,2
-    call setup(fx, "kpp_vanish"//char(ichar('0')+n), [character(len=60) :: 'FIXED_OBLDEPTH = True', &
+    call setup(fx, "kpp_vanish"//to_string(n), [character(len=60) :: 'FIXED_OBLDEPTH = True', &
         'FIXED_OBLDEPTH_VALUE = 25.0', 'CVMix_ZERO_H_WORK_AROUND = '//merge('0.5', '0.0', n == 2)], CS, st, 0.01)
     i = fx%G%isc ; j = fx%G%jsc
     call uniform_forcing(fx, 0.05, -1.0e-5, ustar, bf)
     call run_bld(fx, CS, st, ustar, bf, BLD)
     call run_calc(fx, CS, st, ustar, bf, res, h_in=hcol)
     call check(error, all(res%Kt(i,j,:) >= 0.0) .and. all(res%Kt(i,j,:) < 1.0), &
-               more="finite non-negative diffusivity with a vanished layer, case "//char(ichar('0')+n))
+               more="finite non-negative diffusivity with a vanished layer, case "//to_string(n))
     call check(error, all(res%Kv(i,j,:) >= 0.0) .and. all(res%Kv(i,j,:) < 1.0), &
-               more="finite non-negative viscosity with a vanished layer, case "//char(ichar('0')+n))
+               more="finite non-negative viscosity with a vanished layer, case "//to_string(n))
     call check(error, res%Kt(i,j,3) > 0.0, more="diffusivity inside the boundary layer with a vanished layer")
     call KPP_end(CS) ; call test_fixture_end(fx)
   enddo
@@ -1592,20 +1592,20 @@ subroutine test_diagnostics(error)
   do k=1,nz
     drho_expect = 0.2 * 0.01 * real(k-1)
     call check_real(error, CS%dRho(i,j,k) * fx%US%R_to_kg_m3, drho_expect, &
-                    more="density difference from the surface layer in layer "//char(ichar('0')+k)//" [kg m-3]", &
+                    more="density difference from the surface layer in layer "//to_string(k)//" [kg m-3]", &
                     thr=1.0e-9)
   enddo
   do k=2,nz
     N2_expect = g_mks * 0.2 * 0.01 / (Rho0_mks * dz_m)
     call check_real(error, CS%N2(i,j,k) * fx%US%s_to_T**2, N2_expect, &
-                    more="buoyancy frequency squared at interface "//char(ichar('0')+k)//" [s-2]", &
+                    more="buoyancy frequency squared at interface "//to_string(k)//" [s-2]", &
                     thr=1.0e-9 * N2_expect)
     call check_real(error, CS%N(i,j,k) * fx%US%s_to_T, sqrt(max(CS%N2(i,j,k) * fx%US%s_to_T**2, 0.0)), &
-                    more="buoyancy frequency at interface "//char(ichar('0')+k)//" [s-1]", thr=1.0e-9 * sqrt(N2_expect))
+                    more="buoyancy frequency at interface "//to_string(k)//" [s-1]", thr=1.0e-9 * sqrt(N2_expect))
   enddo
   do k=1,nz+1
     call check_real(error, CS%sigma(i,j,k), (real(k-1) * dz_m) / BLD(i,j), &
-                    more="sigma at interface "//char(ichar('0')+k)//" [nondim]", thr=1.0e-9)
+                    more="sigma at interface "//to_string(k)//" [nondim]", thr=1.0e-9)
   enddo
   call check_real(error, CS%Kt_KPP(i,j,2) * fx%US%Z2_T_to_m2_s, res%Kt(i,j,2) - 1.0e-5, &
       more="posted heat diffusivity, without the input [m2 s-1]", &

@@ -20,7 +20,7 @@ use MOM_energetic_PBL_driver_tests, only : set_up_state, eos_lines, dt_s
 use MOM_EOS, only : EOS_type, EOS_init, calculate_specific_vol_derivs
 use MOM_restart, only : MOM_restart_CS
 use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end
-use MOM_testdrive_utils, only : check, check_real
+use MOM_testdrive_utils, only : check, check_real, to_string
 use MOM_time_manager, only : set_time
 use MOM_variables, only : thermo_var_ptrs
 use MOM_wave_interface, only : wave_parameters_CS, MOM_wave_interface_init, Update_Surface_Waves, Waves_end
@@ -414,7 +414,7 @@ subroutine test_kpp_vt2(error)
   prev = base%BLD
   do n=1,3
     call kpp_setup(fx, "lang_kpp_vt2", [character(len=60) :: 'USE_KPP_LT_VT2 = True', &
-        'KPP_VT2_ENH_FAC = '//char(ichar('0') + n + 1)//'.0'], 0.02, CS, st, Waves, dTdk_kpp)
+        'KPP_VT2_ENH_FAC = '//to_string(n + 1)//'.0'], 0.02, CS, st, Waves, dTdk_kpp)
     call kpp_run(fx, CS, st, Waves, ustar_kpp, res)
     call check(error, res%BLD > prev, .true., more="a larger constant unresolved shear enhancement deepens the layer")
     prev = res%BLD

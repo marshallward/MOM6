@@ -33,9 +33,9 @@ module MOM_PressureForce_ext_tests
 use MOM_ALE, only : ALE_init
 use MOM_io, only : MOM_infra_file, MOM_field, vardesc, var_desc, create_MOM_file, MOM_write_field
 use MOM_PressureForce_tests, only : pf_state, init_pf, run_pf, finish_pf, set_eos_state, h_to_mks
-use MOM_PressureForce_tests, only : layer_mks, g_mks, dx_mks, rho_eos, int_char, S_ref_ppt, T_ref_C
+use MOM_PressureForce_tests, only : layer_mks, g_mks, dx_mks, rho_eos, S_ref_ppt, T_ref_C
 use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end
-use MOM_testdrive_utils, only : check, check_real
+use MOM_testdrive_utils, only : check, check_real, to_string, remove_file
 use MOM_tidal_forcing, only : calc_tidal_forcing
 use testdrive, only : error_type, new_unittest, unittest_type
 
@@ -137,7 +137,7 @@ function opt_text(o, base) result(lines)
 
   if (o%recon > 0) then
     lines = [ character(len=60) :: base, o%lines, 'RECONSTRUCT_FOR_PRESSURE = True', &
-              'PRESSURE_RECONSTRUCTION_SCHEME = '//int_char(o%recon), 'REGRIDDING_COORDINATE_MODE = "ZSTAR"', &
+              'PRESSURE_RECONSTRUCTION_SCHEME = '//to_string(o%recon), 'REGRIDDING_COORDINATE_MODE = "ZSTAR"', &
               'ALE_COORDINATE_CONFIG = "UNIFORM"' ]
   else
     lines = [ character(len=60) :: base, o%lines ]
@@ -302,7 +302,7 @@ subroutine test_resting(error)
     call run_pf(fx, st)
     a_max = max(maxval(abs(u_faces(fx, st))), maxval(abs(v_faces(fx, st))))
     call check_real(error, a_max, 0.0, thr=1.0e-9, &
-                    more="a resting state has no force, option set "//int_char(n/10)//int_char(mod(n,10))// &
+                    more="a resting state has no force, option set "//to_string(n/10)//to_string(mod(n,10))// &
                          merge(" with a uniform atmospheric pressure", "                                    ", m==1))
     call finish_pf(fx, st)
   enddo ; enddo
@@ -328,7 +328,7 @@ subroutine test_symmetry(error)
     do n=1,n_opt
       o = get_opt(n)
       sc = get_scn(m, use_patm)
-      label = "scenario "//int_char(m)//", options "//int_char(n/10)//int_char(mod(n,10))// &
+      label = "scenario "//to_string(m)//", options "//to_string(n/10)//to_string(mod(n,10))// &
               merge(", analytic  ", ", quadrature", q==1)
       if (q == 1) then
         call open_opt(fx, st, "pf_ext_symmetry", o, wright_lines, use_patm)
@@ -397,8 +397,8 @@ subroutine test_uniform_ts(error)
       else
         scale = maxval(abs(a_ref))
         call check_real(error, max_diff(u_faces(fx, st), a_ref) / scale, 0.0, thr=1.0e-8, &
-                        more="options do not change the force with uniform T and S, scenario "//int_char(m)// &
-                             ", options "//int_char(n/10)//int_char(mod(n,10)))
+                        more="options do not change the force with uniform T and S, scenario "//to_string(m)// &
+                             ", options "//to_string(n/10)//to_string(mod(n,10)))
       endif
       call finish_pf(fx, st)
     enddo
@@ -442,8 +442,8 @@ subroutine test_steep_ramp(error)
       a_u = u_faces(fx, st)
       do k=1,5
         call check_real(error, maxval(abs(a_u(0:4,k) - a(k))) / abs(a(1)), 0.0, thr=1.0e-7, &
-                        more="steep atmospheric pressure ramp "//int_char(m)//", options "// &
-                             int_char(n/10)//int_char(mod(n,10))//", layer "//int_char(k))
+                        more="steep atmospheric pressure ramp "//to_string(m)//", options "// &
+                             to_string(n/10)//to_string(mod(n,10))//", layer "//to_string(k))
       enddo
       call finish_pf(fx, st)
     enddo
@@ -497,8 +497,8 @@ subroutine test_internal_tilt(error)
       a_u = u_faces(fx, st)
       do k=1,5
         call check_real(error, maxval(abs(a_u(0:4,k) - a(k))) / maxval(abs(a)), 0.0, thr=1.0e-7, &
-                        more="acceleration of a tilted interface, EOS "//int_char(m)//", options "// &
-                             int_char(n/10)//int_char(mod(n,10))//", layer "//int_char(k))
+                        more="acceleration of a tilted interface, EOS "//to_string(m)//", options "// &
+                             to_string(n/10)//to_string(mod(n,10))//", layer "//to_string(k))
       enddo
       call finish_pf(fx, st)
     enddo
@@ -523,9 +523,9 @@ subroutine test_tides(error)
   character(len=80) :: label
 
   do n=1,4 ; do bq=0,1 ; do sal=0,1
-    label = "date "//trim(int_str(dates(n)))//", gradient form "//int_char(bq)//", SAL "//int_char(sal)
+    label = "date "//trim(to_string(dates(n)))//", gradient form "//to_string(bq)//", SAL "//to_string(sal)
     call init_pf(fx, st, "pf_ext_tides", [ character(len=60) :: 'TIDES = True', 'TIDE_M2 = True', 'TIDE_K1 = True', &
-                 'TIDES_ANSWER_DATE = '//trim(int_str(dates(n))), &
+                 'TIDES_ANSWER_DATE = '//trim(to_string(dates(n))), &
                  merge('BOUSSINESQ_SAL_TIDES = True ', 'BOUSSINESQ_SAL_TIDES = False', bq == 1), &
                  merge('CALCULATE_SAL = True ', 'CALCULATE_SAL = False', sal == 1), &
                  'SAL_SCALAR_APPROX = True', 'SAL_SCALAR_VALUE = 0.1' ], use_sal=(sal == 1), use_tides=.true.)
@@ -557,16 +557,9 @@ subroutine test_tides(error)
   enddo ; enddo ; enddo
 end subroutine test_tides
 
-!> The decimal digits of a positive integer
-function int_str(n) result(c)
-  integer, intent(in) :: n !< The integer
-  character(len=12) :: c !< The digits
-
-  write(c, '(i0)') n
-end function int_str
-
 !> Write a file of a uniform reference bottom pressure for the self-attraction and loading, which SAL_init reads
-!! from pbot.nc.  The fixture must be open, so this opens and closes a test.  (Setting SAL_REF_PBOT_CONFIG to "init"
+!! from the file that this writes.  The fixture must be open, so this opens and closes a test.  (Setting
+!! SAL_REF_PBOT_CONFIG to "init"
 !! calls find_col_mass without its optional p_surf argument, and tests that argument with associated() in the
 !! same condition as present(), which is invalid when it is absent.)
 subroutine write_pbot(fx)
@@ -580,7 +573,7 @@ subroutine write_pbot(fx)
   call test_fixture_init(fx, "pf_ext_pbot_file", [ character(len=60) :: 'DEBUG = False' ])
   allocate(pbot(fx%G%isd:fx%G%ied,fx%G%jsd:fx%G%jed), source=1.0e6*fx%US%Pa_to_RL2_T2)
   vars(1) = var_desc("pbot", units="Pa", longname="Reference bottom pressure", hor_grid='h', z_grid='1', t_grid='1')
-  call create_MOM_file(IO_handle, "pbot.nc", vars, 1, fields, G=fx%G)
+  call create_MOM_file(IO_handle, "pf_ext_pbot.nc", vars, 1, fields, G=fx%G)
   call MOM_write_field(IO_handle, fields(1), fx%G%Domain, pbot, unscale=fx%US%RL2_T2_to_Pa)
   call IO_handle%close()
   deallocate(pbot)
@@ -601,19 +594,15 @@ subroutine test_sal_bpa(error)
   real :: a(5), a_u(-1:7,5), dm, de, s_sal ! The expected accelerations [m s-2], the change in thickness of the top
                            ! layer [m or kg m-2], the change in the SAL height [m] and the SAL scalar [nondim]
   real :: rho(5) ! The layer densities [kg m-3]
-  integer :: k, n, unit
-  logical :: exists
+  integer :: k, n
 
   s_sal = 0.1
   do n=1,1
     ! The reference bottom pressure is read from a file, which this writes after removing any file of an earlier run.
-    inquire(file="pbot.nc", exist=exists)
-    if (exists) then
-      open(newunit=unit, file="pbot.nc", status="old") ; close(unit, status="delete")
-    endif
+    call remove_file("pf_ext_pbot.nc")
     call write_pbot(fx)
     call init_pf(fx, st, "pf_ext_bpa", [ character(len=60) :: 'CALCULATE_SAL = True', 'SAL_SCALAR_APPROX = True', &
-                 'SAL_SCALAR_VALUE = 0.1', 'SAL_USE_BPA = True', &
+                 'SAL_SCALAR_VALUE = 0.1', 'SAL_USE_BPA = True', 'REF_PBOT_FILE = pf_ext_pbot.nc', &
                  'TIDES_ANSWER_DATE = 20251231' ], use_sal=.true.)
     sc%dh1 = 0.01
     call apply_scn(fx, st, sc, 1, .false.)
@@ -631,10 +620,11 @@ subroutine test_sal_bpa(error)
     a_u = u_faces(fx, st)
     do k=1,5
       call check_real(error, maxval(abs(a_u(0:4,k) - a(k))) / abs(a(1)), 0.0, thr=1.0e-7, &
-                      more="acceleration with SAL from the bottom pressure, layer "//int_char(k))
+                      more="acceleration with SAL from the bottom pressure, layer "//to_string(k))
     enddo
     call finish_pf(fx, st)
   enddo
+  call remove_file("pf_ext_pbot.nc")
 end subroutine test_sal_bpa
 
 !> The Stanley parameterization adds the effect of the subgrid temperature variance varT, in the second derivative of
@@ -682,8 +672,8 @@ subroutine test_stanley(error)
                    more="the temperature variance changes the force with a nonlinear equation of state")
       else
         call check_real(error, maxval(abs(a_var - a_ref)) / scale, 0.0, thr=1.0e-9, &
-                        more="the Stanley correction makes no difference, equation of state "//int_char(m)// &
-                             ", case "//int_char(n))
+                        more="the Stanley correction makes no difference, equation of state "//to_string(m)// &
+                             ", case "//to_string(n))
       endif
     endif
     deallocate(st%tv%varT)
@@ -732,7 +722,7 @@ subroutine test_gfs_eos(error)
     do k=1,5
       call check_real(error, maxval(abs(a_u(0:4,k) - a(k))) / abs(a(1)), 0.0, thr=1.0e-7, &
                       more="acceleration with a reduced gravity, an equation of state and atmospheric pressure "// &
-                           int_char(n-1)//", layer "//int_char(k))
+                           to_string(n-1)//", layer "//to_string(k))
     enddo
     call finish_pf(fx, st)
   enddo
@@ -762,7 +752,8 @@ subroutine test_debug(error)
       a_ref = u_faces(fx, st)
     else
       call check_real(error, maxval(abs(u_faces(fx, st) - a_ref)) / maxval(abs(a_ref)), 0.0, thr=1.0e-12, &
-                      more="debugging output does not change the force, options "//int_char(n/10)//int_char(mod(n,10)))
+                      more="debugging output does not change the force, options "//to_string(n/10)// &
+                          to_string(mod(n,10)))
     endif
     call finish_pf(fx, st)
   enddo ; enddo

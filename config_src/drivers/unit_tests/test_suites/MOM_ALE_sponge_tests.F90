@@ -20,12 +20,11 @@ use MOM_ALE_sponge, only : apply_ALE_sponge, rotate_ALE_sponge, update_ALE_spong
 use MOM_ALE_sponge, only : init_ALE_sponge_diags
 use MOM_array_transform, only : rotate_array
 use MOM_diag_mediator, only : enable_averaging, disable_averaging
-use MOM_error_handler, only : MOM_error, FATAL
 use netcdf, only : nf90_create, nf90_def_dim, nf90_def_var, nf90_put_att, nf90_enddef, nf90_put_var, nf90_close
-use netcdf, only : nf90_strerror, NF90_CLOBBER, NF90_DOUBLE, NF90_UNLIMITED, NF90_NOERR
+use netcdf, only : NF90_CLOBBER, NF90_DOUBLE, NF90_UNLIMITED
 use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end
 use MOM_time_manager, only : set_calendar_type, GREGORIAN
-use MOM_testdrive_utils, only : check, check_real, check_real_array, fail
+use MOM_testdrive_utils, only : check, check_real, check_real_array, fail, nc_check, remove_file
 use MOM_variables, only : thermo_var_ptrs
 use testdrive, only : error_type, new_unittest, unittest_type
 
@@ -362,7 +361,9 @@ end subroutine setup_velocity
 
 !> Register the velocities of a sponge with nz_data target layers.  set_up_ALE_sponge_vel_field_fixed does not set the
 !! number of layers of the target velocities, Ref_val_u%nz_data and Ref_val_v%nz_data, which apply_ALE_sponge reads, so
-!! that they are set here to the value that the older code used, the number of layers of the sponge data.
+!! that they are set here to the value that the older code used, the number of layers of the sponge data.  This works
+!! around a production bug in set_up_ALE_sponge_vel_field_fixed (MOM_ALE_sponge.F90): without it the target velocities
+!! keep an unset layer count.
 subroutine set_up_velocities(fx, st, nz_data)
   type(test_fixture_type), intent(in)    :: fx      !< The model setup
   type(sponge_state),      intent(inout) :: st      !< The state with the sponge to set up
@@ -789,13 +790,6 @@ subroutine write_sponge_file(fx, filename, missing_bottom)
   call nc_check(nf90_close(ncid))
 end subroutine write_sponge_file
 
-!> Stop with a message if a netCDF call has failed
-subroutine nc_check(status)
-  integer, intent(in) :: status !< The status that a netCDF call returned
-
-  if (status /= NF90_NOERR) call MOM_error(FATAL, "MOM_ALE_sponge_tests: netCDF error: "//trim(nf90_strerror(status)))
-end subroutine nc_check
-
 !> Check a time-varying sponge with targets read from a file on the model grid.  The file has levels at 50 m
 !! intervals, which are 100 m thick like the model layers, so the target is the file's profile T, U and V, remapped
 !! with the piecewise constant scheme.  The new fields are (x + damp target) / (1 + damp) in the sponge columns, with
@@ -820,6 +814,7 @@ subroutine test_varying_file(error)
   call set_calendar_type(GREGORIAN)
   call test_fixture_init(fx, "ale_sponge_file", [character(len=60) :: 'SPONGE = True', 'SPONGE_UV = True', &
                          'SPONGE_DATA_ONGRID = True', 'SPONGE_REMAPPING_SCHEME = "PCM"'])
+  call remove_file("ale_sponge_file.nc")
   call write_sponge_file(fx, "ale_sponge_file.nc", .false.)
   call setup_state(fx, st, [100.0])
   call setup_velocity(fx, st)
@@ -866,6 +861,7 @@ subroutine test_varying_file(error)
   call check(error, nbad_u, 0, more="u relaxes toward the mean of the data in the file at the two tracer points")
   call check(error, nbad_v, 0, more="v relaxes toward the mean of the data in the file at the two tracer points")
   call ALE_sponge_end(st%CS)
+  call remove_file("ale_sponge_file.nc")
   call test_fixture_end(fx)
 end subroutine test_varying_file
 
@@ -890,6 +886,7 @@ subroutine test_varying_missing(error)
   call set_calendar_type(GREGORIAN)
   call test_fixture_init(fx, "ale_sponge_missing", [character(len=60) :: 'SPONGE = True', 'SPONGE_UV = True', &
                          'SPONGE_DATA_ONGRID = True', 'SPONGE_REMAPPING_SCHEME = "PCM"'])
+  call remove_file("ale_sponge_missing.nc")
   call write_sponge_file(fx, "ale_sponge_missing.nc", .true.)
   call setup_state(fx, st, [100.0])
   call setup_velocity(fx, st)
@@ -916,6 +913,7 @@ subroutine test_varying_missing(error)
   enddo ; enddo ; enddo
   call check(error, nbad_u, 0, more="u relaxes toward the data in the layers that have data")
   call ALE_sponge_end(st%CS)
+  call remove_file("ale_sponge_missing.nc")
   call test_fixture_end(fx)
 end subroutine test_varying_missing
 
@@ -935,6 +933,7 @@ subroutine test_varying_rotate(error)
   call set_calendar_type(GREGORIAN)
   call test_fixture_init(fx, "ale_sponge_vrotate", [character(len=60) :: 'SPONGE = True', &
                          'SPONGE_DATA_ONGRID = True', 'SPONGE_REMAPPING_SCHEME = "PCM"'])
+  call remove_file("ale_sponge_vrotate.nc")
   call write_sponge_file(fx, "ale_sponge_vrotate.nc", .false.)
   call setup_state(fx, st, [100.0])
   do k=1,5 ; st%f1(:,:,k) = 10.0 + real(k) ; enddo
@@ -954,6 +953,7 @@ subroutine test_varying_rotate(error)
   call check(error, maxval(abs(st%f1 - f_0)) > 0.0, more="the tracer was damped")
   call ALE_sponge_end(rot)
   call ALE_sponge_end(st%CS)
+  call remove_file("ale_sponge_vrotate.nc")
   call test_fixture_end(fx)
 end subroutine test_varying_rotate
 

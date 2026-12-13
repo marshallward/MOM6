@@ -42,7 +42,7 @@ use MOM_EOS, only : EOS_type, EOS_init
 use MOM_PressureForce, only : PressureForce, PressureForce_init, PressureForce_CS
 use MOM_self_attr_load, only : SAL_CS, SAL_init, SAL_end
 use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end
-use MOM_testdrive_utils, only : check, check_real
+use MOM_testdrive_utils, only : check, check_real, to_string
 use MOM_tidal_forcing, only : tidal_forcing_CS, tidal_forcing_init, tidal_forcing_end
 use MOM_time_manager, only : set_calendar_type, GREGORIAN
 use MOM_variables, only : thermo_var_ptrs, accel_diag_ptrs
@@ -51,7 +51,7 @@ use testdrive, only : error_type, new_unittest, unittest_type
 implicit none ; private
 
 public :: collect_tests, pf_state, init_pf, run_pf, finish_pf, err_u, err_v, h_to_mks, set_eos_state
-public :: layer_mks, g_mks, dx_mks, rho_eos, uniform_expect, density_expect, pgf_lines, int_char
+public :: layer_mks, g_mks, dx_mks, rho_eos, uniform_expect, density_expect, pgf_lines
 public :: T_ref_C, S_ref_ppt, eos_lines
 
 real, parameter :: T_ref_C = 5.0      !< The uniform temperature of the tests with an equation of state [degC]
@@ -754,7 +754,7 @@ subroutine test_ale(error)
     endif
     call run_pf(fx, st)
     call check_real(error, err_u(fx, st, expect, maxval(abs(density_expect(fx)))), 0.0, thr=1.0e-5, &
-                    more="zonal acceleration with a reconstruction, variant "//int_char(scheme(n))// &
+                    more="zonal acceleration with a reconstruction, variant "//to_string(scheme(n))// &
                          ", horizontal gradient "//merge("1", "0", m==1))
     call finish_pf(fx, st)
   enddo ; enddo
@@ -785,13 +785,5 @@ subroutine test_mixed_layer(error)
     call finish_pf(fx, st)
   enddo ; enddo
 end subroutine test_mixed_layer
-
-!> The one digit character form of a small positive integer
-function int_char(n) result(c)
-  integer, intent(in) :: n !< The integer, from 0 to 9
-  character(len=1) :: c !< The digit
-
-  c = char(ichar('0') + n)
-end function int_char
 
 end module MOM_PressureForce_tests
