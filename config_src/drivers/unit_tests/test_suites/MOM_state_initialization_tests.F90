@@ -1,0 +1,1139 @@
+! This file is part of MOM6, the Modular Ocean Model version 6.
+! See the LICENSE file for licensing information.
+! SPDX-License-Identifier: Apache-2.0
+
+!> Tests of the initial state of the model, MOM_initialize_state: the layer thicknesses, the temperature and
+!! salinity, the velocities, the adjustments for the surface height, the surface pressure of ice and the ice
+!! shelves, and the use of the vertical coordinate of the ALE module.
+!!
+!! The tests use the shared grid of the test fixture (flat 4 x 3 x 5 Cartesian, 1000 m deep) with a linear
+!! equation of state, rho = 1000 - 0.2 T + 0.8 S [kg m-3], and run MOM_initialize_state as a new run, with the
+!! options that each test sets in its parameters.  Input files are small netCDF files that the tests write on the
+!! model's grid.  Each expected value is derived from the definition of the option that is used, for example
+!! 200 m per layer for a uniform thickness, T = T_top - T_range (k - 1/2) / nz for the linear profile, and, for
+!! trimming the top of the column to the weight of a surface load, that the thickness removed from the top of the
+!! column holds the load.  All comparisons are in MKS units, so that a run with dimensional rescaling tests the
+!! consistency of the units.
+module MOM_state_initialization_tests
+
+use MOM_ALE, only : ALE_CS, ALE_init, ALE_end
+use MOM_init_test_files, only : write_lonlatz_file
+use MOM_EOS, only : EOS_type, EOS_init, calculate_density
+use MOM_ALE_sponge, only : ALE_sponge_CS, get_ALE_sponge_nz_data, get_ALE_sponge_thicknesses
+use MOM_get_input, only : directories
+use MOM_grid, only : ocean_grid_type
+use MOM_io, only : create_MOM_file, MOM_write_field, MOM_field, MOM_infra_file, MOM_netCDF_file
+use MOM_io, only : vardesc, var_desc, SINGLE_FILE
+use MOM_oda_incupd, only : oda_incupd_CS
+use MOM_open_boundary, only : ocean_OBC_type
+use MOM_restart, only : MOM_restart_CS, restart_init, restart_end, determine_is_new_run
+use MOM_state_initialization, only : MOM_initialize_state, initialize_user_OBCs
+use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end
+use MOM_sponge, only : sponge_CS
+use MOM_testdrive_utils, only : check, check_real, check_real_array
+use MOM_time_manager, only : time_type
+use MOM_tracer_registry, only : tracer_registry_type
+use MOM_variables, only : thermo_var_ptrs
+use testdrive, only : error_type, new_unittest, unittest_type
+
+implicit none ; private
+
+#include <MOM_memory.h>
+
+public :: collect_tests, collect_z_tests
+
+character(len=*), parameter :: ale_lines(3) = [ character(len=100) :: &
+    'REGRIDDING_COORDINATE_MODE = "ZSTAR"', 'ALE_COORDINATE_CONFIG = "PARAM"', &
+    'ALE_RESOLUTION = 100., 150., 250., 300., 200.'] !< The parameters of the z* ALE coordinate
+real, parameter :: missing = -1.0e20 !< The missing value of the files [various]
+character(len=*), parameter :: zale_lines(3) = [ character(len=100) :: &
+    'REGRIDDING_COORDINATE_MODE = "ZSTAR"', 'ALE_COORDINATE_CONFIG = "PARAM"', &
+    'ALE_RESOLUTION = 200., 200., 200., 200., 200.'] !< A uniform z* grid
+real, parameter :: dz_ale(5) = [100., 150., 250., 300., 200.] !< The thicknesses of the z* layers [m]
+
+!> The model state that is initialized, and the structures that MOM_initialize_state needs
+type :: init_state
+  real, allocatable :: u(:,:,:)  !< Zonal velocity [L T-1 ~> m s-1]
+  real, allocatable :: v(:,:,:)  !< Meridional velocity [L T-1 ~> m s-1]
+  real, allocatable :: h(:,:,:)  !< Layer thicknesses [H ~> m or kg m-2]
+  type(thermo_var_ptrs) :: tv    !< The thermodynamic state, with temperature and salinity
+  type(EOS_type) :: EOS          !< The equation of state
+  type(time_type) :: Time        !< The model time
+  type(MOM_restart_CS), pointer :: restart_CS => NULL() !< The restart control structure of a new run
+  type(directories) :: dirs      !< The directories, which are empty because the run is a new one
+end type init_state
+
+contains
+
+!> Collect the tests of the initial state
+subroutine collect_tests(tests)
+  type(unittest_type), allocatable, intent(out) :: tests(:) !< Named tests
+
+  tests = [ &
+    new_unittest("uniform thicknesses, linear T and S, and uniform velocity", test_uniform_linear), &
+    new_unittest("thicknesses from parameters, fitted temperature, and zero velocity", test_param_fit), &
+    new_unittest("fitted salinity and a list of interface depths", test_list_fit_salinity), &
+    new_unittest("thicknesses, T and S, and velocity from files", test_files), &
+    new_unittest("thicknesses in units of mass from a file", test_mass_file), &
+    new_unittest("interface heights from a file that fit the topography", test_eta_file_consistent), &
+    new_unittest("interface heights from a file that are adjusted to the topography", test_eta_file_adjust), &
+    new_unittest("T and S from a profile file", test_ts_profile), &
+    new_unittest("thicknesses from the ALE coordinate and accelerated regridding", test_ale_coord), &
+    new_unittest("the initial surface height depresses the column", test_depress_surface), &
+    new_unittest("the surface pressure of ice trims the top of the column", test_trim_for_ice), &
+    new_unittest("trimming with ALE edge values and remapping", test_trim_for_ice_ale), &
+    new_unittest("the mass of an ice shelf displaces the top of the column", test_shelf_displacement), &
+    new_unittest("a circular velocity has no divergence", test_circular_velocity), &
+    new_unittest("a layered sponge from a file", test_sponge_layered), &
+    new_unittest("an ALE sponge from a file with velocity sponges", test_sponge_ale), &
+    new_unittest("the user OBC configurations that only set the time dependence", test_user_OBCs) &
+    ]
+end subroutine collect_tests
+
+!> Collect the tests of the initial state from files on a latitude-longitude grid, which need a spherical grid
+subroutine collect_z_tests(tests)
+  type(unittest_type), allocatable, intent(out) :: tests(:) !< Named tests
+
+  tests = [ &
+    new_unittest("T and S from a depth-space file remapped to a z* grid", test_zfile_ale), &
+    new_unittest("T and S from a depth-space file with general remapping", test_zfile_general), &
+    new_unittest("T and S from a depth-space file on isopycnal layers", test_zfile_isopycnal), &
+    new_unittest("T and S from a depth-space file on the model grid", test_zfile_ongrid) &
+    ]
+end subroutine collect_z_tests
+
+!> Open the fixture of a test with the parameters of the equation of state and the lines that the test gives
+subroutine start_test(fx, name, extra)
+  type(test_fixture_type), intent(inout) :: fx !< The test fixture, which this opens
+  character(len=*),        intent(in)    :: name !< A name for the test
+  character(len=*),        intent(in)    :: extra(:) !< Lines of parameter text for the test
+  ! Local variables
+  character(len=100), allocatable :: lines(:) ! The parameter lines
+  integer :: m ! An index
+
+  allocate(lines(4 + size(extra)))
+  lines(1:4) = [ character(len=100) :: 'EQN_OF_STATE = "LINEAR"', 'RHO_T0_S0 = 1000.0', 'DRHO_DT = -0.2', &
+                 'DRHO_DS = 0.8' ]
+  do m=1,size(extra) ; lines(4+m) = extra(m) ; enddo
+  call test_fixture_init(fx, name, lines)
+end subroutine start_test
+
+!> Allocate the state, set its values to sentinels, and call MOM_initialize_state for a new run
+subroutine run_init(fx, st, ALE_CSp, frac_shelf_h, mass_shelf, sponge_CSp, ALE_sponge_CSp)
+  type(test_fixture_type), intent(inout) :: fx !< The test fixture
+  type(init_state), target, intent(inout) :: st !< The state, which this initializes
+  type(ALE_CS),            pointer       :: ALE_CSp !< The ALE control structure, or a null pointer
+  real, optional, intent(in) :: frac_shelf_h(:,:) !< The fraction of the cell under an ice shelf [nondim]
+  real, optional, intent(in) :: mass_shelf(:,:) !< The mass per unit area of an ice shelf [R Z ~> kg m-2]
+  type(sponge_CS), optional, pointer :: sponge_CSp !< The layered sponge control structure, which is set up
+  type(ALE_sponge_CS), optional, pointer :: ALE_sponge_CSp !< The ALE sponge control structure, which is set up
+  ! Local variables
+  type(tracer_registry_type), pointer :: tracer_Reg => NULL() ! The tracer registry, which is not used
+  type(sponge_CS), pointer :: sp_CSp => NULL() ! The layered sponge control structure
+  type(ALE_sponge_CS), pointer :: ALE_sp_CSp => NULL() ! The ALE sponge control structure
+  type(oda_incupd_CS), pointer :: oda_incupd_CSp => NULL() ! The ODA increment control structure, not used
+  type(ocean_OBC_type), pointer :: OBC => NULL() ! The open boundary conditions, which are not used
+  logical :: new_run ! True if the run is a new one
+
+  associate(G => fx%G, GV => fx%GV, US => fx%US)
+    allocate(st%u(G%IsdB:G%IedB, G%jsd:G%jed, GV%ke), source=-99.0)
+    allocate(st%v(G%isd:G%ied, G%JsdB:G%JedB, GV%ke), source=-99.0)
+    allocate(st%h(G%isd:G%ied, G%jsd:G%jed, GV%ke), source=0.0)
+    allocate(st%tv%T(G%isd:G%ied, G%jsd:G%jed, GV%ke), source=-99.0)
+    allocate(st%tv%S(G%isd:G%ied, G%jsd:G%jed, GV%ke), source=-99.0)
+    call EOS_init(fx%PF, st%EOS, US)
+    st%tv%eqn_of_state => st%EOS
+    st%tv%P_Ref = 0.0
+    call restart_init(fx%PF, st%restart_CS)
+    new_run = determine_is_new_run("n", ".", G, st%restart_CS)
+    st%Time = fx%Time
+    if (present(mass_shelf)) then
+      call MOM_initialize_state(st%u, st%v, st%h, st%tv, st%Time, G, GV, US, fx%PF, st%dirs, st%restart_CS, &
+                                ALE_CSp, tracer_Reg, sp_CSp, ALE_sp_CSp, oda_incupd_CSp, OBC, &
+                                frac_shelf_h=frac_shelf_h, mass_shelf=mass_shelf)
+    else
+      call MOM_initialize_state(st%u, st%v, st%h, st%tv, st%Time, G, GV, US, fx%PF, st%dirs, st%restart_CS, &
+                                ALE_CSp, tracer_Reg, sp_CSp, ALE_sp_CSp, oda_incupd_CSp, OBC)
+    endif
+    if (present(sponge_CSp)) sponge_CSp => sp_CSp
+    if (present(ALE_sponge_CSp)) ALE_sponge_CSp => ALE_sp_CSp
+  end associate
+end subroutine run_init
+
+!> Release the state
+subroutine end_init(st)
+  type(init_state), intent(inout) :: st !< The state to release
+
+  deallocate(st%u, st%v, st%h, st%tv%T, st%tv%S)
+  call restart_end(st%restart_CS)
+end subroutine end_init
+
+!> Check the layer thicknesses of every column in the computational domain against a profile [m]
+subroutine check_h_profile(error, fx, st, expect_m, more)
+  type(error_type), allocatable, intent(inout) :: error !< All failures, if any
+  type(test_fixture_type), intent(in) :: fx !< The test fixture
+  type(init_state),        intent(in) :: st !< The initialized state
+  real,                    intent(in) :: expect_m(:) !< The expected thicknesses of the layers [m]
+  character(len=*),        intent(in) :: more !< A label for the check
+  ! Local variables
+  integer :: i, j, k ! Loop indices
+
+  do k=1,fx%GV%ke ; do j=fx%G%jsc,fx%G%jec ; do i=fx%G%isc,fx%G%iec
+    call check_real(error, st%h(i,j,k) * fx%GV%H_to_m, expect_m(k), thr=1.0e-9, rel=.true., more=more)
+  enddo ; enddo ; enddo
+end subroutine check_h_profile
+
+!> Check the temperature and salinity of every column in the computational domain against profiles
+subroutine check_ts_profile(error, fx, st, T_degC, S_ppt, more)
+  type(error_type), allocatable, intent(inout) :: error !< All failures, if any
+  type(test_fixture_type), intent(in) :: fx !< The test fixture
+  type(init_state),        intent(in) :: st !< The initialized state
+  real,                    intent(in) :: T_degC(:) !< The expected temperatures of the layers [degC]
+  real,                    intent(in) :: S_ppt(:) !< The expected salinities of the layers [ppt]
+  character(len=*),        intent(in) :: more !< A label for the check
+  ! Local variables
+  integer :: i, j, k ! Loop indices
+
+  do k=1,fx%GV%ke ; do j=fx%G%jsc,fx%G%jec ; do i=fx%G%isc,fx%G%iec
+    call check_real(error, st%tv%T(i,j,k) * fx%US%C_to_degC, T_degC(k), thr=1.0e-9, rel=.true., &
+                    more="temperature, "//more)
+    call check_real(error, st%tv%S(i,j,k) * fx%US%S_to_ppt, S_ppt(k), thr=1.0e-9, rel=.true., &
+                    more="salinity, "//more)
+  enddo ; enddo ; enddo
+end subroutine check_ts_profile
+
+!> Check the velocities in the computational domain against constant values [m s-1]
+subroutine check_uv_const(error, fx, st, u_ms, v_ms, more)
+  type(error_type), allocatable, intent(inout) :: error !< All failures, if any
+  type(test_fixture_type), intent(in) :: fx !< The test fixture
+  type(init_state),        intent(in) :: st !< The initialized state
+  real,                    intent(in) :: u_ms !< The expected zonal velocity [m s-1]
+  real,                    intent(in) :: v_ms !< The expected meridional velocity [m s-1]
+  character(len=*),        intent(in) :: more !< A label for the check
+  ! Local variables
+  integer :: i, j, k ! Loop indices
+
+  do k=1,fx%GV%ke
+    do j=fx%G%jsc,fx%G%jec ; do i=fx%G%IscB,fx%G%IecB
+      call check_real(error, st%u(i,j,k) * fx%US%L_T_to_m_s, u_ms, thr=1.0e-12, more="u, "//more)
+    enddo ; enddo
+    do j=fx%G%JscB,fx%G%JecB ; do i=fx%G%isc,fx%G%iec
+      call check_real(error, st%v(i,j,k) * fx%US%L_T_to_m_s, v_ms, thr=1.0e-12, more="v, "//more)
+    enddo ; enddo
+  enddo
+end subroutine check_uv_const
+
+!> Delete a file from an earlier run if it exists, because FMS does not overwrite netCDF files
+subroutine remove_file(filename)
+  character(len=*), intent(in) :: filename !< The name of the file to delete
+  ! Local variables
+  logical :: exists ! True if the file exists
+  integer :: unit ! A Fortran unit number
+
+  inquire(file=trim(filename), exist=exists)
+  if (exists) then
+    open(newunit=unit, file=trim(filename), status='old')
+    close(unit, status='delete')
+  endif
+end subroutine remove_file
+
+!> Write fields on the model grid to a file.  Every field has the same horizontal grid and vertical axis.
+subroutine write_grid_file(fx, filename, names, hor_grid, z_grid, a)
+  type(test_fixture_type), intent(in) :: fx !< The test fixture
+  character(len=*),        intent(in) :: filename !< The name of the file to write
+  character(len=*),        intent(in) :: names(:) !< The names of the fields
+  character(len=1),        intent(in) :: hor_grid !< The horizontal grid of the fields: h, u, or v
+  character(len=*),        intent(in) :: z_grid !< The vertical axis of every field, or of each in
+                                                 !! turn: L for layers, i for interfaces, or 1 for 2-d fields
+  real,                    intent(in) :: a(:,:,:,:) !< The fields to write, by name, in units of the file [various]
+  ! Local variables
+  type(vardesc), allocatable :: vars(:) ! The descriptions of the variables
+  type(MOM_field), allocatable :: fields(:) ! The fields in the file
+  type(MOM_infra_file) :: io ! The I/O handle of the file
+  real, allocatable :: b(:,:,:) ! A copy of one field to write [various]
+  character(len=1) :: zg ! The vertical axis of a field
+  integer :: n, nk
+
+  allocate(vars(size(names)), fields(size(names)))
+  do n=1,size(names)
+    zg = z_grid(min(n, len(z_grid)):min(n, len(z_grid)))
+    vars(n) = var_desc(trim(names(n)), "1", "A field for the unit tests", hor_grid=hor_grid, z_grid=zg, t_grid='1')
+  enddo
+  call remove_file(filename)
+  call create_MOM_file(io, filename, vars, size(names), fields, SINGLE_FILE, G=fx%G, GV=fx%GV)
+  do n=1,size(names)
+    zg = z_grid(min(n, len(z_grid)):min(n, len(z_grid)))
+    nk = 1 ; if (zg == 'L') nk = fx%GV%ke ; if (zg == 'i') nk = fx%GV%ke + 1
+    b = a(:,:,1:nk,n)
+    call MOM_write_field(io, fields(n), fx%G%Domain, b)
+  enddo
+  call io%close()
+end subroutine write_grid_file
+
+!> Write one-dimensional profiles that have a vertical axis of layers or of interfaces to a file
+subroutine write_profile_file(fx, filename, names, z_grid, a)
+  type(test_fixture_type), intent(in) :: fx !< The test fixture
+  character(len=*),        intent(in) :: filename !< The name of the file to write
+  character(len=*),        intent(in) :: names(:) !< The names of the profiles
+  character(len=1),        intent(in) :: z_grid !< The vertical axis: L for layers or i for interfaces
+  real,                    intent(in) :: a(:,:) !< The profiles to write, by name [various]
+  ! Local variables
+  type(vardesc), allocatable :: vars(:) ! The descriptions of the variables
+  type(MOM_field), allocatable :: fields(:) ! The fields in the file
+  type(MOM_netCDF_file) :: io ! The I/O handle of the file
+  integer :: n
+
+  allocate(vars(size(names)), fields(size(names)))
+  do n=1,size(names)
+    vars(n) = var_desc(trim(names(n)), "1", "A profile for the unit tests", z_grid=z_grid, hor_grid='1', t_grid='1')
+  enddo
+  call remove_file(filename)
+  call create_MOM_file(io, filename, vars, size(names), fields, SINGLE_FILE, GV=fx%GV)
+  do n=1,size(names)
+    call MOM_write_field(io, fields(n), a(:,n))
+  enddo
+  call io%close()
+end subroutine write_profile_file
+
+!> The thickness that the file tests put in layer k of the column at i,j [m]
+real function file_h(i, j, k, G)
+  integer,               intent(in) :: i !< The i-index of the column
+  integer,               intent(in) :: j !< The j-index of the column
+  integer,               intent(in) :: k !< The index of the layer
+  type(ocean_grid_type), intent(in) :: G !< The ocean grid
+
+  file_h = 100.0 + 20.0*real(k) + 5.0*real(i - G%isc) + 3.0*real(j - G%jsc)
+end function file_h
+
+!> Temperatures and salinities, and velocities, that are different at every point of the grid, and layer [degC],
+!! [ppt] and [m s-1]
+real function file_ts(i, j, k, G, offset)
+  integer,               intent(in) :: i !< The i-index of the column
+  integer,               intent(in) :: j !< The j-index of the column
+  integer,               intent(in) :: k !< The index of the layer
+  type(ocean_grid_type), intent(in) :: G !< The ocean grid
+  real,                  intent(in) :: offset !< An offset that distinguishes the fields [various]
+
+  file_ts = offset + 1.5*real(k) + 0.25*real(i - G%isc) - 0.5*real(j - G%jsc)
+end function file_ts
+
+!> Uniform thicknesses divide the maximum depth into equal layers, and the linear profile of temperature and salinity
+!! is T = T_top - T_range (k - 1/2) / nz, and similarly for S.  With T_top = 20, T_range = 10, S_top = 35, and
+!! S_range = 2, the temperatures are 19, 17, 15, 13 and 11 degC and the salinities are 34.8, 34.4, 34.0, 33.6 and
+!! 33.2 ppt.  The velocity is the constant that is asked for, and the thicknesses are also set in the halos.
+subroutine test_uniform_linear(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type) :: fx ! The test fixture
+  type(init_state) :: st ! The state
+  type(ALE_CS), pointer :: ALE_CSp => NULL() ! No ALE
+  integer :: i, j, k
+
+  call start_test(fx, "state_uniform", [character(len=100) :: 'THICKNESS_CONFIG = "uniform"', &
+      'TS_CONFIG = "linear"', 'T_TOP = 20.0', 'T_RANGE = 10.0', 'S_TOP = 35.0', 'S_RANGE = 2.0', &
+      'VELOCITY_CONFIG = "uniform"', 'INITIAL_U_CONST = 0.3', 'INITIAL_V_CONST = -0.2'])
+  call run_init(fx, st, ALE_CSp)
+  call check_h_profile(error, fx, st, [200., 200., 200., 200., 200.], "200 m layers")
+  call check_ts_profile(error, fx, st, [19., 17., 15., 13., 11.], [34.8, 34.4, 34.0, 33.6, 33.2], "linear profile")
+  call check_uv_const(error, fx, st, 0.3, -0.2, "uniform velocity")
+  do k=1,fx%GV%ke ; do j=fx%G%jsc,fx%G%jec ; do i=fx%G%isd,fx%G%ied
+    call check_real(error, st%h(i,j,k) * fx%GV%H_to_m, 200.0, thr=1.0e-9, rel=.true., &
+                    more="thicknesses in the halos in x are filled")
+  enddo ; enddo ; enddo
+  call end_init(st)
+  call test_fixture_end(fx)
+end subroutine test_uniform_linear
+
+!> Thicknesses that are listed as parameters give interfaces that are the cumulative sums from the bottom of the
+!! maximum depth, here 100, 200, 300, 200 and 200 m.  The temperatures that are fitted at the salinity of 35 ppt
+!! have the layer densities that are asked for, so that rho(T, S) = Rlay with the linear equation of state, and the
+!! zero velocity replaces the sentinel values.
+subroutine test_param_fit(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type) :: fx ! The test fixture
+  type(init_state) :: st ! The state
+  type(ALE_CS), pointer :: ALE_CSp => NULL() ! No ALE
+  real :: Rlay_save(5) ! The layer densities of the vertical grid that the test replaces [R ~> kg m-3]
+  real :: rho ! The density of a layer [R ~> kg m-3]
+  integer :: i, j, k
+
+  call start_test(fx, "state_param_fit", [character(len=100) :: 'THICKNESS_CONFIG = "param"', &
+      'THICKNESS_INIT_VALUES = 100., 200., 300., 200., 200.', 'TS_CONFIG = "fit"', 'T_REF = 10.0', &
+      'S_REF = 35.0', 'VELOCITY_CONFIG = "zero"'])
+  Rlay_save(:) = fx%GV%Rlay(:)
+  do k=1,5 ; fx%GV%Rlay(k) = fx%US%kg_m3_to_R * (1022.0 + 1.0*real(k-1)) ; enddo
+  call run_init(fx, st, ALE_CSp)
+  call check_h_profile(error, fx, st, [100., 200., 300., 200., 200.], "thicknesses from parameters")
+  call check_uv_const(error, fx, st, 0.0, 0.0, "zero velocity")
+  do k=1,5 ; do j=fx%G%jsc,fx%G%jec ; do i=fx%G%isc,fx%G%iec
+    call check_real(error, st%tv%S(i,j,k) * fx%US%S_to_ppt, 35.0, thr=1.0e-12, rel=.true., &
+                    more="the salinity stays at its reference value")
+    call calculate_density(st%tv%T(i,j,k), st%tv%S(i,j,k), 0.0, rho, st%EOS)
+    call check_real(error, rho * fx%US%R_to_kg_m3, 1022.0 + 1.0*real(k-1), thr=1.0e-9, rel=.true., &
+                    more="fitted temperatures give the target density")
+  enddo ; enddo ; enddo
+  fx%GV%Rlay(:) = Rlay_save(:)
+  call end_init(st)
+  call test_fixture_end(fx)
+end subroutine test_param_fit
+
+!> A list of the depths of the interfaces, which are positive downward in the file and are converted to the heights
+!! of the interfaces, gives the layers 100, 200, 300, 200 and 200 m thick.  Fitting the salinity at T = 10 degC
+!! gives rho = 1000 - 2 + 0.8 S equal to the density of the layer, so that S = (Rlay - 998) / 0.8.
+subroutine test_list_fit_salinity(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type) :: fx ! The test fixture
+  type(init_state) :: st ! The state
+  type(ALE_CS), pointer :: ALE_CSp => NULL() ! No ALE
+  real :: Rlay_save(5) ! The layer densities of the vertical grid that the test replaces [R ~> kg m-3]
+  integer :: i, j, k
+
+  call start_test(fx, "state_list_fit", [character(len=100) :: 'THICKNESS_CONFIG = "list"', &
+      'INTERFACE_IC_FILE = "state_list.nc"', 'INTERFACE_IC_VAR = "zi"', 'TS_CONFIG = "fit"', 'T_REF = 10.0', &
+      'FIT_SALINITY = True', 'VELOCITY_CONFIG = "zero"'])
+  call write_profile_file(fx, "state_list.nc", [character(len=8) :: "zi"], 'i', &
+                          reshape([0., 100., 300., 600., 800., 1000.], [6, 1]))
+  Rlay_save(:) = fx%GV%Rlay(:)
+  do k=1,5 ; fx%GV%Rlay(k) = fx%US%kg_m3_to_R * (1022.0 + 1.0*real(k-1)) ; enddo
+  call run_init(fx, st, ALE_CSp)
+  call check_h_profile(error, fx, st, [100., 200., 300., 200., 200.], "thicknesses from a list of depths")
+  do k=1,5 ; do j=fx%G%jsc,fx%G%jec ; do i=fx%G%isc,fx%G%iec
+    call check_real(error, st%tv%T(i,j,k) * fx%US%C_to_degC, 10.0, thr=1.0e-12, rel=.true., &
+                    more="the temperature stays at its reference value")
+    call check_real(error, st%tv%S(i,j,k) * fx%US%S_to_ppt, (1022.0 + 1.0*real(k-1) - 998.0) / 0.8, &
+                    thr=1.0e-9, rel=.true., more="the fitted salinity gives the target density")
+  enddo ; enddo ; enddo
+  fx%GV%Rlay(:) = Rlay_save(:)
+  call end_init(st)
+  call test_fixture_end(fx)
+end subroutine test_list_fit_salinity
+
+!> Thicknesses, temperature, salinity and velocities that differ from point to point are read from files, and are
+!! recovered at every point of the computational domain.
+subroutine test_files(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type) :: fx ! The test fixture
+  type(init_state) :: st ! The state
+  type(ALE_CS), pointer :: ALE_CSp => NULL() ! No ALE
+  real, allocatable :: a(:,:,:,:), au(:,:,:), av(:,:,:) ! Fields to write [various]
+  integer :: i, j, k
+
+  call start_test(fx, "state_files", [character(len=100) :: 'THICKNESS_CONFIG = "thickness_file"', &
+      'THICKNESS_FILE = "state_h.nc"', 'TS_CONFIG = "file"', 'TS_FILE = "state_ts.nc"', 'TEMP_IC_VAR = "T"', &
+      'SALT_IC_VAR = "S"', 'VELOCITY_CONFIG = "file"', 'VELOCITY_FILE = "state_uv.nc"'])
+  associate(G => fx%G, GV => fx%GV)
+    allocate(a(G%isd:G%ied, G%jsd:G%jed, GV%ke, 2))
+    do k=1,GV%ke ; do j=G%jsd,G%jed ; do i=G%isd,G%ied
+      a(i,j,k,1) = file_h(i, j, k, G)
+    enddo ; enddo ; enddo
+    call write_grid_file(fx, "state_h.nc", [character(len=8) :: "h"], 'h', 'L', a(:,:,:,1:1))
+    do k=1,GV%ke ; do j=G%jsd,G%jed ; do i=G%isd,G%ied
+      a(i,j,k,1) = file_ts(i, j, k, G, 5.0) ; a(i,j,k,2) = file_ts(i, j, k, G, 30.0)
+    enddo ; enddo ; enddo
+    call write_grid_file(fx, "state_ts.nc", [character(len=8) :: "T", "S"], 'h', 'L', a)
+    allocate(au(G%IsdB:G%IedB, G%jsd:G%jed, GV%ke), av(G%isd:G%ied, G%JsdB:G%JedB, GV%ke))
+    do k=1,GV%ke ; do j=G%jsd,G%jed ; do i=G%IsdB,G%IedB
+      au(i,j,k) = file_ts(i, j, k, G, 0.1)
+    enddo ; enddo ; enddo
+    do k=1,GV%ke ; do j=G%JsdB,G%JedB ; do i=G%isd,G%ied
+      av(i,j,k) = file_ts(i, j, k, G, -0.2)
+    enddo ; enddo ; enddo
+    call write_uv_file(fx, "state_uv.nc", au, av)
+    call run_init(fx, st, ALE_CSp)
+    do k=1,GV%ke ; do j=G%jsc,G%jec
+      do i=G%isc,G%iec
+        call check_real(error, st%h(i,j,k) * GV%H_to_m, file_h(i, j, k, G), thr=1.0e-9, rel=.true., &
+                        more="thicknesses are read from the file")
+        call check_real(error, st%tv%T(i,j,k) * fx%US%C_to_degC, file_ts(i, j, k, G, 5.0), thr=1.0e-9, rel=.true., &
+                        more="temperatures are read from the file")
+        call check_real(error, st%tv%S(i,j,k) * fx%US%S_to_ppt, file_ts(i, j, k, G, 30.0), thr=1.0e-9, rel=.true., &
+                        more="salinities are read from the file")
+      enddo
+      do i=G%IscB,G%IecB
+        call check_real(error, st%u(i,j,k) * fx%US%L_T_to_m_s, file_ts(i, j, k, G, 0.1), thr=1.0e-9, rel=.true., &
+                        more="zonal velocities are read from the file")
+      enddo
+    enddo ; enddo
+    do k=1,GV%ke ; do j=G%JscB,G%JecB ; do i=G%isc,G%iec
+      call check_real(error, st%v(i,j,k) * fx%US%L_T_to_m_s, file_ts(i, j, k, G, -0.2), thr=1.0e-9, rel=.true., &
+                      more="meridional velocities are read from the file")
+    enddo ; enddo ; enddo
+  end associate
+  call end_init(st)
+  call test_fixture_end(fx)
+end subroutine test_files
+
+!> Write the velocity components on the model grid to a file
+subroutine write_uv_file(fx, filename, u, v)
+  type(test_fixture_type), intent(in) :: fx !< The test fixture
+  character(len=*),        intent(in) :: filename !< The name of the file to write
+  real,                    intent(in) :: u(:,:,:) !< The zonal velocity to write [m s-1]
+  real,                    intent(in) :: v(:,:,:) !< The meridional velocity to write [m s-1]
+  ! Local variables
+  type(vardesc) :: vars(2) ! The descriptions of the variables
+  type(MOM_field) :: fields(2) ! The fields in the file
+  type(MOM_infra_file) :: io ! The I/O handle of the file
+  real, allocatable :: b(:,:,:) ! A copy of a field to write [m s-1]
+
+  vars(1) = var_desc("u", "m s-1", "Zonal velocity", hor_grid='u', z_grid='L', t_grid='1')
+  vars(2) = var_desc("v", "m s-1", "Meridional velocity", hor_grid='v', z_grid='L', t_grid='1')
+  call remove_file(filename)
+  call create_MOM_file(io, filename, vars, 2, fields, SINGLE_FILE, G=fx%G, GV=fx%GV)
+  b = u ; call MOM_write_field(io, fields(1), fx%G%Domain, b)
+  b = v ; call MOM_write_field(io, fields(2), fx%G%Domain, b)
+  call io%close()
+end subroutine write_uv_file
+
+!> Thicknesses in units of mass per unit area are read from a file and rescaled, with the factor of 2 that the
+!! parameters give, so that the mass per unit area of a layer is twice the value in the file.
+subroutine test_mass_file(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type) :: fx ! The test fixture
+  type(init_state) :: st ! The state
+  type(ALE_CS), pointer :: ALE_CSp => NULL() ! No ALE
+  real, allocatable :: a(:,:,:,:) ! The field to write [kg m-2]
+  integer :: i, j, k
+
+  call start_test(fx, "state_mass_file", [character(len=100) :: 'THICKNESS_CONFIG = "mass_file"', &
+      'THICKNESS_FILE = "state_mass.nc"', 'THICKNESS_IC_VAR = "mass"', 'THICKNESS_IC_RESCALE = 2.0', &
+      'TS_CONFIG = "linear"', 'T_TOP = 20.0', 'T_RANGE = 10.0', 'S_TOP = 35.0', 'S_RANGE = 2.0', &
+      'VELOCITY_CONFIG = "zero"'])
+  allocate(a(fx%G%isd:fx%G%ied, fx%G%jsd:fx%G%jed, fx%GV%ke, 1))
+  do k=1,fx%GV%ke ; do j=fx%G%jsd,fx%G%jed ; do i=fx%G%isd,fx%G%ied
+    a(i,j,k,1) = 1000.0 * file_h(i, j, k, fx%G)
+  enddo ; enddo ; enddo
+  call write_grid_file(fx, "state_mass.nc", [character(len=8) :: "mass"], 'h', 'L', a)
+  call run_init(fx, st, ALE_CSp)
+  do k=1,fx%GV%ke ; do j=fx%G%jsc,fx%G%jec ; do i=fx%G%isc,fx%G%iec
+    call check_real(error, st%h(i,j,k) * fx%GV%H_to_kg_m2, 2.0 * 1000.0 * file_h(i, j, k, fx%G), &
+                    thr=1.0e-9, rel=.true., more="the mass per unit area of a layer is rescaled")
+  enddo ; enddo ; enddo
+  call end_init(st)
+  call test_fixture_end(fx)
+end subroutine test_mass_file
+
+!> The interface heights of the columns of the file, which are positive up [m].  The column with ic = 0 is
+!! deeper than the topography (the bottom is at 1100 m), the column with ic = 1 is shallower than it (900 m), and
+!! the other columns have the depth of the topography and an interior interface that moves with ic.
+real function eta_file(ic, K)
+  integer, intent(in) :: ic !< The index of the column along x, counted from 0
+  integer, intent(in) :: K !< The index of the interface
+
+  select case (ic)
+    case (0) ; eta_file = -220.0*real(K-1)
+    case (1) ; eta_file = -180.0*real(K-1)
+    case default
+      eta_file = -200.0*real(K-1)
+      if (K == 3) eta_file = -400.0 + 20.0*real(ic)
+  end select
+end function eta_file
+
+!> Write the interface heights of eta_file to a file
+subroutine write_eta_file(fx, filename)
+  type(test_fixture_type), intent(in) :: fx !< The test fixture
+  character(len=*),        intent(in) :: filename !< The name of the file to write
+  ! Local variables
+  real, allocatable :: a(:,:,:,:) ! The interface heights to write [m]
+  integer :: i, j, K
+
+  allocate(a(fx%G%isd:fx%G%ied, fx%G%jsd:fx%G%jed, fx%GV%ke+1, 1))
+  do K=1,fx%GV%ke+1 ; do j=fx%G%jsd,fx%G%jed ; do i=fx%G%isd,fx%G%ied
+    a(i,j,K,1) = eta_file(modulo(i - fx%G%isc, 4), K)
+  enddo ; enddo ; enddo
+  call write_grid_file(fx, filename, [character(len=8) :: "eta"], 'h', 'i', a)
+end subroutine write_eta_file
+
+!> Without the adjustment for the topography, the thicknesses are the differences between the interface heights of
+!! the file, even for the columns where the bottom is not at the topography, which only gives a warning.
+subroutine test_eta_file_consistent(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type) :: fx ! The test fixture
+  type(init_state) :: st ! The state
+  type(ALE_CS), pointer :: ALE_CSp => NULL() ! No ALE
+  integer :: i, j, k
+
+  call start_test(fx, "state_eta_file", [character(len=100) :: 'THICKNESS_CONFIG = "file"', &
+      'THICKNESS_FILE = "state_eta.nc"', 'ADJUST_THICKNESS = False', 'TS_CONFIG = "linear"', 'T_TOP = 20.0', &
+      'T_RANGE = 10.0', 'S_TOP = 35.0', 'S_RANGE = 2.0', 'VELOCITY_CONFIG = "zero"'])
+  call write_eta_file(fx, "state_eta.nc")
+  call run_init(fx, st, ALE_CSp)
+  do k=1,fx%GV%ke ; do j=fx%G%jsc,fx%G%jec ; do i=fx%G%isc,fx%G%iec
+    call check_real(error, st%h(i,j,k) * fx%GV%H_to_m, &
+                    eta_file(i - fx%G%isc, k) - eta_file(i - fx%G%isc, k+1), thr=1.0e-9, rel=.true., &
+                    more="thicknesses are the differences of the interface heights")
+  enddo ; enddo ; enddo
+  call end_init(st)
+  call test_fixture_end(fx)
+end subroutine test_eta_file_consistent
+
+!> With the adjustment, a column that is deeper than the topography (by more than the tolerance of 0.1 m) has its
+!! bottom interface moved up to the topography, so that the bottom layer is 880 - 1000 = 120 m thick and the others
+!! keep their 220 m, and a column that is shallower is dilated by 1000 / 900 so that every layer is 200 m thick.
+!! The columns that fit the topography are unchanged.
+subroutine test_eta_file_adjust(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type) :: fx ! The test fixture
+  type(init_state) :: st ! The state
+  type(ALE_CS), pointer :: ALE_CSp => NULL() ! No ALE
+  integer :: i, j, k
+
+  call start_test(fx, "state_eta_adjust", [character(len=100) :: 'THICKNESS_CONFIG = "file"', &
+      'THICKNESS_FILE = "state_eta.nc"', 'ADJUST_THICKNESS = True', 'TS_CONFIG = "linear"', 'T_TOP = 20.0', &
+      'T_RANGE = 10.0', 'S_TOP = 35.0', 'S_RANGE = 2.0', 'VELOCITY_CONFIG = "zero"'])
+  call write_eta_file(fx, "state_eta.nc")
+  call run_init(fx, st, ALE_CSp)
+  do k=1,fx%GV%ke ; do j=fx%G%jsc,fx%G%jec ; do i=fx%G%isc,fx%G%iec
+    select case (i - fx%G%isc)
+      case (0)
+        call check_real(error, st%h(i,j,k) * fx%GV%H_to_m, merge(120.0, 220.0, k == 5), thr=1.0e-9, rel=.true., &
+                        more="a column that is too deep is contracted at the bottom")
+      case (1)
+        call check_real(error, st%h(i,j,k) * fx%GV%H_to_m, 200.0, thr=1.0e-9, rel=.true., &
+                        more="a column that is too shallow is dilated")
+      case default
+        call check_real(error, st%h(i,j,k) * fx%GV%H_to_m, &
+                        eta_file(i - fx%G%isc, k) - eta_file(i - fx%G%isc, k+1), thr=1.0e-9, rel=.true., &
+                        more="a column that fits the topography is unchanged")
+    end select
+  enddo ; enddo ; enddo
+  call end_init(st)
+  call test_fixture_end(fx)
+end subroutine test_eta_file_adjust
+
+!> The temperature and salinity profiles of a file are copied to every column.
+subroutine test_ts_profile(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type) :: fx ! The test fixture
+  type(init_state) :: st ! The state
+  type(ALE_CS), pointer :: ALE_CSp => NULL() ! No ALE
+
+  call start_test(fx, "state_ts_profile", [character(len=100) :: 'THICKNESS_CONFIG = "uniform"', &
+      'TS_CONFIG = "TS_profile"', 'TS_FILE = "state_profile.nc"', 'VELOCITY_CONFIG = "zero"'])
+  call write_profile_file(fx, "state_profile.nc", [character(len=8) :: "PTEMP", "SALT"], 'L', &
+                          reshape([18., 16., 14., 12., 10., 34.5, 34.6, 34.7, 34.8, 34.9], [5, 2]))
+  call run_init(fx, st, ALE_CSp)
+  call check_ts_profile(error, fx, st, [18., 16., 14., 12., 10.], [34.5, 34.6, 34.7, 34.8, 34.9], &
+                        "profiles of a file")
+  call end_init(st)
+  call test_fixture_end(fx)
+end subroutine test_ts_profile
+
+!> The ALE coordinate gives the thicknesses of the z* layers, which are 100, 150, 250, 300 and 200 m in a column
+!! that is 1000 m deep.  Regridding that is accelerated at the initialization keeps a z* grid at those thicknesses.
+subroutine test_ale_coord(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type) :: fx ! The test fixture
+  type(init_state) :: st ! The state
+  type(ALE_CS), pointer :: ALE_CSp => NULL() ! The ALE control structure
+
+  call start_test(fx, "state_ale_coord", [character(len=100) :: ale_lines(1), ale_lines(2), ale_lines(3), &
+      'THICKNESS_CONFIG = "coord"', &
+      'TS_CONFIG = "linear"', 'T_TOP = 20.0', 'T_RANGE = 10.0', 'S_TOP = 35.0', 'S_RANGE = 2.0', &
+      'VELOCITY_CONFIG = "zero"', 'REGRID_ACCELERATE_INIT = True', 'REGRID_ACCELERATE_ITERATIONS = 2', 'DT = 100.0'])
+  call ALE_init(fx%PF, fx%G, fx%GV, fx%US, fx%G%max_depth, ALE_CSp)
+  call run_init(fx, st, ALE_CSp)
+  call check_h_profile(error, fx, st, dz_ale, "thicknesses of the z* coordinate")
+  call check_ts_profile(error, fx, st, [19., 17., 15., 13., 11.], [34.8, 34.4, 34.0, 33.6, 33.2], &
+                        "profile that is not changed by regridding z*")
+  call end_init(st)
+  call ALE_end(ALE_CSp)
+  call test_fixture_end(fx)
+end subroutine test_ale_coord
+
+!> An initial surface height above the resting surface dilates the column, so that the total thickness is the depth
+!! plus the height (1010 m for 10 m, with every layer 202 m), and a height below it removes the top of the column
+!! (the top layer becomes 50 m thick at a height of -150 m, so that the total is 850 m).
+subroutine test_depress_surface(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type) :: fx ! The test fixture
+  type(init_state) :: st ! The state
+  type(ALE_CS), pointer :: ALE_CSp => NULL() ! No ALE
+  real, allocatable :: a(:,:,:,:) ! The surface height to write [m]
+  integer :: i, j, k
+
+  call start_test(fx, "state_depress", [character(len=100) :: 'THICKNESS_CONFIG = "uniform"', &
+      'TS_CONFIG = "linear"', 'T_TOP = 20.0', 'T_RANGE = 10.0', 'S_TOP = 35.0', 'S_RANGE = 2.0', &
+      'VELOCITY_CONFIG = "zero"', 'DEPRESS_INITIAL_SURFACE = True', 'SURFACE_HEIGHT_IC_FILE = "state_ssh.nc"'])
+  allocate(a(fx%G%isd:fx%G%ied, fx%G%jsd:fx%G%jed, 1, 1), source=0.0)
+  do j=fx%G%jsd,fx%G%jed ; do i=fx%G%isd,fx%G%ied
+    if (modulo(i - fx%G%isc, 4) == 0) a(i,j,1,1) = 10.0
+    if (modulo(i - fx%G%isc, 4) == 1) a(i,j,1,1) = -150.0
+  enddo ; enddo
+  call write_grid_file(fx, "state_ssh.nc", [character(len=8) :: "SSH"], 'h', '1', a)
+  call run_init(fx, st, ALE_CSp)
+  do k=1,fx%GV%ke ; do j=fx%G%jsc,fx%G%jec ; do i=fx%G%isc,fx%G%iec
+    select case (i - fx%G%isc)
+      case (0) ; call check_real(error, st%h(i,j,k) * fx%GV%H_to_m, 202.0, thr=1.0e-9, rel=.true., &
+                                 more="a column below a raised surface is dilated")
+      case (1) ; call check_real(error, st%h(i,j,k) * fx%GV%H_to_m, merge(50.0, 200.0, k == 1), thr=1.0e-9, &
+                                 rel=.true., more="a column below a lowered surface loses its top")
+      case default ; call check_real(error, st%h(i,j,k) * fx%GV%H_to_m, 200.0, thr=1.0e-9, rel=.true., &
+                                     more="a column at the resting surface is unchanged")
+    end select
+  enddo ; enddo ; enddo
+  call end_init(st)
+  call test_fixture_end(fx)
+end subroutine test_depress_surface
+
+!> The weight of the surface load of ice is held by the column that is removed from its top.  With the linear
+!! profile, the densities of the top two layers are rho1 = 1000 - 0.2 * 19 + 0.8 * 34.8 and
+!! rho2 = 1000 - 0.2 * 17 + 0.8 * 34.4 kg m-3.  A load that is g (200 rho1 + 50 rho2) removes the whole first
+!! layer, except for the minimum thickness of 1 mm that is kept, and 50 m of the second layer, so that the water
+!! that is left is 750 m thick: 1 mm in the top layer and 149.999 m in the second.  A column with no load is not
+!! changed.
+subroutine test_trim_for_ice(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type) :: fx ! The test fixture
+  type(init_state) :: st ! The state
+  type(ALE_CS), pointer :: ALE_CSp => NULL() ! No ALE
+
+  call start_test(fx, "state_trim", [character(len=100) :: 'THICKNESS_CONFIG = "uniform"', &
+      'TS_CONFIG = "linear"', 'T_TOP = 20.0', 'T_RANGE = 10.0', 'S_TOP = 35.0', 'S_RANGE = 2.0', &
+      'VELOCITY_CONFIG = "zero"', 'TRIM_IC_FOR_P_SURF = True', 'SURFACE_PRESSURE_FILE = "state_p.nc"', &
+      'SURFACE_PRESSURE_VAR = "p"'])
+  call write_pressure_file(fx, "state_p.nc")
+  call run_init(fx, st, ALE_CSp)
+  call check_trimmed(error, fx, st, .false.)
+  call end_init(st)
+  call test_fixture_end(fx)
+end subroutine test_trim_for_ice
+
+!> Write the surface pressure of ice to a file.  The column at the western edge of the domain has the load
+!! that is g (200 rho1 + 50 rho2) [Pa] and the other columns have none.
+subroutine write_pressure_file(fx, filename)
+  type(test_fixture_type), intent(in) :: fx !< The test fixture
+  character(len=*),        intent(in) :: filename !< The name of the file to write
+  ! Local variables
+  real, allocatable :: a(:,:,:,:) ! The pressure to write [Pa]
+  real :: g_mks ! The gravitational acceleration [m s-2]
+  real :: rho1, rho2 ! The densities of the top two layers [kg m-3]
+  integer :: i, j
+
+  g_mks = fx%GV%g_Earth * (fx%US%L_to_m**2 * (fx%US%m_to_Z * fx%US%s_to_T**2))
+  rho1 = 1000.0 - 0.2*19.0 + 0.8*34.8
+  rho2 = 1000.0 - 0.2*17.0 + 0.8*34.4
+  allocate(a(fx%G%isd:fx%G%ied, fx%G%jsd:fx%G%jed, 1, 1), source=0.0)
+  do j=fx%G%jsd,fx%G%jed ; do i=fx%G%isd,fx%G%ied
+    if (modulo(i - fx%G%isc, 4) == 0) a(i,j,1,1) = g_mks * (200.0*rho1 + 50.0*rho2)
+  enddo ; enddo
+  call write_grid_file(fx, filename, [character(len=8) :: "p"], 'h', '1', a)
+end subroutine write_pressure_file
+
+!> Check the thicknesses of the columns that are trimmed for the load, and the temperatures that are kept, with a
+!! looser tolerance for the thicknesses if the density within the layers is reconstructed
+subroutine check_trimmed(error, fx, st, remapped)
+  type(error_type), allocatable, intent(inout) :: error !< All failures, if any
+  type(test_fixture_type), intent(in) :: fx !< The test fixture
+  type(init_state),        intent(in) :: st !< The initialized state
+  logical,                 intent(in) :: remapped !< If true, the temperatures of the top layers are remapped
+  ! Local variables
+  real :: expect(5) ! The expected thicknesses of the layers [m]
+  integer :: i, j, k
+
+  do j=fx%G%jsc,fx%G%jec ; do i=fx%G%isc,fx%G%iec
+    expect(:) = 200.0
+    if (i == fx%G%isc) expect(:) = [0.001, 149.999, 200., 200., 200.]
+    do k=1,5
+      call check_real(error, st%h(i,j,k) * fx%GV%H_to_m, expect(k), thr=merge(1.0e-4, 1.0e-6, remapped), rel=.true., &
+                      more="thicknesses of a column that is trimmed for a surface load")
+    enddo
+    do k=4,5
+      call check_real(error, st%tv%T(i,j,k) * fx%US%C_to_degC, 19.0 - 2.0*real(k-1), thr=1.0e-9, rel=.true., &
+                      more="temperatures of the layers below the trimmed part are unchanged")
+    enddo
+    if (.not.remapped .or. (i /= fx%G%isc)) then
+      do k=1,3
+        call check_real(error, st%tv%T(i,j,k) * fx%US%C_to_degC, 19.0 - 2.0*real(k-1), thr=1.0e-9, rel=.true., &
+                        more="temperatures are unchanged where they are not remapped")
+      enddo
+    endif
+  enddo ; enddo
+end subroutine check_trimmed
+
+!> Trimming with the edge values of the ALE reconstructions and with the temperature and salinity remapped
+!! gives nearly the same thicknesses, to within 1e-4 of their values.  They differ only because the density that
+!! holds the load varies linearly within the top layers, according to the reconstruction, rather than being uniform
+!! in each layer, which moves the base of the removed column by a fraction of a millimetre.
+subroutine test_trim_for_ice_ale(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type) :: fx ! The test fixture
+  type(init_state) :: st ! The state
+  type(ALE_CS), pointer :: ALE_CSp => NULL() ! The ALE control structure
+
+  call start_test(fx, "state_trim_ale", [character(len=100) :: ale_lines(1), ale_lines(2), ale_lines(3), &
+      'THICKNESS_CONFIG = "uniform"', &
+      'TS_CONFIG = "linear"', 'T_TOP = 20.0', 'T_RANGE = 10.0', 'S_TOP = 35.0', 'S_RANGE = 2.0', &
+      'VELOCITY_CONFIG = "zero"', 'TRIM_IC_FOR_P_SURF = True', 'SURFACE_PRESSURE_FILE = "state_p.nc"', &
+      'SURFACE_PRESSURE_VAR = "p"', 'TRIMMING_USES_REMAPPING = True'])
+  call write_pressure_file(fx, "state_p.nc")
+  call ALE_init(fx%PF, fx%G, fx%GV, fx%US, fx%G%max_depth, ALE_CSp)
+  call run_init(fx, st, ALE_CSp)
+  call check_trimmed(error, fx, st, .true.)
+  call end_init(st)
+  call ALE_end(ALE_CSp)
+  call test_fixture_end(fx)
+end subroutine test_trim_for_ice_ale
+
+!> An ice shelf with the mass per unit area of the top 100 m of water (100 rho1) displaces the top layer of 200 m
+!! down to 100 m below the surface of the resting ocean, so that the thicknesses are 100, 200, 200, 200 and 200 m,
+!! and a column with no shelf is unchanged.
+subroutine test_shelf_displacement(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type) :: fx ! The test fixture
+  type(init_state) :: st ! The state
+  type(ALE_CS), pointer :: ALE_CSp => NULL() ! No ALE
+  real, allocatable :: frac(:,:), mass(:,:) ! The shelf fraction [nondim] and mass [R Z ~> kg m-2]
+  real :: rho1 ! The density of the top layer [kg m-3]
+  integer :: i, j, k
+
+  call start_test(fx, "state_shelf", [character(len=100) :: 'THICKNESS_CONFIG = "uniform"', &
+      'TS_CONFIG = "linear"', 'T_TOP = 20.0', 'T_RANGE = 10.0', 'S_TOP = 35.0', 'S_RANGE = 2.0', &
+      'VELOCITY_CONFIG = "zero"'])
+  rho1 = 1000.0 - 0.2*19.0 + 0.8*34.8
+  allocate(frac(fx%G%isd:fx%G%ied, fx%G%jsd:fx%G%jed), source=0.0)
+  allocate(mass(fx%G%isd:fx%G%ied, fx%G%jsd:fx%G%jed), source=0.0)
+  do j=fx%G%jsd,fx%G%jed ; do i=fx%G%isd,fx%G%ied
+    if (modulo(i - fx%G%isc, 4) == 0) then
+      frac(i,j) = 1.0
+      mass(i,j) = (100.0 * rho1) * (fx%US%kg_m3_to_R * fx%US%m_to_Z)
+    endif
+  enddo ; enddo
+  call run_init(fx, st, ALE_CSp, frac_shelf_h=frac, mass_shelf=mass)
+  do k=1,fx%GV%ke ; do j=fx%G%jsc,fx%G%jec ; do i=fx%G%isc,fx%G%iec
+    call check_real(error, st%h(i,j,k) * fx%GV%H_to_m, merge(100.0, 200.0, (k == 1) .and. (i == fx%G%isc)), &
+                    thr=1.0e-4, rel=.true., more="the top of a column below an ice shelf is displaced")
+  enddo ; enddo ; enddo
+  call end_init(st)
+  call test_fixture_end(fx)
+end subroutine test_shelf_displacement
+
+!> The circular velocity comes from a streamfunction at the corners of the cells, so that the flow has no divergence
+!! in any cell: the net flux of mass through the sides of a cell is zero.  At the corner of the cell in the middle of
+!! the domain, x = 0, the nondimensional distances from the center of the domain of the corners of the first row are
+!! r = 1 and 1/3 and the streamfunction is A (1 - cos(pi r)) / 2 with A = U L / pi for the amplitude U = 0.5 m s-1
+!! and the length of the domain L = 400 km, which gives psi = A and A / 4.  The velocity across the first row of
+!! cells there is then (A / 4 - A) / dy = -(3/4) (4 U / pi) = -3 U / pi.  The divergence is only checked in the
+!! middle row of cells, because the grid metric dx_Cv of the fixture is zero on the closed walls in y, where the
+!! circular velocity is then not finite.
+subroutine test_circular_velocity(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type) :: fx ! The test fixture
+  type(init_state) :: st ! The state
+  type(ALE_CS), pointer :: ALE_CSp => NULL() ! No ALE
+  real, parameter :: pi = 3.14159265358979323846 !< The ratio of the circumference of a circle to its diameter [nondim]
+  real :: div ! The net flux out of a cell [m3 s-1] per layer thickness
+  integer :: i, j, k
+
+  call start_test(fx, "state_circular", [character(len=100) :: 'THICKNESS_CONFIG = "uniform"', &
+      'TS_CONFIG = "linear"', 'T_TOP = 20.0', 'T_RANGE = 10.0', 'S_TOP = 35.0', 'S_RANGE = 2.0', &
+      'VELOCITY_CONFIG = "circular"', 'CIRCULAR_MAX_U = 0.5'])
+  call run_init(fx, st, ALE_CSp)
+  associate(G => fx%G)
+    k = 1
+    j = G%jsc + 1  ! The only row of cells that is not next to a wall, where the metric dx_Cv of the fixture is zero
+    do i=G%isc,G%iec
+      div = (st%u(i,j,k) * G%dy_Cu(i,j) - st%u(i-1,j,k) * G%dy_Cu(i-1,j) &
+           + st%v(i,j,k) * G%dx_Cv(i,j) - st%v(i,j-1,k) * G%dx_Cv(i,j-1)) * (fx%US%L_T_to_m_s * fx%US%L_to_m)
+      call check_real(error, div, 0.0, thr=1.0e-6, more="the circular flow has no divergence")
+    enddo
+    call check_real(error, st%u(G%isc+1, G%jsc, 1) * fx%US%L_T_to_m_s, -3.0 * 0.5 / pi, thr=1.0e-9, rel=.true., &
+                    more="the velocity across the first row of cells at the center of the domain")
+  end associate
+  call end_init(st)
+  call test_fixture_end(fx)
+end subroutine test_circular_velocity
+
+!> Write a file of temperature and salinity on levels that are 100 m thick, with the centers at 50 m, 150 m,
+!! and so on.  The temperature is T = 20 - 0.01 z degC and the salinity is S = 30 + 0.005 z ppt, with z the depth of
+!! the center of the level, in m, so that the density of the linear equation of state is 1020 + 0.006 z kg m-3.
+subroutine write_z_file(fx, filename, on_grid)
+  type(test_fixture_type), intent(in) :: fx !< The test fixture
+  character(len=*),        intent(in) :: filename !< The name of the file to write
+  logical,                 intent(in) :: on_grid !< If true, the horizontal grid is that of the model
+  ! Local variables
+  real :: lon(6), lat(9) ! The longitudes and latitudes of the data [degrees_E] and [degrees_N]
+  real :: z(10) ! The depths of the levels [m]
+  real, allocatable :: data(:,:,:,:) ! The data in the file [degC] and [ppt]
+  integer :: i, j, k
+
+  z = [(100.0*real(k) - 50.0, k=1,10)]
+  if (on_grid) then
+    lon(1:4) = [5., 15., 25., 35.] ; lat(1:3) = [15., 25., 35.]
+    allocate(data(4, 3, 10, 2))
+    do k=1,10 ; do j=1,3 ; do i=1,4
+      data(i,j,k,1) = 20.0 - 0.01*z(k) ; data(i,j,k,2) = 30.0 + 0.005*z(k)
+    enddo ; enddo ; enddo
+    call write_lonlatz_file(filename, lon(1:4), lat(1:3), z, [character(len=8) :: "temp", "salt"], data, missing)
+  else
+    lon = [(10.0*real(i-1) - 2.0, i=1,6)]
+    lat = [(10.0*real(j-1) - 2.0, j=1,9)]
+    allocate(data(6, 9, 10, 2))
+    do k=1,10 ; do j=1,9 ; do i=1,6
+      data(i,j,k,1) = 20.0 - 0.01*z(k) ; data(i,j,k,2) = 30.0 + 0.005*z(k)
+    enddo ; enddo ; enddo
+    call write_lonlatz_file(filename, lon, lat, z, [character(len=8) :: "temp", "salt"], data, missing)
+  endif
+end subroutine write_z_file
+
+!> Check that the layers of the model are 200 m thick and that T and S are the averages of the two levels of
+!! the file that fill each layer, which are those of a profile that is linear in depth at the center of the layer:
+!! T = 20 - 0.01 (200 k - 100) degC and S = 30 + 0.005 (200 k - 100) ppt.
+subroutine check_z_state(error, fx, st, more)
+  type(error_type), allocatable, intent(inout) :: error !< All failures, if any
+  type(test_fixture_type), intent(in) :: fx !< The test fixture
+  type(init_state),        intent(in) :: st !< The initialized state
+  character(len=*),        intent(in) :: more !< A label for the check
+  ! Local variables
+  integer :: k
+
+  call check_h_profile(error, fx, st, [200., 200., 200., 200., 200.], "thicknesses, "//more)
+  call check_ts_profile(error, fx, st, [(20.0 - 0.01*(200.0*real(k) - 100.0), k=1,5)], &
+                        [(30.0 + 0.005*(200.0*real(k) - 100.0), k=1,5)], more)
+end subroutine check_z_state
+
+!> The temperature and salinity of a file in depth space are remapped to a z* grid with layers of 200 m
+subroutine test_zfile_ale(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type) :: fx ! The test fixture
+  type(init_state) :: st ! The state
+  type(ALE_CS), pointer :: ALE_CSp => NULL() ! No ALE
+
+  call start_test(fx, "state_zfile_ale", [character(len=100) :: zale_lines(1), zale_lines(2), zale_lines(3), &
+      'INIT_LAYERS_FROM_Z_FILE = True', 'TEMP_SALT_Z_INIT_FILE = "state_z.nc"', 'Z_INIT_FILE_PTEMP_VAR = "temp"', &
+      'Z_INIT_FILE_SALT_VAR = "salt"', 'Z_INIT_ALE_REMAPPING = True', 'Z_INIT_REMAPPING_SCHEME = "PLM"', &
+      'VELOCITY_CONFIG = "zero"'])
+  call write_z_file(fx, "state_z.nc", .false.)
+  call run_init(fx, st, ALE_CSp)
+  call check_z_state(error, fx, st, "remapped from a depth-space file")
+  call end_init(st)
+  call test_fixture_end(fx)
+end subroutine test_zfile_ale
+
+!> The same remapping with the general algorithm, which builds the new grid from the thicknesses of the file
+subroutine test_zfile_general(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type) :: fx ! The test fixture
+  type(init_state) :: st ! The state
+  type(ALE_CS), pointer :: ALE_CSp => NULL() ! No ALE
+
+  call start_test(fx, "state_zfile_general", [character(len=100) :: zale_lines(1), zale_lines(2), zale_lines(3), &
+      'INIT_LAYERS_FROM_Z_FILE = True', 'TEMP_SALT_Z_INIT_FILE = "state_z.nc"', 'Z_INIT_FILE_PTEMP_VAR = "temp"', &
+      'Z_INIT_FILE_SALT_VAR = "salt"', 'Z_INIT_ALE_REMAPPING = True', 'Z_INIT_REMAP_GENERAL = True', &
+      'Z_INIT_REMAPPING_SCHEME = "PCM"', 'VELOCITY_CONFIG = "zero"'])
+  call write_z_file(fx, "state_z.nc", .false.)
+  call run_init(fx, st, ALE_CSp)
+  call check_z_state(error, fx, st, "remapped by the general algorithm")
+  call end_init(st)
+  call test_fixture_end(fx)
+end subroutine test_zfile_general
+
+!> The layers are found from the target densities of the layers.  With densities of 1020 + 0.006 z in the file, and
+!! the target densities of the layers, 1020.6 + 1.2 (k - 1), the interfaces are at the depths where the density
+!! has the values that are half way between the target densities, 1021.2 + 1.2 (k - 1), which are z = 200, 400, 600
+!! and 800 m, and the top and the bottom of the column, so that the layers are 200 m thick.  Then the temperature
+!! is adjusted so that the density of every layer is its target, with the salinity of the file.
+subroutine test_zfile_isopycnal(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type) :: fx ! The test fixture
+  type(init_state) :: st ! The state
+  type(ALE_CS), pointer :: ALE_CSp => NULL() ! No ALE
+  real :: Rlay_save(5) ! The layer densities of the vertical grid that the test replaces [R ~> kg m-3]
+  real :: rho ! The density of a layer [R ~> kg m-3]
+  integer :: i, j, k
+
+  call start_test(fx, "state_zfile_iso", [character(len=100) :: &
+      'INIT_LAYERS_FROM_Z_FILE = True', 'TEMP_SALT_Z_INIT_FILE = "state_z.nc"', 'Z_INIT_FILE_PTEMP_VAR = "temp"', &
+      'Z_INIT_FILE_SALT_VAR = "salt"', 'FIT_TO_TARGET_DENSITY_IC = True', 'VELOCITY_CONFIG = "zero"'])
+  call write_z_file(fx, "state_z.nc", .false.)
+  Rlay_save(:) = fx%GV%Rlay(:)
+  do k=1,5 ; fx%GV%Rlay(k) = fx%US%kg_m3_to_R * (1020.6 + 1.2*real(k-1)) ; enddo
+  call run_init(fx, st, ALE_CSp)
+  call check_h_profile(error, fx, st, [200., 200., 200., 200., 200.], "layers of target density")
+  do k=1,5 ; do j=fx%G%jsc,fx%G%jec ; do i=fx%G%isc,fx%G%iec
+    call calculate_density(st%tv%T(i,j,k), st%tv%S(i,j,k), 0.0, rho, st%EOS)
+    call check_real(error, rho * fx%US%R_to_kg_m3, 1020.6 + 1.2*real(k-1), thr=1.0e-9, rel=.true., &
+                    more="the density of a layer is its target")
+    call check_real(error, st%tv%S(i,j,k) * fx%US%S_to_ppt, 30.0 + 0.005*(200.0*real(k) - 100.0), thr=1.0e-9, &
+                    rel=.true., more="the salinity of a layer is the mean of the file")
+  enddo ; enddo ; enddo
+  fx%GV%Rlay(:) = Rlay_save(:)
+  call end_init(st)
+  call test_fixture_end(fx)
+end subroutine test_zfile_isopycnal
+
+!> A file on the horizontal grid of the model, which is read as it is, and remapped to the z* grid
+subroutine test_zfile_ongrid(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type) :: fx ! The test fixture
+  type(init_state) :: st ! The state
+  type(ALE_CS), pointer :: ALE_CSp => NULL() ! No ALE
+
+  call start_test(fx, "state_zfile_ongrid", [character(len=100) :: zale_lines(1), zale_lines(2), zale_lines(3), &
+      'INIT_LAYERS_FROM_Z_FILE = True', 'TEMP_SALT_Z_INIT_FILE = "state_zg.nc"', 'Z_INIT_FILE_PTEMP_VAR = "temp"', &
+      'Z_INIT_FILE_SALT_VAR = "salt"', 'Z_INIT_ALE_REMAPPING = True', 'TEMP_SALT_INIT_VERTICAL_REMAP_ONLY = True', &
+      'VELOCITY_CONFIG = "zero"'])
+  call write_z_file(fx, "state_zg.nc", .true.)
+  call run_init(fx, st, ALE_CSp)
+  call check_z_state(error, fx, st, "from a file on the model grid")
+  call end_init(st)
+  call test_fixture_end(fx)
+end subroutine test_zfile_ongrid
+
+!> Write the damping rate of the sponges, 1e-5 s-1 in the second column from the west and zero elsewhere, and the
+!! state to which the sponges damp: interface heights (positive up, 200 m apart), temperature, and salinity.
+subroutine write_sponge_files(fx, damp_file, state_file)
+  type(test_fixture_type), intent(in) :: fx !< The test fixture
+  character(len=*),        intent(in) :: damp_file !< The name of the file of damping rates
+  character(len=*),        intent(in) :: state_file !< The name of the file of the state to damp toward
+  ! Local variables
+  real, allocatable :: a(:,:,:,:) ! The fields to write [various]
+  integer :: i, j, k
+
+  associate(G => fx%G, GV => fx%GV)
+    allocate(a(G%isd:G%ied, G%jsd:G%jed, GV%ke+1, 3), source=0.0)
+    do j=G%jsd,G%jed ; do i=G%isd,G%ied
+      if (modulo(i - G%isc, 4) == 1) a(i,j,1,1) = 1.0e-5
+    enddo ; enddo
+    call write_grid_file(fx, damp_file, [character(len=8) :: "Idamp"], 'h', '1', a(:,:,:,1:1))
+    do k=1,GV%ke+1 ; do j=G%jsd,G%jed ; do i=G%isd,G%ied
+      a(i,j,k,1) = -200.0*real(k-1)
+    enddo ; enddo ; enddo
+    do k=1,GV%ke ; do j=G%jsd,G%jed ; do i=G%isd,G%ied
+      a(i,j,k,2) = file_ts(i, j, k, G, 5.0) ; a(i,j,k,3) = file_ts(i, j, k, G, 30.0)
+    enddo ; enddo ; enddo
+    call write_grid_file(fx, state_file, [character(len=8) :: "ETA", "PTEMP", "SALT"], 'h', "iLL", a)
+  end associate
+end subroutine write_sponge_files
+
+!> The layered sponge applies in the columns where the damping rate is positive, which are those of the second
+!! column from the west, with the interface heights and the temperature and salinity of the file as its targets.
+subroutine test_sponge_layered(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type) :: fx ! The test fixture
+  type(init_state) :: st ! The state
+  type(ALE_CS), pointer :: ALE_CSp => NULL() ! No ALE
+  type(sponge_CS), pointer :: sponge_CSp => NULL() ! The layered sponge
+  integer :: c, k
+
+  call start_test(fx, "state_sponge", [character(len=100) :: 'THICKNESS_CONFIG = "uniform"', &
+      'TS_CONFIG = "linear"', 'T_TOP = 20.0', 'T_RANGE = 10.0', 'S_TOP = 35.0', 'S_RANGE = 2.0', &
+      'VELOCITY_CONFIG = "zero"', 'SPONGE = True', 'SPONGE_CONFIG = "file"', &
+      'SPONGE_DAMPING_FILE = "state_damp.nc"', 'SPONGE_STATE_FILE = "state_sponge.nc"'])
+  call write_sponge_files(fx, "state_damp.nc", "state_sponge.nc")
+  call run_init(fx, st, ALE_CSp, sponge_CSp=sponge_CSp)
+  call check(error, associated(sponge_CSp), more="the sponge is set up")
+  if (associated(sponge_CSp)) then
+    call check(error, sponge_CSp%num_col, 3, more="the sponge has one column for each row of the second column")
+    call check(error, sponge_CSp%fldno, 2, more="temperature and salinity are damped")
+    do c=1,min(sponge_CSp%num_col, 3)
+      call check(error, sponge_CSp%col_i(c), fx%G%isc + 1, more="the sponge is in the second column")
+      call check_real(error, sponge_CSp%Iresttime_col(c) * fx%US%s_to_T, 1.0e-5, thr=1.0e-12, rel=.true., &
+                      more="the damping rate is converted from the file")
+      do k=1,6
+        call check_real(error, sponge_CSp%Ref_eta(k,c) * fx%US%Z_to_m, -200.0*real(k-1), thr=1.0e-9, &
+                        more="the target interface heights are those of the file and the topography")
+      enddo
+      do k=1,5
+        call check_real(error, sponge_CSp%Ref_val(1)%p(k,c) * fx%US%C_to_degC, &
+                        file_ts(sponge_CSp%col_i(c), sponge_CSp%col_j(c), k, fx%G, 5.0), thr=1.0e-9, rel=.true., &
+                        more="the target temperature is that of the file")
+        call check_real(error, sponge_CSp%Ref_val(2)%p(k,c) * fx%US%S_to_ppt, &
+                        file_ts(sponge_CSp%col_i(c), sponge_CSp%col_j(c), k, fx%G, 30.0), thr=1.0e-9, rel=.true., &
+                        more="the target salinity is that of the file")
+      enddo
+    enddo
+  endif
+  call end_init(st)
+  call test_fixture_end(fx)
+end subroutine test_sponge_layered
+
+!> The ALE sponge with velocities uses the thicknesses of the interfaces in the file, 200 m for each of the 5
+!! layers of the data, the columns where the damping rate is positive, and the u and v points with the
+!! average of the damping rate of the neighboring cells, for which the sponge is half as strong at the flanks.
+subroutine test_sponge_ale(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type) :: fx ! The test fixture
+  type(init_state) :: st ! The state
+  type(ALE_CS), pointer :: ALE_CSp => NULL() ! No ALE
+  type(ALE_sponge_CS), pointer :: ALE_sponge_CSp => NULL() ! The ALE sponge
+  real, allocatable :: data_h(:,:,:) ! The thicknesses of the data layers [Z ~> m]
+  logical, allocatable :: mask(:,:) ! True where the sponge applies
+  real, allocatable :: au(:,:,:), av(:,:,:) ! Velocities to write [m s-1]
+  integer :: c, k
+
+  call start_test(fx, "state_sponge_ale", [character(len=100) :: 'THICKNESS_CONFIG = "uniform"', &
+      'TS_CONFIG = "linear"', 'T_TOP = 20.0', 'T_RANGE = 10.0', 'S_TOP = 35.0', 'S_RANGE = 2.0', &
+      'VELOCITY_CONFIG = "zero"', 'SPONGE = True', 'SPONGE_CONFIG = "file"', 'USE_REGRIDDING = True', &
+      'SPONGE_DAMPING_FILE = "state_damp.nc"', 'SPONGE_STATE_FILE = "state_sponge.nc"', 'SPONGE_UV = True', &
+      'SPONGE_UV_STATE_FILE = "state_sponge_uv.nc"', 'SPONGE_U_VAR = "u"', 'SPONGE_V_VAR = "v"'])
+  call write_sponge_files(fx, "state_damp.nc", "state_sponge.nc")
+  associate(G => fx%G, GV => fx%GV)
+    allocate(au(G%IsdB:G%IedB, G%jsd:G%jed, GV%ke), av(G%isd:G%ied, G%JsdB:G%JedB, GV%ke))
+    do k=1,GV%ke
+      au(:,:,k) = real(k) ; av(:,:,k) = -real(k)
+    enddo
+    call write_uv_file(fx, "state_sponge_uv.nc", au, av)
+  end associate
+  call run_init(fx, st, ALE_CSp, ALE_sponge_CSp=ALE_sponge_CSp)
+  call check(error, associated(ALE_sponge_CSp), more="the ALE sponge is set up")
+  if (associated(ALE_sponge_CSp)) then
+    call check(error, get_ALE_sponge_nz_data(ALE_sponge_CSp), 5, more="the data have 5 layers")
+    call check(error, ALE_sponge_CSp%num_col, 3, more="the sponge has one column for each row of the second column")
+    call check(error, ALE_sponge_CSp%fldno, 2, more="temperature and salinity are damped")
+    call check(error, ALE_sponge_CSp%num_col_u, 6, more="the u points on both sides of the damped column")
+    allocate(mask(fx%G%isd:fx%G%ied, fx%G%jsd:fx%G%jed))
+    call get_ALE_sponge_thicknesses(fx%G, fx%GV, data_h, mask, ALE_sponge_CSp, data_h_in_Z=.true.)
+    call check(error, count(mask(fx%G%isc:fx%G%iec, fx%G%jsc:fx%G%jec)), 3, more="the mask of the sponge")
+    do c=1,min(ALE_sponge_CSp%num_col, 3)
+      call check(error, ALE_sponge_CSp%col_i(c), fx%G%isc + 1, more="the sponge is in the second column")
+      do k=1,5
+        call check_real(error, data_h(ALE_sponge_CSp%col_i(c), ALE_sponge_CSp%col_j(c), k) * fx%US%Z_to_m, 200.0, &
+                        thr=1.0e-9, rel=.true., more="the thicknesses of the data layers")
+        call check_real(error, ALE_sponge_CSp%Ref_val(1)%p(k,c) * fx%US%C_to_degC, &
+                        file_ts(ALE_sponge_CSp%col_i(c), ALE_sponge_CSp%col_j(c), k, fx%G, 5.0), thr=1.0e-9, &
+                        rel=.true., more="the target temperature is that of the file")
+      enddo
+    enddo
+    do c=1,min(ALE_sponge_CSp%num_col_u, 6)
+      call check_real(error, ALE_sponge_CSp%Iresttime_col_u(c) * fx%US%s_to_T, 0.5e-5, thr=1.0e-12, rel=.true., &
+                      more="the damping rate at u points is the average of its neighbors")
+      do k=1,5
+        call check_real(error, ALE_sponge_CSp%Ref_val_u%p(k,c) * fx%US%L_T_to_m_s, real(k), thr=1.0e-9, rel=.true., &
+                        more="the target zonal velocity is that of the file")
+      enddo
+    enddo
+    do c=1,ALE_sponge_CSp%num_col_v
+      call check_real(error, ALE_sponge_CSp%Ref_val_v%p(1,c) * fx%US%L_T_to_m_s, -1.0, thr=1.0e-9, rel=.true., &
+                      more="the target meridional velocity is that of the file")
+    enddo
+  endif
+  call end_init(st)
+  call test_fixture_end(fx)
+end subroutine test_sponge_ale
+
+!> The OBC_USER_CONFIG settings Kelvin, shelfwave and tidal_bay make the open boundary data depend on time, and "none"
+!! and a null pointer to the boundary conditions leave them as they are.
+subroutine test_user_OBCs(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type) :: fx ! The test fixture
+  type(init_state) :: st ! The state
+  type(ocean_OBC_type), pointer :: OBC => NULL() ! The open boundary conditions
+  type(tracer_registry_type), pointer :: Reg => NULL() ! The tracer registry, which is not used
+  character(len=12) :: config(4) ! The configurations of the user boundary conditions
+  integer :: n
+
+  config = [character(len=12) :: "none", "Kelvin", "shelfwave", "tidal_bay"]
+  do n=1,4
+    call start_test(fx, "state_user_OBC", [character(len=100) :: 'OBC_USER_CONFIG = "'//trim(config(n))//'"'])
+    allocate(st%tv%T(fx%G%isd:fx%G%ied, fx%G%jsd:fx%G%jed, fx%GV%ke), source=0.0)
+    allocate(OBC)
+    call initialize_user_OBCs(st%tv, OBC, fx%G, fx%GV, fx%US, fx%PF, Reg)
+    call check(error, OBC%update_OBC, n > 1, more="the data of "//trim(config(n))//" boundaries depend on time")
+    deallocate(OBC, st%tv%T)
+    nullify(OBC)
+    call initialize_user_OBCs(st%tv, OBC, fx%G, fx%GV, fx%US, fx%PF, Reg)
+    call check(error, associated(OBC), .false., more="there are no boundary conditions to set")
+    call test_fixture_end(fx)
+  enddo
+end subroutine test_user_OBCs
+
+end module MOM_state_initialization_tests
