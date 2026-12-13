@@ -39,6 +39,7 @@ implicit none ; private
 
 public :: collect_tests
 public :: bml_case, set_up_case, tear_down_case, reset_case, set_ustar, set_heating, base_lines, dt_s, Rho0_mks, mstar
+public :: run_bml, check_result, count_inversions, set_water, g_mks, sal_of_rho, col_rho0
 
 real, parameter :: dt_s = 1800.0     !< The time step used for the tests [s]
 real, parameter :: Cp_mks = 3992.0   !< The heat capacity used for the tests [J kg-1 degC-1]
