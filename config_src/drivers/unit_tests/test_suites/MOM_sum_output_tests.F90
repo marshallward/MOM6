@@ -26,7 +26,7 @@ use testdrive, only : error_type, new_unittest, unittest_type
 
 implicit none ; private
 
-public :: collect_tests
+public :: collect_tests, f_h, f_u, f_v, f_T, f_S, f_g, chk, check_var_n, Cp_m, dt_m, Rho0_m
 
 real, parameter :: Cp_m = 3992.0    !< The heat capacity of sea water used by the tests [J kg-1 degC-1]
 real, parameter :: dt_m = 600.0     !< The time step that is given to the module for the CFL numbers [s]
