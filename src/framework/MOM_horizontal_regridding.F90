@@ -29,6 +29,9 @@ implicit none ; private
 #include <MOM_memory.h>
 
 public :: horiz_interp_and_extrap_tracer, myStats, homogenize_field
+#ifdef MOM6_UNIT_TEST
+public :: fill_miss_2d
+#endif
 
 !> Extrapolate and interpolate data
 interface horiz_interp_and_extrap_tracer
