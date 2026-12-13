@@ -15,13 +15,16 @@ implicit none
 ! there so that they are written.
 call set_remap_requests(remap=.true., dsamp=.false.)
 call set_test_diagnostics([character(len=60) :: &
+    'ocean_model:areacello', 'ocean_model:areacello_bu', 'ocean_model:volcello', &
     'ocean_model_z:dz_TLc', 'ocean_model_z:dz_TLp', 'ocean_model_z:dz_Ti', 'ocean_model_z:dz_CuL', &
     'ocean_model_z:dz_CvL', 'ocean_model_z:dz_ext', 'ocean_model_z:dz_alt', &
     'ocean_model_z:dz_BL', 'ocean_model_z:dz_Bi', &
     'ocean_model_z:dz_extB', &
     'ocean_model_z:dz_Cui', 'ocean_model_z:dz_Cvi', 'ocean_model_z:dz_extu', &
     'ocean_model_z:dz_extv', 'ocean_model_z:dz_TLp_xyave', 'ocean_model_z:dz_CuL_xyave', 'ocean_model_z:dz_CvL_xyave', &
-    'ocean_model_z:dz_extu_xyave', 'ocean_model_z:dz_extv_xyave', 'ocean_model_sigma:ds_TLp', &
+    'ocean_model_z:dz_extu_xyave', 'ocean_model_z:dz_extv_xyave', &
+    'ocean_model_z:dz_Ti_xyave', 'ocean_model_z:dz_Cui_xyave', 'ocean_model_z:dz_Cvi_xyave', &
+    'ocean_model_z:dz_ext_xyave', 'ocean_model_sigma:ds_TLp', &
     'ocean_model_sigma:ds_Ti', 'ocean_model_sigma:ds_ext'])
 call test_infra_init()
 call set_remap_grid_params([character(len=40) :: 'Z_RESCALE_POWER = 11', 'L_RESCALE_POWER = -7', &

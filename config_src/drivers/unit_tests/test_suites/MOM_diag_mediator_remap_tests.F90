@@ -18,7 +18,10 @@ use MOM_diag_mediator, only : diag_set_state_ptrs, diag_update_remap_grids, diag
 use MOM_diag_mediator, only : register_diag_field, post_data, enable_averaging, disable_averaging
 use MOM_diag_mediator, only : diag_mediator_close_registration, diag_grid_storage, diag_grid_storage_init
 use MOM_diag_mediator, only : diag_grid_storage_end, diag_copy_diag_to_storage, diag_copy_storage_to_diag
-use MOM_diag_mediator, only : diag_save_grids, diag_restore_grids
+use MOM_diag_mediator, only : diag_save_grids, diag_restore_grids, diag_mediator_set_OBC_info
+use MOM_diag_mediator, only : diag_register_area_ids, register_cell_measure, diag_get_volume_cell_measure_dm_id
+use MOM_diag_remap, only : diag_remap_ctrl, diag_remap_do_remap, vertically_interpolate_diag_field
+use MOM_diag_remap, only : vertically_reintegrate_diag_field
 use MOM_domains, only : MOM_domains_init, clone_MOM_domain
 use MOM_dyn_horgrid, only : dyn_horgrid_type, create_dyn_horgrid, destroy_dyn_horgrid
 use MOM_file_parser, only : param_file_type, open_param_file, close_param_file
@@ -38,7 +41,8 @@ use testdrive, only : error_type, new_unittest, unittest_type
 
 implicit none ; private
 
-public :: collect_tests, set_remap_grid_params, set_remap_requests
+public :: collect_tests, set_remap_grid_params, set_remap_requests, set_remap_obc, build_model
+public :: G_r, GV_r, US_r, diag_r, h_r
 
 character(len=200), allocatable :: extra_params(:) !< Parameters for the grid from the driver
 type(ocean_grid_type),   target, save :: G_r  !< The horizontal grid
@@ -50,6 +54,7 @@ type(thermo_var_ptrs), target, save :: tv_r !< An empty thermodynamic state
 logical, save :: built = .false. !< True once the model has been built
 logical, save :: want_remap = .true. !< True if the driver requests the diagnostics on diagnostic coordinates
 logical, save :: want_dsamp = .false. !< True if the driver requests the downsampled diagnostics
+logical, save :: want_obc = .false. !< True if the model has open boundary faces for the diagnostics
 real, parameter :: h_layers(5) = [100.0, 100.0, 200.0, 300.0, 300.0] !< Layer thicknesses of the state [m]
 
 contains
@@ -70,12 +75,20 @@ subroutine set_remap_requests(remap, dsamp)
   want_remap = remap ; want_dsamp = dsamp
 end subroutine set_remap_requests
 
+!> Set whether the diagnostics have open boundary faces, which a driver does before it runs the tests
+subroutine set_remap_obc(obc)
+  logical, intent(in) :: obc !< True if the diagnostics are told about open boundary faces
+
+  want_obc = obc
+end subroutine set_remap_obc
+
 !> Collect the tests of the diagnostic remapping
 subroutine collect_tests(testsuite)
   type(unittest_type), allocatable, intent(out) :: testsuite(:) !< The tests
 
   testsuite = [ &
       new_unittest("diagnostic grids", test_grids), &
+      new_unittest("remapping at velocity points with open boundaries", test_direct), &
       new_unittest("remapped output", test_remap_output) &
       ]
 end subroutine collect_tests
@@ -89,6 +102,7 @@ subroutine build_model()
   type(ocean_OBC_type), pointer :: OBC => NULL() ! No open boundaries
   type(thermo_var_ptrs) :: tv ! An empty thermodynamic state, for setting the layer coordinates
   character(len=200), allocatable :: lines(:) ! The parameter lines
+  integer, allocatable :: obc_u(:,:), obc_v(:,:) ! Open boundary faces at u and v points [nondim]
   integer :: unit, n, k ! A file unit and indices
 
   if (built) return
@@ -130,6 +144,15 @@ subroutine build_model()
   call diag_set_state_ptrs(h_r, tv_r, diag_r)
   call diag_update_remap_grids(diag_r)
   call set_masks_for_axes(G_r, diag_r)
+  if (want_obc) then
+    ! Faces with open boundaries: western and eastern faces at u points and southern and northern at v points,
+    ! which are in each block of 2 by 2 points of the downsampled diagnostics.
+    allocate(obc_u(G_r%IsdB:G_r%IedB, G_r%jsd:G_r%jed), source=0)
+    allocate(obc_v(G_r%isd:G_r%ied, G_r%JsdB:G_r%JedB), source=0)
+    obc_u(G_r%isc+1,G_r%jsc) = -1 ; obc_u(G_r%isc+3,G_r%jsc+2) = 1
+    obc_v(G_r%isc,G_r%jsc+1) = -1 ; obc_v(G_r%isc+2,G_r%jsc+3) = 1
+    call diag_mediator_set_OBC_info(G_r, obc_u, obc_v, diag_r)
+  endif
   call close_param_file(PF, quiet_close=.true.)
   built = .true.
 end subroutine build_model
@@ -141,26 +164,31 @@ subroutine test_grids(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
   type(diag_grid_storage) :: storage ! A copy of the diagnostic grids
   real, allocatable :: h_alt(:,:,:) ! A thinner water column [H ~> m or kg m-2]
+  real, allocatable :: T_alt(:,:,:), S_alt(:,:,:) ! Alternative temperatures [C ~> degC] and salinities [S ~> ppt]
   real :: h_z, h_sigma ! Target layer thicknesses at the first point [H ~> m or kg m-2]
+  real :: zfac ! The conversion of the thicknesses of the diagnostic grids to m [m H-1 or m Z-1]
   integer :: is, js ! The first point
 
   call build_model()
+  ! The grids of a non-Boussinesq model are in height units, and those of the other kinds in thickness units.
+  zfac = GV_r%H_to_m ; if (diag_r%diag_remap_cs(1)%Z_based_coord) zfac = US_r%Z_to_m
   is = G_r%isc ; js = G_r%jsc
   ! The ocean is 1000 m deep and as thick as the thicknesses that were used, so the coordinate layers are the
   ! depth divided equally into 3 for z* and 4 for sigma.
-  call check_real(error, diag_r%diag_remap_cs(1)%h(is,js,1) * GV_r%H_to_m, 1000.0/3.0, more="z* layer", thr=1.0e-9)
-  call check_real(error, diag_r%diag_remap_cs(2)%h(is,js,4) * GV_r%H_to_m, 250.0, more="sigma layer", thr=1.0e-9)
+  call check_real(error, diag_r%diag_remap_cs(1)%h(is,js,1) * zfac, 1000.0/3.0, more="z* layer", thr=1.0e-9)
+  call check_real(error, diag_r%diag_remap_cs(2)%h(is,js,4) * zfac, 250.0, more="sigma layer", thr=1.0e-9)
 
   ! A column of 800 m has thinner z* and sigma layers.
   allocate(h_alt, source=h_r)
   h_alt(:,:,:) = 0.8 * h_r(:,:,:)
+  allocate(T_alt, S_alt, mold=h_r) ; T_alt(:,:,:) = 10.0*US_r%degC_to_C ; S_alt(:,:,:) = 35.0*US_r%ppt_to_S
   call diag_save_grids(diag_r)
-  call diag_update_remap_grids(diag_r, alt_h=h_alt)
+  call diag_update_remap_grids(diag_r, alt_h=h_alt, alt_T=T_alt, alt_S=S_alt)
   h_z = diag_r%diag_remap_cs(1)%h(is,js,1) ; h_sigma = diag_r%diag_remap_cs(2)%h(is,js,1)
-  call check_real(error, h_z * GV_r%H_to_m, 0.8*1000.0/3.0, more="z* layer of a thinner column", thr=1.0e-9)
-  call check_real(error, h_sigma * GV_r%H_to_m, 0.8*250.0, more="sigma layer of a thinner column", thr=1.0e-9)
+  call check_real(error, h_z * zfac, 0.8*1000.0/3.0, more="z* layer of a thinner column", thr=1.0e-9)
+  call check_real(error, h_sigma * zfac, 0.8*250.0, more="sigma layer of a thinner column", thr=1.0e-9)
   call diag_restore_grids(diag_r)
-  call check_real(error, diag_r%diag_remap_cs(1)%h(is,js,1) * GV_r%H_to_m, 1000.0/3.0, &
+  call check_real(error, diag_r%diag_remap_cs(1)%h(is,js,1) * zfac, 1000.0/3.0, &
                   more="z* layer after restoring the saved grids", thr=1.0e-9)
   call check(error, diag_r%diag_grid_overridden, .false., more="the grids are not overridden after restoring them")
 
@@ -169,13 +197,13 @@ subroutine test_grids(error)
   call check(error, storage%num_diag_coords, 3, more="grids stored for each coordinate")
   call diag_copy_diag_to_storage(storage, h_r, diag_r)
   call diag_update_remap_grids(diag_r, alt_h=h_alt)
-  call check_real(error, diag_r%diag_remap_cs(1)%h(is,js,2) * GV_r%H_to_m, 0.8*1000.0/3.0, &
+  call check_real(error, diag_r%diag_remap_cs(1)%h(is,js,2) * zfac, 0.8*1000.0/3.0, &
                   more="z* layer replaced before it is copied back", thr=1.0e-9)
   call diag_copy_storage_to_diag(diag_r, storage)
   call check(error, diag_r%diag_grid_overridden, .true., more="the grids are overridden by the stored ones")
-  call check_real(error, diag_r%diag_remap_cs(1)%h(is,js,2) * GV_r%H_to_m, 1000.0/3.0, &
+  call check_real(error, diag_r%diag_remap_cs(1)%h(is,js,2) * zfac, 1000.0/3.0, &
                   more="z* layer copied back from storage", thr=1.0e-9)
-  call check_real(error, diag_r%diag_remap_cs(2)%h(is,js,2) * GV_r%H_to_m, 250.0, &
+  call check_real(error, diag_r%diag_remap_cs(2)%h(is,js,2) * zfac, 250.0, &
                   more="sigma layer copied back from storage", thr=1.0e-9)
   call check_real(error, storage%h_state(is,js,3) * GV_r%H_to_m, 200.0, more="the native thicknesses are stored", &
                   thr=1.0e-9)
@@ -183,6 +211,215 @@ subroutine test_grids(error)
   call check(error, diag_r%diag_grid_overridden, .false., more="the grids are no longer overridden")
   call diag_grid_storage_end(storage)
 end subroutine test_grids
+
+!> The largest difference between two arrays in the sizes of their largest values, which are the magnitudes of the
+!! fields, so the differences are of round-off.
+real function rel_diff(a, b)
+  real, intent(in) :: a(:,:,:) !< The first array [a]
+  real, intent(in) :: b(:,:,:) !< The second array [a]
+
+  rel_diff = maxval(abs(a - b)) / max(maxval(abs(b)), tiny(1.0))
+end function rel_diff
+
+!> Call the remapping routines of the diagnostic coordinate directly, with open boundary conditions at some of the
+!! faces and with or without a mask, as the diagnostics do not use the case with no mask.
+!!
+!! The target layers of the (sigma) coordinate are set to a quarter of the column.  The thicknesses of the source grid
+!! increase with i, so the average of the thicknesses at the two sides of a face is not that of either of them.  At a
+!! face with an open boundary the thickness of the interior side is used, so a field that is that of the interior
+!! column at the face gives the remapped values of that column at the face, whereas at the other faces the average of
+!! the thicknesses is used and a field that is constant is not changed.  The remapped fields at u and v points, with
+!! and without a mask, must match those that are found at the interior tracer points.  Interpolating the depths of the
+!! interfaces gives the depths of the target interfaces, and reintegrating an extensive field is conservative and has
+!! the same relationship with the interior columns.
+subroutine test_direct(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(diag_remap_ctrl), pointer :: rc => NULL() ! The remapping to the sigma coordinate
+  real, allocatable :: hv(:,:,:), fT(:,:,:), fu(:,:,:), fv(:,:,:) ! Thicknesses [H] and fields [a] on the source grid
+  real, allocatable :: rT(:,:,:), rTm(:,:,:), ru(:,:,:), rum(:,:,:), rv(:,:,:), rvm(:,:,:) ! Remapped fields [a]
+  real, allocatable :: iT(:,:,:), iu(:,:,:), iv(:,:,:), cs(:,:,:), cd(:,:,:) ! Interface depths [H]
+  real, allocatable :: eT(:,:,:), eu(:,:,:), ev(:,:,:), xT(:,:,:), xu(:,:,:), xv(:,:,:) ! Extensive fields [a H]
+  real, allocatable :: iTx(:,:,:), iux(:,:,:), ivx(:,:,:) ! Expected interpolated depths [H]
+  real, allocatable, target :: mT(:,:,:), mu(:,:,:), mv(:,:,:) ! Masks [nondim]
+  real, pointer :: nomask(:,:,:) => NULL() ! A null pointer for no mask
+  real, pointer :: pm(:,:,:) => NULL() ! A pointer to a mask
+  integer, allocatable :: obc_u(:,:), obc_v(:,:), no_u(:,:), no_v(:,:) ! Open boundaries at faces [nondim]
+  integer :: i, j, k, n, nk, nd, is, ie, js, je, isB, ieB, jsB, jeB, in, jn
+
+  call build_model()
+  rc => diag_r%diag_remap_cs(2)
+  nk = GV_r%ke ; nd = rc%nz
+  is = G_r%isc ; ie = G_r%iec ; js = G_r%jsc ; je = G_r%jec ; isB = G_r%IscB ; ieB = G_r%IecB
+  jsB = G_r%JscB ; jeB = G_r%JecB
+  allocate(hv(G_r%isd:G_r%ied, G_r%jsd:G_r%jed, nk), fT(G_r%isd:G_r%ied, G_r%jsd:G_r%jed, nk))
+  allocate(cs(G_r%isd:G_r%ied, G_r%jsd:G_r%jed, nk+1), cd(G_r%isd:G_r%ied, G_r%jsd:G_r%jed, nd+1))
+  allocate(fu(G_r%IsdB:G_r%IedB, G_r%jsd:G_r%jed, nk), fv(G_r%isd:G_r%ied, G_r%JsdB:G_r%JedB, nk))
+  allocate(obc_u(G_r%IsdB:G_r%IedB, G_r%jsd:G_r%jed), source=0)
+  allocate(obc_v(G_r%isd:G_r%ied, G_r%JsdB:G_r%JedB), source=0)
+  allocate(no_u, mold=obc_u) ; allocate(no_v, mold=obc_v) ; no_u(:,:) = 0 ; no_v(:,:) = 0
+  ! Open boundaries: a western face and an eastern face at u points, a southern face and a northern face at v points
+  obc_u(is+1,js) = -1 ; obc_u(is+2,js+1) = 1 ; obc_v(is,js+1) = -1 ; obc_v(is+1,js+2) = 1
+  do j=G_r%jsd,G_r%jed ; do i=G_r%isd,G_r%ied
+    do k=1,nk
+      hv(i,j,k) = h_r(i,j,k) * (1.0 + 0.05*real(i) + 0.03*real(j))
+      fT(i,j,k) = (real(k) + 0.1*real(i) + 0.07*real(j)) * GV_r%m_to_H
+    enddo
+    cs(i,j,1) = 0.0 ; do k=1,nk ; cs(i,j,k+1) = cs(i,j,k) + hv(i,j,k) ; enddo
+    do k=1,nd ; rc%h(i,j,k) = cs(i,j,nk+1) / real(nd) ; enddo
+    cd(i,j,1) = 0.0 ; do k=1,nd ; cd(i,j,k+1) = cd(i,j,k) + rc%h(i,j,k) ; enddo
+  enddo ; enddo
+  allocate(mT(G_r%isd:G_r%ied, G_r%jsd:G_r%jed, nk), source=1.0)
+  allocate(mu(G_r%IsdB:G_r%IedB, G_r%jsd:G_r%jed, nk), source=1.0)
+  allocate(mv(G_r%isd:G_r%ied, G_r%JsdB:G_r%JedB, nk), source=1.0)
+  allocate(rT(G_r%isd:G_r%ied, G_r%jsd:G_r%jed, nd), rTm(G_r%isd:G_r%ied, G_r%jsd:G_r%jed, nd))
+  allocate(ru(G_r%IsdB:G_r%IedB, G_r%jsd:G_r%jed, nd), rum(G_r%IsdB:G_r%IedB, G_r%jsd:G_r%jed, nd))
+  allocate(rv(G_r%isd:G_r%ied, G_r%JsdB:G_r%JedB, nd), rvm(G_r%isd:G_r%ied, G_r%JsdB:G_r%JedB, nd))
+
+  ! The field at a face with an open boundary is that of the interior column, and is 3 elsewhere
+  fu(:,:,:) = 3.0 * GV_r%m_to_H ; fv(:,:,:) = 3.0 * GV_r%m_to_H
+  do j=js,je ; do i=isB,ieB
+    in = i ; if (obc_u(i,j) < 0) in = i + 1
+    if (obc_u(i,j) /= 0) fu(i,j,:) = fT(in,j,:)
+  enddo ; enddo
+  do j=jsB,jeB ; do i=is,ie
+    jn = j ; if (obc_v(i,j) < 0) jn = j + 1
+    if (obc_v(i,j) /= 0) fv(i,j,:) = fT(i,jn,:)
+  enddo ; enddo
+
+  call diag_remap_do_remap(rc, G_r, GV_r, US_r, hv, no_u, no_v, .false., .false., nomask, fT, rT)
+  pm => mT
+  call diag_remap_do_remap(rc, G_r, GV_r, US_r, hv, no_u, no_v, .false., .false., pm, fT, rTm)
+  call check_real(error, rel_diff(rT(is:ie,js:je,:), rTm(is:ie,js:je,:)), 0.0, &
+                  more="remapped field at tracer points does not depend on a mask of ones", thr=1.0e-14)
+  ! The remapping conserves the thickness-weighted sum of the column
+  call check_real(error, sum(rT(is+1,js+1,:)*rc%h(is+1,js+1,:)), sum(fT(is+1,js+1,:)*hv(is+1,js+1,:)), &
+                  more="column integral is conserved by remapping at a tracer point", &
+                  thr=1.0e-12*sum(abs(fT(is+1,js+1,:)*hv(is+1,js+1,:))))
+  call diag_remap_do_remap(rc, G_r, GV_r, US_r, hv, obc_u, obc_v, .true., .false., nomask, fu, ru)
+  pm => mu
+  call diag_remap_do_remap(rc, G_r, GV_r, US_r, hv, obc_u, obc_v, .true., .false., pm, fu, rum)
+  call check_real(error, rel_diff(ru(isB:ieB,js:je,:), rum(isB:ieB,js:je,:)), 0.0, &
+                  more="remapped field at u points does not depend on a mask of ones", thr=1.0e-14)
+  call diag_remap_do_remap(rc, G_r, GV_r, US_r, hv, obc_u, obc_v, .false., .true., nomask, fv, rv)
+  pm => mv
+  call diag_remap_do_remap(rc, G_r, GV_r, US_r, hv, obc_u, obc_v, .false., .true., pm, fv, rvm)
+  call check_real(error, rel_diff(rv(is:ie,jsB:jeB,:), rvm(is:ie,jsB:jeB,:)), 0.0, &
+                  more="remapped field at v points does not depend on a mask of ones", thr=1.0e-14)
+  ! The western and eastern faces have the remapped values of the interior columns, others the constant
+  call check_real(error, rel_diff(ru(is+1:is+1,js:js,:), rT(is+2:is+2,js:js,:)), 0.0, &
+                  more="u face with a western open boundary has the remapped field of the column to its east", &
+                  thr=1.0e-12)
+  call check_real(error, rel_diff(ru(is+2:is+2,js+1:js+1,:), rT(is+2:is+2,js+1:js+1,:)), 0.0, &
+                  more="u face with an eastern open boundary has the remapped field of the column to its west", &
+                  thr=1.0e-12)
+  call check_real(error, rel_diff(rv(is:is,js+1:js+1,:), rT(is:is,js+2:js+2,:)), 0.0, &
+                  more="v face with a southern open boundary has the remapped field of the column to its north", &
+                  thr=1.0e-12)
+  call check_real(error, rel_diff(rv(is+1:is+1,js+2:js+2,:), rT(is+1:is+1,js+2:js+2,:)), 0.0, &
+                  more="v face with a northern open boundary has the remapped field of the column to its south", &
+                  thr=1.0e-12)
+  call check_real(error, maxval(abs(ru(is,js,:) - 3.0*GV_r%m_to_H)), 0.0, &
+                  more="constant field at a u face with no open boundary is unchanged", thr=1.0e-12*3.0*GV_r%m_to_H)
+  call check_real(error, maxval(abs(rv(is+2,js,:) - 3.0*GV_r%m_to_H)), 0.0, &
+                  more="constant field at a v face with no open boundary is unchanged", thr=1.0e-12*3.0*GV_r%m_to_H)
+  ! A face that is masked is not remapped
+  mu(is,js,:) = 0.0 ; pm => mu
+  call diag_remap_do_remap(rc, G_r, GV_r, US_r, hv, obc_u, obc_v, .true., .false., pm, fu, rum)
+  call check_real(error, maxval(abs(rum(is,js,:))), 0.0, more="a masked u face has the zero of no remapping", &
+                  thr=1.0e-30)
+
+  ! Interpolation of the depths of the interfaces to those of the target grid: a field that is the depth of the
+  ! interfaces of the interior column is the depth of the target interfaces of that column, and with no open
+  ! boundary the average of the two columns is that of the target grids of the two columns.
+  allocate(iT(G_r%isd:G_r%ied, G_r%jsd:G_r%jed, nd+1)) ; allocate(iTx, mold=iT)
+  allocate(iu(G_r%IsdB:G_r%IedB, G_r%jsd:G_r%jed, nd+1)) ; allocate(iux, mold=iu)
+  allocate(iv(G_r%isd:G_r%ied, G_r%JsdB:G_r%JedB, nd+1)) ; allocate(ivx, mold=iv)
+  allocate(xu(G_r%IsdB:G_r%IedB, G_r%jsd:G_r%jed, nk+1), xv(G_r%isd:G_r%ied, G_r%JsdB:G_r%JedB, nk+1))
+  allocate(xT(G_r%isd:G_r%ied, G_r%jsd:G_r%jed, nk+1)) ; xT(:,:,:) = cs(:,:,:)
+  do j=js,je ; do i=isB,ieB
+    xu(i,j,:) = 0.5 * (cs(i,j,:) + cs(i+1,j,:)) ; iux(i,j,:) = 0.5 * (cd(i,j,:) + cd(i+1,j,:))
+    if (obc_u(i,j) /= 0) then
+      in = i ; if (obc_u(i,j) < 0) in = i + 1
+      xu(i,j,:) = cs(in,j,:) ; iux(i,j,:) = cd(in,j,:)
+    endif
+  enddo ; enddo
+  do j=jsB,jeB ; do i=is,ie
+    xv(i,j,:) = 0.5 * (cs(i,j,:) + cs(i,j+1,:)) ; ivx(i,j,:) = 0.5 * (cd(i,j,:) + cd(i,j+1,:))
+    if (obc_v(i,j) /= 0) then
+      jn = j ; if (obc_v(i,j) < 0) jn = j + 1
+      xv(i,j,:) = cs(i,jn,:) ; ivx(i,j,:) = cd(i,jn,:)
+    endif
+  enddo ; enddo
+  iT(:,:,:) = 0.0 ; iu(:,:,:) = 0.0 ; iv(:,:,:) = 0.0
+  call vertically_interpolate_diag_field(rc, G_r, hv, obc_u, obc_v, .false., .false., nomask, xT, iT)
+  call check_real(error, rel_diff(iT(is:ie,js:je,:), cd(is:ie,js:je,:)), 0.0, &
+                  more="interpolated depths at tracer points are those of the target interfaces", thr=1.0e-12)
+  pm => mT
+  call vertically_interpolate_diag_field(rc, G_r, hv, obc_u, obc_v, .false., .false., pm, xT, iT)
+  call check_real(error, rel_diff(iT(is:ie,js:je,:), cd(is:ie,js:je,:)), 0.0, &
+                  more="interpolated depths at tracer points with a mask are those of the target interfaces", &
+                  thr=1.0e-12)
+  call vertically_interpolate_diag_field(rc, G_r, hv, obc_u, obc_v, .true., .false., nomask, xu, iu)
+  call check_real(error, rel_diff(iu(isB:ieB,js:je,:), iux(isB:ieB,js:je,:)), 0.0, &
+                  more="interpolated depths at u points use the open boundary and average thicknesses", thr=1.0e-12)
+  call vertically_interpolate_diag_field(rc, G_r, hv, obc_u, obc_v, .false., .true., nomask, xv, iv)
+  call check_real(error, rel_diff(iv(is:ie,jsB:jeB,:), ivx(is:ie,jsB:jeB,:)), 0.0, &
+                  more="interpolated depths at v points use the open boundary and average thicknesses", thr=1.0e-12)
+
+  mu(:,:,:) = 1.0 ; mv(:,:,:) = 1.0
+  pm => mu
+  call vertically_interpolate_diag_field(rc, G_r, hv, obc_u, obc_v, .true., .false., pm, xu, iu)
+  call check_real(error, rel_diff(iu(isB:ieB,js:je,:), iux(isB:ieB,js:je,:)), 0.0, &
+                  more="interpolated depths at u points with a mask use the open boundary", thr=1.0e-12)
+  pm => mv
+  call vertically_interpolate_diag_field(rc, G_r, hv, obc_u, obc_v, .false., .true., pm, xv, iv)
+  call check_real(error, rel_diff(iv(is:ie,jsB:jeB,:), ivx(is:ie,jsB:jeB,:)), 0.0, &
+                  more="interpolated depths at v points with a mask use the open boundary", thr=1.0e-12)
+
+  ! Reintegration of an extensive field, which is the field times the thickness
+  allocate(eT, mold=fT) ; allocate(eu, mold=fu) ; allocate(ev, mold=fv)
+  eT(:,:,:) = fT(:,:,:) * hv(:,:,:)
+  do j=js,je ; do i=isB,ieB
+    in = i ; if (obc_u(i,j) < 0) in = i + 1
+    eu(i,j,:) = 0.5 * (eT(i,j,:) + eT(i+1,j,:))
+    if (obc_u(i,j) /= 0) eu(i,j,:) = eT(in,j,:)
+  enddo ; enddo
+  do j=jsB,jeB ; do i=is,ie
+    jn = j ; if (obc_v(i,j) < 0) jn = j + 1
+    ev(i,j,:) = 0.5 * (eT(i,j,:) + eT(i,j+1,:))
+    if (obc_v(i,j) /= 0) ev(i,j,:) = eT(i,jn,:)
+  enddo ; enddo
+  call vertically_reintegrate_diag_field(rc, G_r, hv, rc%h, obc_u, obc_v, .false., .false., nomask, eT, rT)
+  pm => mT
+  call vertically_reintegrate_diag_field(rc, G_r, hv, rc%h, obc_u, obc_v, .false., .false., pm, eT, rTm)
+  call check_real(error, rel_diff(rT(is:ie,js:je,:), rTm(is:ie,js:je,:)), 0.0, &
+                  more="reintegrated field at tracer points does not depend on a mask of ones", thr=1.0e-14)
+  call check_real(error, sum(rT(is+1,js+1,:)), sum(eT(is+1,js+1,:)), &
+                  more="the sum of a reintegrated extensive field is conserved", thr=1.0e-12*sum(abs(eT(is+1,js+1,:))))
+  call vertically_reintegrate_diag_field(rc, G_r, hv, rc%h, obc_u, obc_v, .true., .false., nomask, eu, ru)
+  pm => mu ; mu(:,:,:) = 1.0
+  call vertically_reintegrate_diag_field(rc, G_r, hv, rc%h, obc_u, obc_v, .true., .false., pm, eu, rum)
+  call check_real(error, rel_diff(ru(isB:ieB,js:je,:), rum(isB:ieB,js:je,:)), 0.0, &
+                  more="reintegrated field at u points does not depend on a mask of ones", thr=1.0e-14)
+  call check_real(error, rel_diff(ru(is+1:is+1,js:js,:), rT(is+2:is+2,js:js,:)), 0.0, &
+                  more="reintegrated field at a western open boundary is that of the column to its east", thr=1.0e-12)
+  call check_real(error, rel_diff(ru(is+2:is+2,js+1:js+1,:), rT(is+2:is+2,js+1:js+1,:)), 0.0, &
+                  more="reintegrated field at an eastern open boundary is that of the column to its west", thr=1.0e-12)
+  call vertically_reintegrate_diag_field(rc, G_r, hv, rc%h, obc_u, obc_v, .false., .true., nomask, ev, rv)
+  pm => mv
+  call vertically_reintegrate_diag_field(rc, G_r, hv, rc%h, obc_u, obc_v, .false., .true., pm, ev, rvm)
+  call check_real(error, rel_diff(rv(is:ie,jsB:jeB,:), rvm(is:ie,jsB:jeB,:)), 0.0, &
+                  more="reintegrated field at v points does not depend on a mask of ones", thr=1.0e-14)
+  call check_real(error, rel_diff(rv(is:is,js+1:js+1,:), rT(is:is,js+2:js+2,:)), 0.0, &
+                  more="reintegrated field at a southern open boundary is that of the column to its north", &
+                  thr=1.0e-12)
+  call check_real(error, rel_diff(rv(is+1:is+1,js+2:js+2,:), rT(is+1:is+1,js+2:js+2,:)), 0.0, &
+                  more="reintegrated field at a northern open boundary is that of the column to its south", &
+                  thr=1.0e-12)
+
+  ! Restore the diagnostic grids from the state
+  call diag_update_remap_grids(diag_r)
+end subroutine test_direct
 
 !> Fields are remapped to the diagnostic vertical coordinates and written, which is checked by reading the
 !! output file.  A field that is the same at every depth is unchanged by the remapping, a profile has the same
@@ -197,7 +434,8 @@ subroutine test_remap_output(error)
   real, allocatable :: vals(:) ! The values in the file [a]
   integer :: n ! The number of values
   integer :: id_c, id_p, id_i, id_u, id_v, id_e, id_a, id_sp, id_si, id_su ! Diagnostic ids
-  integer :: id_dd(12) ! Ids of the downsampled diagnostics
+  integer :: id_dd(14) ! Ids of the downsampled diagnostics
+  integer :: id_ar(2) ! Ids of the diagnostics of the areas of the tracer and corner cells
   integer :: id_st(7) ! Ids of the diagnostics at staggered points
   real, allocatable :: sB(:,:,:), sBi(:,:,:), sCui(:,:,:), sCvi(:,:,:) ! Fields at staggered points [H ~> m or kg m-2]
   real, allocatable :: sxu(:,:,:), sxv(:,:,:), sxB(:,:,:) ! Integrated fields at staggered points [H ~> m or kg m-2]
@@ -228,6 +466,22 @@ subroutine test_remap_output(error)
   h_alt(:,:,1) = 250.0 * m_to_H ; h_alt(:,:,2) = 250.0 * m_to_H ; h_alt(:,:,3) = 250.0 * m_to_H
   h_alt(:,:,4) = 125.0 * m_to_H ; h_alt(:,:,5) = 125.0 * m_to_H
 
+  ! The areas and the volume of the cells are cell measures of the diagnostics that are registered later
+  id_ar(1) = register_diag_field('ocean_model', 'areacello', diag_r%axesT1, set_time(0), 'Cell area', 'm2', &
+                                 conversion=US_r%L_to_m**2)
+  id_ar(2) = register_diag_field('ocean_model', 'areacello_bu', diag_r%axesB1, set_time(0), 'Corner cell area', 'm2', &
+                                 conversion=US_r%L_to_m**2)
+  if (all(id_ar > 0)) call diag_register_area_ids(diag_r, id_area_t=id_ar(1), id_area_q=id_ar(2))
+  call register_cell_measure(G_r, diag_r, set_time(0))
+  if (want_remap) then
+    call check(error, id_ar(1) > 0 .and. id_ar(2) > 0, .true., more="the diagnostics of the areas have positive ids")
+    call check(error, diag_r%axesTL%id_area, diag_r%diags(id_ar(1))%fms_diag_id, &
+               more="the area of the tracer cells is attached to the axes of the layers")
+    call check(error, diag_r%axesBL%id_area, diag_r%diags(id_ar(2))%fms_diag_id, &
+               more="the area of the corner cells is attached to the axes of the layers at corners")
+    call check(error, diag_get_volume_cell_measure_dm_id(diag_r) > 0, .true., &
+               more="the volume of the cells is a cell measure")
+  endif
   id_c = register_diag_field('ocean_model', 'dz_TLc', diag_r%axesTL, set_time(0), 'Constant in depth', 'm', &
                              conversion=H_to_m)
   id_p = register_diag_field('ocean_model', 'dz_TLp', diag_r%axesTL, set_time(0), 'Profile', 'm', &
@@ -324,6 +578,10 @@ subroutine test_remap_output(error)
         x_cell_method='mean', y_cell_method='point', v_cell_method='point', conversion=H_to_m)
   id_dd(12) = register_diag_field('ocean_model', 'dd_Cv1_spp', diag_r%axesCv1, set_time(0), 'Sum', 'm', &
         x_cell_method='sum', y_cell_method='point', v_cell_method='point', conversion=H_to_m)
+  id_dd(13) = register_diag_field('ocean_model', 'dd_TL_mmp', diag_r%axesTL, set_time(0), 'Mean', 'm', &
+        x_cell_method='mean', y_cell_method='mean', v_cell_method='point', conversion=H_to_m)
+  id_dd(14) = register_diag_field('ocean_model', 'dd_TL_mms', diag_r%axesTL, set_time(0), 'Mean', 'm', &
+        x_cell_method='mean', y_cell_method='mean', v_cell_method='sum', conversion=H_to_m)
   call check(error, all(id_dd > 0), want_dsamp, &
              more="the downsampled diagnostics have positive ids if they are requested")
 
@@ -365,6 +623,8 @@ subroutine test_remap_output(error)
   if (want_dsamp) call post_data(id_dd(10), d2u, diag_r)
   if (want_dsamp) call post_data(id_dd(11), d2v, diag_r)
   if (want_dsamp) call post_data(id_dd(12), d2v, diag_r)
+  if (want_dsamp) call post_data(id_dd(13), d3, diag_r)
+  if (want_dsamp) call post_data(id_dd(14), d3, diag_r)
   call disable_averaging(diag_r)
 
   call diag_mediator_end(t_post, diag_r, end_diag_manager=.true.)
@@ -429,6 +689,16 @@ subroutine test_remap_output(error)
     call check(error, n, 3, more="number of layers of the horizontal average of dz_TLp")
     if (n == 3) call check_real(error, (1000.0/3.0)*sum(vals), 85500.0, more="column sum of the horizontal average", &
                                 thr=1.0e-6*85500.0)
+    ! The averages over interface fields, with the means of 10 j + i of 49.5, and of the extensive field at tracer
+    ! points are the values at the new interfaces and the integral of each layer.
+    call check_layers_unmasked(error, ncid, "dz_Ti_xyave", &
+                               [49.5, 1000.0/3.0 + 49.5, 2000.0/3.0 + 49.5, 1049.5], reshape([1.0], [1, 1]))
+    call check_layers_unmasked(error, ncid, "dz_Cui_xyave", [0.0, 1000.0/3.0, 2000.0/3.0, 1000.0], &
+                               reshape([1.0], [1, 1]))
+    call check_layers_unmasked(error, ncid, "dz_Cvi_xyave", [0.0, 1000.0/3.0, 2000.0/3.0, 1000.0], &
+                               reshape([1.0], [1, 1]))
+    call check_layers_unmasked(error, ncid, "dz_ext_xyave", [1000.0/6.0, 1000.0/6.0, 1000.0/6.0], &
+                               reshape([1.0], [1, 1]))
     ! The velocities that are the same everywhere are also unchanged at the points that are not masked.
     call check_constant_unmasked(error, ncid, "dz_CuL", 7.5, G_r%mask2dCu(isB:ieB, js:je), 3)
     call check_constant_unmasked(error, ncid, "dz_CvL", 7.5, G_r%mask2dCv(is:ie, G_r%JscB:G_r%JecB), 3)
@@ -444,6 +714,10 @@ subroutine test_remap_output(error)
     enddo ; enddo ; enddo
     call check_var(error, ncid, "dd_TL_mmm", expect3)
     call check_var(error, ncid, "dd_TL_sss", 4.0*expect3)
+    ! The area-weighted mean of the layers, with the vertical method that is not a mean, is the mean of the points
+    ! as the thicknesses of the layers are the same at every point.
+    call check_var(error, ncid, "dd_TL_mmp", expect3)
+    call check_var(error, ncid, "dd_TL_mms", expect3)
     deallocate(expect3)
     allocate(expect3(2, 2, 1))
     do j=1,2 ; do i=1,2
