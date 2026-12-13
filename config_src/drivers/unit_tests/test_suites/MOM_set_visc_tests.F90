@@ -23,9 +23,12 @@
 module MOM_set_visc_tests
 
 use MOM_EOS, only : EOS_type, EOS_init
+use MOM_EOS, only : calculate_density
+use MOM_dyn_horgrid, only : destroy_dyn_horgrid
 use MOM_forcing_type, only : mech_forcing
 use MOM_io, only : create_MOM_file, MOM_write_field, MOM_field, MOM_infra_file, vardesc, var_desc, SINGLE_FILE
-use MOM_open_boundary, only : ocean_OBC_type
+use MOM_open_boundary, only : ocean_OBC_type, open_boundary_end
+use MOM_open_boundary_tests, only : begin_case, obc_case
 use MOM_restart, only : MOM_restart_CS, restart_init, restart_end
 use MOM_set_visc, only : set_viscous_BBL, set_viscous_ML, set_visc_init, set_visc_end, set_visc_register_restarts
 use MOM_set_visc, only : set_u_at_v, set_v_at_u, set_visc_CS
@@ -113,7 +116,12 @@ subroutine collect_tests(tests)
     new_unittest("top boundary layer under an ice shelf", test_ml_shelf), &
     new_unittest("restart fields that are registered", test_register_restarts), &
     new_unittest("spatially varying drag coefficient from a file", test_cdrag_map), &
-    new_unittest("tidal background velocity from a file", test_tidal_bg) ]
+    new_unittest("tidal background velocity from a file", test_tidal_bg), &
+    new_unittest("bottom boundary layer with mixed and buffer layers", test_bbl_bulk_ml), &
+    new_unittest("viscous mixed layer that includes the mixed layers of the vertical grid", test_ml_bulk), &
+    new_unittest("bottom boundary layer with an open boundary uses the interior thicknesses", test_bbl_obc), &
+    new_unittest("channel drag with an open boundary does not change distant points", test_channel_obc), &
+    new_unittest("cross velocities with open boundaries use the interior side", test_cross_velocity_obc) ]
 end subroutine collect_tests
 
 !> Collect the tests that are run without the Boussinesq approximation, in which the layer thicknesses are masses per
@@ -127,7 +135,8 @@ subroutine collect_nonbous_tests(tests)
     new_unittest("stratification limits the boundary layer thickness with an equation of state", test_stratified_eos), &
     new_unittest("channel drag on a uniform slope", test_channel_slope), &
     new_unittest("viscous mixed layer from the bulk Richardson number with an equation of state", test_ml_dynamic), &
-    new_unittest("top boundary layer under an ice shelf", test_ml_shelf) ]
+    new_unittest("top boundary layer under an ice shelf", test_ml_shelf), &
+    new_unittest("viscous mixed layer that includes the mixed layers of the vertical grid", test_ml_bulk) ]
 end subroutine collect_nonbous_tests
 
 ! ----------------------------------------------------------------------------------------------------------------
@@ -159,26 +168,32 @@ end function to_str
 !> Set up a test: open its parameters, initialize the module and allocate the state, with a uniform state without
 !! velocity, layers of 100 m, a temperature of 10 degC and salinity of 35 ppt, and all of the porous barrier fractions
 !! set to one.  HBBL and KV are set, to 150 m and 1e-4 m2 s-1, unless the test sets them.
-subroutine sv_setup(fx, st, name, lines, eos)
+subroutine sv_setup(fx, st, name, lines, eos, OBC)
   type(test_fixture_type), intent(inout) :: fx    !< The model setup
   type(sv_state), target,  intent(inout) :: st    !< The state, which is allocated here
   character(len=*),        intent(in)    :: name  !< The name of the test, used for its parameter file
   character(len=*),        intent(in)    :: lines(:) !< Lines of MOM_input text for the test
   logical, optional,       intent(in)    :: eos   !< If false, the thermodynamic state has no equation of state,
                                                   !! so the layer densities are used.  The default is true.
+  type(ocean_OBC_type), optional, pointer :: OBC  !< The open boundaries.  If this is present, the fixture was opened
+                                                  !! by the caller, with all of the parameters, which includes those
+                                                  !! of the open boundaries and the defaults of this routine
   ! Local variables
   character(len=100), allocatable :: all_lines(:) ! The parameters of the test and its defaults
   integer :: isd, ied, jsd, jed, IsdB, IedB, JsdB, JedB, nz
 
   nullify(st%tv%eqn_of_state, st%tv%p_surf)
   allocate(all_lines(0))
-  if (.not.sets_param(lines, 'HBBL')) all_lines = [ all_lines, [ character(len=100) :: 'HBBL = 150.0' ] ]
-  if (.not.sets_param(lines, 'KV')) all_lines = [ all_lines, [ character(len=100) :: 'KV = 1.0e-4' ] ]
-  all_lines = [ all_lines, [ character(len=100) :: 'EQN_OF_STATE = "LINEAR"', lines ] ]
-  call test_fixture_init(fx, name, all_lines)
+  if (.not.present(OBC)) then
+    if (.not.sets_param(lines, 'HBBL')) all_lines = [ all_lines, [ character(len=100) :: 'HBBL = 150.0' ] ]
+    if (.not.sets_param(lines, 'KV')) all_lines = [ all_lines, [ character(len=100) :: 'KV = 1.0e-4' ] ]
+    all_lines = [ all_lines, [ character(len=100) :: 'EQN_OF_STATE = "LINEAR"', lines ] ]
+    call test_fixture_init(fx, name, all_lines)
+  endif
   call EOS_init(fx%PF, st%EOS, fx%US)
   call restart_init(fx%PF, st%restart_CS)
   nullify(st%OBC)
+  if (present(OBC)) st%OBC => OBC
   call set_visc_init(fx%Time, fx%G, fx%GV, fx%US, fx%PF, fx%diag, st%visc, st%CS, st%restart_CS, st%OBC)
 
   isd = fx%G%isd ; ied = fx%G%ied ; jsd = fx%G%jsd ; jed = fx%G%jed ; nz = fx%GV%ke
@@ -1466,17 +1481,20 @@ end subroutine run_ml
 !! the reduced gravity times thickness g' h = (g / rho0) dR H k (k-1) / 2.  It extends exactly to the base of layer
 !! k-1 if the criterion is met by the layer thickness h = (k-1) H, and into layer k by a fraction of its thickness
 !! that follows from the criterion being met at the thickness h + f H, which is f = (sqrt(Ri_b Uh2 / g') - h) / H.
-real function ml_expect(fx, dR, uh2, ri_b, idecay)
+real function ml_expect(fx, dR, uh2, ri_b, idecay, nkml)
   type(test_fixture_type), intent(in) :: fx     !< The model setup
   real,                    intent(in) :: dR     !< The density increase from layer to layer [kg m-3]
   real,                    intent(in) :: uh2    !< The squared change in the momentum of the layer [m4 s-2]
   real,                    intent(in) :: ri_b   !< The bulk Richardson number [nondim]
   real,                    intent(in) :: idecay !< The inverse of the decay scale of the turbulence [m-1]
+  integer, optional,       intent(in) :: nkml   !< The number of layers of the mixed layer of the vertical grid, which
+                                                !! are always part of the viscous mixed layer.  The default is 0.
   real :: ri, gh, htot ! The bulk Richardson number with decay [nondim], g' h [m2 s-2] and the mixed layer thickness [m]
-  integer :: k ! A layer index
+  integer :: k, k1 ! A layer index and the first layer at which the criterion is tested
 
+  k1 = 2 ; if (present(nkml)) k1 = max(2, nkml+1)
   ml_expect = real(fx%GV%ke)
-  do k=2,fx%GV%ke
+  do k=k1,fx%GV%ke
     htot = real(k-1) * h_m
     gh = (g_mks(fx) / rho0_mks(fx)) * dR * h_m * real(k * (k-1)) / 2.0
     if (gh <= 0.0) cycle
@@ -1492,17 +1510,20 @@ end function ml_expect
 !> Check the number of layers in the viscous mixed layer at all of the velocity points, which are expected to be the
 !! same, except at the closed meridional faces at the walls, where it is the number of layers of the mixed layer
 !! of the vertical grid, which is zero here
-subroutine check_nkml(error, fx, st, expected, label)
+subroutine check_nkml(error, fx, st, expected, label, wall)
   type(error_type), allocatable, intent(inout) :: error !< Accumulated failures for the test
   type(test_fixture_type), intent(in) :: fx       !< The model setup
   type(sv_state),          intent(in) :: st       !< The state
   real,                    intent(in) :: expected !< The expected number of layers at u-points [nondim]
   character(len=*),        intent(in) :: label    !< A description of the case
+  real, optional,          intent(in) :: wall     !< The number of layers at the closed faces, by default 0 [nondim]
   real :: tol ! The relative tolerance [nondim].  Without the Boussinesq approximation the buoyancy is found from the
                ! specific volume derivatives at the in situ density, which is within 2% of the reference density.
+  real :: wall_n ! The expected number of layers at the closed faces [nondim]
   integer :: i, j ! Horizontal indices
 
   tol = merge(1.0e-9, 0.03, fx%GV%Boussinesq)
+  wall_n = 0.0 ; if (present(wall)) wall_n = wall
   do j=fx%G%jsc,fx%G%jec ; do i=fx%G%isc-1,fx%G%iec
     call check_real(error, st%visc%nkml_visc_u(i,j), expected, thr=tol*expected, &
                     more=label//": u-point "//to_str(i)//","//to_str(j))
@@ -1512,8 +1533,10 @@ subroutine check_nkml(error, fx, st, expected, label)
                     more=label//": v-point "//to_str(i)//","//to_str(j))
   enddo ; enddo
   do i=fx%G%isc,fx%G%iec
-    call check_real(error, st%visc%nkml_visc_v(i,fx%G%jsc-1), 0.0, thr=0.0, more=label//": southern wall "//to_str(i))
-    call check_real(error, st%visc%nkml_visc_v(i,fx%G%jec), 0.0, thr=0.0, more=label//": northern wall "//to_str(i))
+    call check_real(error, st%visc%nkml_visc_v(i,fx%G%jsc-1), wall_n, thr=0.0, &
+                    more=label//": southern wall "//to_str(i))
+    call check_real(error, st%visc%nkml_visc_v(i,fx%G%jec), wall_n, thr=0.0, &
+                    more=label//": northern wall "//to_str(i))
   enddo
 end subroutine check_nkml
 
@@ -1925,5 +1948,312 @@ subroutine test_tidal_bg(error)
     call sv_finish(fx, st)
   enddo
 end subroutine test_tidal_bg
+
+!> Set the salinity of layer k of every column so that its density at the temperature of the layer is rho_mks, with a
+!! linear equation of state whose density increases by 0.8 kg m-3 for each ppt of salinity
+subroutine set_layer_density(fx, st, k, rho_mks)
+  type(test_fixture_type), intent(in)    :: fx  !< The model setup
+  type(sv_state),          intent(inout) :: st  !< The state
+  integer,                 intent(in)    :: k   !< The layer
+  real,                    intent(in)    :: rho_mks !< The density that the layer is to have [kg m-3]
+  real :: rho0(1), p(1) ! The density of the layer with its present salinity [R ~> kg m-3] and the pressure
+                    ! [R L2 T-2 ~> Pa]
+
+  p(1) = st%tv%P_Ref
+  call calculate_density(st%T(fx%G%isc,fx%G%jsc,k:k), st%S(fx%G%isc,fx%G%jsc,k:k), p, rho0, st%EOS)
+  st%S(:,:,k) = st%S(:,:,k) + ((rho_mks - rho0(1)*fx%US%R_to_kg_m3) / 0.8) * fx%US%ppt_to_S
+end subroutine set_layer_density
+
+!> The bottom boundary layer of a column with mixed and buffer layers at the top, in which the stratification limit
+!! uses the density of the mixed and buffer layers from the equation of state and the target densities of the layers
+!! below them.  The energy to entrain the bottom layers is the same as without mixed layers when the densities
+!! of the mixed and buffer layers are their target densities, so the thickness is the same, and the expected value
+!! is the one of the stratified column.  Mixed layers that are much lighter than the layers below them cannot be
+!! entrained by the energy available, so that only two and a part of a third layers are mixed.
+subroutine test_bbl_bulk_ml(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type) :: fx ! The model setup
+  type(sv_state), target :: st ! The state of the test
+  real, parameter :: ubg = 0.1, dR = 0.1 ! The background velocity [m s-1] and layer density step [kg m-3]
+  real, allocatable :: Rlay_save(:) ! The layer densities of the vertical grid, to restore [R ~> kg m-3]
+  real :: thresh(3), ubar, ustar, hN, bbl ! The energy available [kg m-2], the speed [m s-1], the friction velocity
+                                          ! [m s-1], the stratified thickness and the layer thickness [m]
+  integer :: n, k, nkml_save, nkmb_save ! A case index, a layer index and the saved numbers of layers
+
+  thresh = [70.0, 70.0, 20.0]
+  nkml_save = -1 ; nkmb_save = -1
+  do n=1,3
+    call sv_setup(fx, st, "sv_bbl_bulk"//to_str(n), [character(len=60) :: 'DRAG_BG_VEL = 0.1', 'BBL_USE_EOS = False'])
+    if (n > 1) then
+      nkml_save = fx%GV%nkml ; nkmb_save = fx%GV%nk_rho_varies
+      fx%GV%nkml = 2 ; fx%GV%nk_rho_varies = 3
+    endif
+    allocate(Rlay_save(fx%GV%ke), source=fx%GV%Rlay(:))
+    do k=1,fx%GV%ke
+      fx%GV%Rlay(k) = (1030.0 + dR * real(k)) * fx%US%kg_m3_to_R
+    enddo
+    ! The densities of the mixed and buffer layers are the target ones, or much lighter
+    do k=1,3
+      call set_layer_density(fx, st, k, merge(1030.0 + dR * real(k), 1020.0, n < 3))
+    enddo
+    ! The energy available, 400 rho0 ustar**2 / g, sets the friction velocity
+    ustar = sqrt(thresh(n) * g_mks(fx) / (400.0 * rho0_mks(fx)))
+    ubar = sqrt(ustar**2 / cdrag - ubg**2)
+    call set_flow(fx, st, ubar, 0.0)
+    call run_bbl(fx, st)
+    if (n < 3) then
+      ! Layers 5, 4 and 3 are entrained at 10, 20 and 30 kg m-2 more each, and the energy covers 60 of the 70
+      hN = strat_thickness(dR * h_m, fx%GV%ke, thresh(n))
+      call check_real(error, hN, 350.0, thr=1.0e-9, more="the stratified thickness is three layers and a half")
+    else
+      ! The bottom layer takes 10 kg m-2 and the layer above it needs 20 kg m-2 more, of which half is available.
+      hN = h_m * (1.0 + sqrt((thresh(n) - dR * h_m) / (2.0 * dR * h_m)))
+      call check_real(error, hN, 100.0 * (1.0 + sqrt(0.5)), thr=1.0e-9, &
+                      more="the stratified thickness with light mixed layers is a layer and part of another")
+    endif
+    bbl = bbl_formula(hN, ustar, 0.0)
+    call check_bbl_uniform(error, fx, st, bbl, sqrt(cdrag) * ustar * bbl, "bulk mixed layer case "//to_str(n), 1.0e-9)
+    fx%GV%Rlay(:) = Rlay_save(:)
+    deallocate(Rlay_save)
+    if (n > 1) then ; fx%GV%nkml = nkml_save ; fx%GV%nk_rho_varies = nkmb_save ; endif
+    call sv_finish(fx, st)
+  enddo
+end subroutine test_bbl_bulk_ml
+
+!> The viscous mixed layer always includes the nkml mixed layers of the vertical grid, so it is nkml layers where
+!! the bulk Richardson criterion is met immediately below them, and otherwise it extends as it does without them
+!! to the layer in which the criterion is met.  At the closed faces it is nkml layers.
+subroutine test_ml_bulk(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type) :: fx ! The model setup
+  type(sv_state), target :: st ! The state of the test
+  real, parameter :: dR = 0.001 ! The density difference between layers [kg m-3]
+  real :: m_target(5), dT(5), tau, uh2, expected ! The squared momentum change [m4 s-2], layer temperature step [degC],
+                      ! stress magnitude [Pa], squared momentum change [m4 s-2] and expected layers
+  integer :: n, nkml_save, nkmb_save ! A case index and the saved numbers of layers
+
+  m_target = [2.0, 20.0, 200.0, 1.0e5, 20.0] ; dT = [dR / 0.2, dR / 0.2, dR / 0.2, dR / 0.2, 0.0]
+  call sv_setup(fx, st, "sv_ml_bulk", [character(len=60) :: 'DYNAMIC_VISCOUS_ML = True', 'BULK_RI_ML_VISC = 1.0'])
+  nkml_save = fx%GV%nkml ; nkmb_save = fx%GV%nk_rho_varies
+  fx%GV%nkml = 2 ; fx%GV%nk_rho_varies = 3
+  do n=1,5
+    call set_strat(fx, st, dT(n))
+    tau = sqrt(m_target(n)) * rho0_mks(fx) / 3600.0
+    call set_forces(fx, st, 0.6 * tau, 0.8 * tau, 0.01)
+    call run_ml(fx, st)
+    uh2 = (3600.0 * tau / rho0_mks(fx))**2
+    expected = ml_expect(fx, merge(dR, 0.0, n < 5), uh2, 1.0, 0.0, nkml=2)
+    call check(error, expected >= 2.0, .true., more="the viscous mixed layer is at least the mixed layers, case "// &
+               to_str(n))
+    call check_nkml(error, fx, st, expected, "viscous mixed layer with mixed layers, case "//to_str(n), wall=2.0)
+    call end_forces(st)
+  enddo
+  ! The weakest stress is not enough to go beyond the two mixed layers, which are the minimum
+  call check_real(error, ml_expect(fx, dR, 4.0e-3, 1.0, 0.0, nkml=2), 2.0, thr=0.0, &
+                  more="a weak stress leaves the mixed layers of the vertical grid")
+  fx%GV%nkml = nkml_save ; fx%GV%nk_rho_varies = nkmb_save
+  call sv_finish(fx, st)
+end subroutine test_ml_bulk
+
+!> Set up a test with an open boundary, whose parameters are in the parameter file of the fixture with those of the
+!! boundary layer calculation
+subroutine begin_obc(fx, st, oc, name, lines, segments)
+  type(test_fixture_type), intent(inout) :: fx !< The model setup
+  type(sv_state), target,  intent(inout) :: st !< The state, which is allocated here
+  type(obc_case),          intent(inout) :: oc !< The open boundary structure and copy of the grid
+  character(len=*),        intent(in)    :: name !< The name of the test
+  character(len=*),        intent(in)    :: lines(:) !< Lines of MOM_input text for the boundary layers
+  character(len=*),        intent(in)    :: segments(:) !< Lines of MOM_input text for the open boundaries
+  type(ocean_OBC_type), pointer :: OBC ! The open boundaries
+
+  call begin_case(fx, name, [character(len=100) :: 'HBBL = 150.0', 'KV = 1.0e-4', 'EQN_OF_STATE = "LINEAR"', &
+                             lines, segments], oc)
+  OBC => oc%OBC
+  call sv_setup(fx, st, name, [character(len=60) ::], OBC=OBC)
+end subroutine begin_obc
+
+!> Release a test with an open boundary
+subroutine end_obc(fx, st, oc)
+  type(test_fixture_type), intent(inout) :: fx !< The model setup
+  type(sv_state),          intent(inout) :: st !< The state
+  type(obc_case),          intent(inout) :: oc !< The open boundary structure and copy of the grid
+
+  call sv_finish(fx, st)
+  call open_boundary_end(oc%OBC)
+  call destroy_dyn_horgrid(oc%dG)
+end subroutine end_obc
+
+!> At an open boundary the thicknesses and the properties of the layers at the velocity points are those of the
+!! interior side, not the average of the two sides.  With columns that are 100 m thick to the west of an eastern
+!! boundary and 200 m thick to the east of it, the boundary layer at the boundary is that of an unstratified
+!! 500 m column.  Without the boundary the flow from the thin to the thick column uses the harmonic mean of the two
+!! thicknesses, 133.3 m.  Points that are not on the boundary use the thickness of their columns.
+subroutine test_bbl_obc(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type) :: fx ! The model setup
+  type(sv_state), target :: st ! The state of the test
+  type(obc_case) :: oc ! The open boundary structure and the copy of the grid
+  real :: ustar, urms, bbl_thin, bbl_thick, bbl_mean ! The friction velocity [m s-1], speed [m s-1] and expected
+                                       ! boundary layer thicknesses [m]
+  real :: tau, expected ! The wind stress [Pa] and the expected number of layers in the mixed layer [nondim]
+  integer :: i, j, io ! Indices, and the offset of the global index of the boundary
+
+  call begin_obc(fx, st, oc, "sv_obc_bbl", [character(len=100) :: 'DRAG_BG_VEL = 0.02', &
+                 'DYNAMIC_VISCOUS_ML = True', 'BULK_RI_ML_VISC = 1.0'], &
+                 [character(len=100) :: 'OBC_NUMBER_OF_SEGMENTS = 1', 'OBC_SEGMENT_001 = "I=3,J=0:N,SIMPLE"'])
+  io = fx%G%isc - 1
+  do j=fx%G%jsd,fx%G%jed ; do i=io+4,fx%G%ied
+    st%h(i,j,:) = 2.0 * h_m * fx%GV%m_to_H
+  enddo ; enddo
+  call set_flow(fx, st, 0.3, 0.0)
+  call flow_properties(0.3, 0.0, ustar, urms, bbl_thin)
+  bbl_thick = bbl_formula(10.0 * h_m, ustar, 0.0)
+  bbl_mean = bbl_formula(5.0 * (400.0 / 3.0), ustar, 0.0)
+  call check(error, associated(st%CS%OBC), .true., more="the open boundaries are known to the module")
+  call run_bbl(fx, st)
+  do j=fx%G%jsc,fx%G%jec
+    call check_real(error, st%visc%bbl_thick_u(io+3,j) * fx%US%Z_to_m, bbl_thin, thr=1.0e-9*bbl_thin, &
+                    more="the boundary face has the thickness of the interior column, row "//to_str(j))
+    call check_real(error, st%visc%bbl_thick_u(io+2,j) * fx%US%Z_to_m, bbl_thin, thr=1.0e-9*bbl_thin, &
+                    more="the face to the west of the boundary has its own thickness, row "//to_str(j))
+    call check_real(error, st%visc%bbl_thick_u(io+4,j) * fx%US%Z_to_m, bbl_thick, thr=1.0e-9*bbl_thick, &
+                    more="the face to the east of the boundary has its own thickness, row "//to_str(j))
+  enddo
+  ! Without the open boundary the face is between a thin column and a thick one
+  nullify(st%CS%OBC)
+  call run_bbl(fx, st)
+  do j=fx%G%jsc,fx%G%jec
+    call check_real(error, st%visc%bbl_thick_u(io+3,j) * fx%US%Z_to_m, bbl_mean, thr=1.0e-9*bbl_mean, &
+                    more="without the boundary the face uses the harmonic mean thickness, row "//to_str(j))
+  enddo
+  call check(error, bbl_mean > bbl_thin, .true., more="the harmonic mean thickness is larger than the interior one")
+
+  ! The dynamic viscous mixed layer in the columns to the west of the boundary is that of the stratified column,
+  ! where the open boundary only changes the masks that the ice shelf calculation uses
+  nullify(st%CS%OBC) ; st%CS%OBC => st%OBC
+  call set_strat(fx, st, 0.001 / 0.2)
+  tau = sqrt(20.0) * rho0_mks(fx) / 3600.0
+  call set_forces(fx, st, 0.6 * tau, 0.8 * tau, 0.01)
+  call run_ml(fx, st)
+  expected = ml_expect(fx, 0.001, (3600.0 * tau / rho0_mks(fx))**2, 1.0, 0.0)
+  do j=fx%G%jsc,fx%G%jec ; do i=io+1,io+2
+    call check_real(error, st%visc%nkml_visc_u(i,j), expected, thr=1.0e-9*expected, &
+                    more="viscous mixed layer with an open boundary at "//to_str(i)//","//to_str(j))
+  enddo ; enddo
+  call end_forces(st)
+  call end_obc(fx, st, oc)
+end subroutine test_bbl_obc
+
+!> With channel drag and an open boundary, the depths at the boundary are projected from the interior and the points
+!! next to the boundary are not used across it.  On a flat bottom the points that are not next to the boundary
+!! or the walls have the thickness and viscosity of the drag without channels, and so do the points of the boundary
+!! face, where the bottom is as deep as in the interior.
+subroutine test_channel_obc(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type) :: fx ! The model setup
+  type(sv_state), target :: st ! The state of the test
+  type(obc_case) :: oc ! The open boundary structure and the copy of the grid
+  real :: ustar, urms, bbl ! The expected friction velocity [m s-1], speed [m s-1], thickness [m]
+  integer :: i, j, io, jo, k ! Indices, and the offsets of the global indices of the boundaries
+
+  call begin_obc(fx, st, oc, "sv_obc_chan", [character(len=100) :: 'CHANNEL_DRAG = True', 'DRAG_BG_VEL = 0.02'], &
+                 [character(len=100) :: 'OBC_NUMBER_OF_SEGMENTS = 4', 'OBC_SEGMENT_001 = "I=3,J=0:N,SIMPLE"', &
+                  'OBC_SEGMENT_002 = "J=4,I=4:N,SIMPLE"', 'OBC_SEGMENT_003 = "I=2,J=N:0,SIMPLE"', &
+                  'OBC_SEGMENT_004 = "J=6,I=N:4,SIMPLE"'])
+  io = fx%G%isc - 1 ; jo = fx%G%jsc - 1
+  call set_flow(fx, st, 0.3, 0.1)
+  call run_bbl(fx, st)
+  call flow_properties(0.3, 0.1, ustar, urms, bbl)
+  do j=jo+2,jo+3 ; do i=io+4,io+6
+    call check_real(error, st%visc%bbl_thick_u(i,j) * fx%US%Z_to_m, bbl, thr=1.0e-9*bbl, &
+                    more="channel drag away from the open boundaries, thickness at "//to_str(i)//","//to_str(j))
+    call check_real(error, st%visc%Kv_bbl_u(i,j) * fx%GV%HZ_T_to_m2_s, sqrt(cdrag) * ustar * bbl, &
+                    thr=1.0e-9*sqrt(cdrag) * ustar * bbl, &
+                    more="channel drag away from the open boundaries, viscosity at "//to_str(i)//","//to_str(j))
+    do k=1,fx%GV%ke
+      call check_real(error, st%visc%Ray_u(i,j,k), 0.0, thr=0.0, &
+                      more="no Rayleigh drag away from the open boundaries at "//to_str(i)//","//to_str(j))
+    enddo
+  enddo ; enddo
+  do j=jo+2,jo+3 ; do i=io+4,io+6
+    call check(error, st%visc%bbl_thick_v(i,j) > 0.0, .true., &
+               more="the boundary layer at v-points is set, "//to_str(i)//","//to_str(j))
+  enddo ; enddo
+  call end_obc(fx, st, oc)
+end subroutine test_channel_obc
+
+!> The meridional velocity at a u-point and the zonal velocity at a v-point next to an open boundary count the
+!! boundary points with twice the thickness of the interior cell and nothing from the other side.  A southern boundary
+!! on the v-points of one row and an eastern boundary on the u-points of one column are used, with thicknesses and
+!! velocities that vary, and the expected values are the weighted means, worked out by hand.
+subroutine test_cross_velocity_obc(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type) :: fx ! The model setup
+  type(sv_state), target :: st ! The state of the test
+  type(obc_case) :: oc ! The open boundary structure and the copy of the grid
+  real, allocatable :: mask_u(:,:), mask_v(:,:) ! The masks of the velocity points [nondim]
+  real :: w(4), vals(4), vexp ! Weights [m], velocities [m s-1] and expected average [m s-1]
+  integer :: i, j, k, io, jo ! Indices and the offsets of the global indices of the boundaries
+
+  call begin_obc(fx, st, oc, "sv_obc_cross", [character(len=100) ::], &
+                 [character(len=100) :: 'OBC_NUMBER_OF_SEGMENTS = 2', 'OBC_SEGMENT_001 = "I=3,J=0:N,SIMPLE"', &
+                  'OBC_SEGMENT_002 = "J=4,I=4:N,SIMPLE"'])
+  allocate(mask_u(fx%G%IsdB:fx%G%IedB,fx%G%jsd:fx%G%jed), source=1.0)
+  allocate(mask_v(fx%G%isd:fx%G%ied,fx%G%JsdB:fx%G%JedB), source=1.0)
+  io = fx%G%isc - 1 ; jo = fx%G%jsc - 1 ; k = 2
+  do j=fx%G%jsd,fx%G%jed ; do i=fx%G%isd,fx%G%ied
+    st%h(i,j,k) = (50.0 + 10.0 * real(i) + 3.0 * real(j)) * fx%GV%m_to_H
+  enddo ; enddo
+  do j=fx%G%jsd,fx%G%jed ; do i=fx%G%IsdB,fx%G%IedB
+    st%u(i,j,k) = (0.1 * real(i) + 0.03 * real(j)) * fx%US%m_s_to_L_T
+  enddo ; enddo
+  do j=fx%G%JsdB,fx%G%JedB ; do i=fx%G%isd,fx%G%ied
+    st%v(i,j,k) = (0.05 * real(i) - 0.02 * real(j)) * fx%US%m_s_to_L_T
+  enddo ; enddo
+
+  ! The u-point (i,j) is just north of the boundary, with the v-points of the boundary to its south.  The southern
+  ! boundary faces use twice the thickness of the cell to their north, and the others the sum of the two cells.
+  i = io + 5 ; j = jo + 5
+  w = [2.0 * h2(st, fx, i, j), 2.0 * h2(st, fx, i+1, j), h2(st, fx, i, j) + h2(st, fx, i, j+1), &
+       h2(st, fx, i+1, j) + h2(st, fx, i+1, j+1)]
+  vals = [(0.05 * real(i) - 0.02 * real(j-1)), (0.05 * real(i+1) - 0.02 * real(j-1)), &
+          (0.05 * real(i) - 0.02 * real(j)), (0.05 * real(i+1) - 0.02 * real(j))]
+  vexp = (w(1) * vals(1) + w(2) * vals(2) + w(3) * vals(3) + w(4) * vals(4)) / sum(w)
+  call check_real(error, set_v_at_u(st%v, st%h, fx%G, fx%GV, i, j, k, mask_v, st%OBC) * fx%US%L_T_to_m_s, vexp, &
+                  thr=1.0e-12, more="v at a u-point north of a southern boundary")
+  ! Closing the boundary face makes it count for nothing
+  mask_v(i,j-1) = 0.0 ; w(1) = 0.0
+  vexp = (w(1) * vals(1) + w(2) * vals(2) + w(3) * vals(3) + w(4) * vals(4)) / sum(w)
+  call check_real(error, set_v_at_u(st%v, st%h, fx%G, fx%GV, i, j, k, mask_v, st%OBC) * fx%US%L_T_to_m_s, vexp, &
+                  thr=1.0e-12, more="v at a u-point with a closed boundary face")
+
+  ! The v-point (i,j) is just east of the eastern boundary with the u-points of the boundary to its west.  The boundary
+  ! faces use twice the thickness of the cell to their west.
+  i = io + 4 ; j = jo + 2
+  w = [2.0 * st%h(i-1,j,k) * fx%GV%H_to_m, 2.0 * st%h(i-1,j+1,k) * fx%GV%H_to_m, &
+       (st%h(i,j,k) + st%h(i+1,j,k)) * fx%GV%H_to_m, (st%h(i,j+1,k) + st%h(i+1,j+1,k)) * fx%GV%H_to_m]
+  vals = [(0.1 * real(i-1) + 0.03 * real(j)), (0.1 * real(i-1) + 0.03 * real(j+1)), &
+          (0.1 * real(i) + 0.03 * real(j)), (0.1 * real(i) + 0.03 * real(j+1))]
+  vexp = (w(1) * vals(1) + w(2) * vals(2) + w(3) * vals(3) + w(4) * vals(4)) / sum(w)
+  call check_real(error, set_u_at_v(st%u, st%h, fx%G, fx%GV, i, j, k, mask_u, st%OBC) * fx%US%L_T_to_m_s, vexp, &
+                  thr=1.0e-12, more="u at a v-point east of an eastern boundary")
+  ! Without the boundaries the weights of the boundary points are those of the sums of the cells on both sides
+  nullify(st%CS%OBC)
+  w(1) = (st%h(i-1,j,k) + st%h(i,j,k)) * fx%GV%H_to_m ; w(2) = (st%h(i-1,j+1,k) + st%h(i,j+1,k)) * fx%GV%H_to_m
+  vexp = (w(1) * vals(1) + w(2) * vals(2) + w(3) * vals(3) + w(4) * vals(4)) / sum(w)
+  call check_real(error, set_u_at_v(st%u, st%h, fx%G, fx%GV, i, j, k, mask_u, st%CS%OBC) * fx%US%L_T_to_m_s, vexp, &
+                  thr=1.0e-12, more="u at a v-point with no open boundaries")
+  call end_obc(fx, st, oc)
+end subroutine test_cross_velocity_obc
+
+!> The thickness of layer 2 in a tracer cell [m]
+real function h2(st, fx, i, j)
+  type(sv_state),          intent(in) :: st !< The state
+  type(test_fixture_type), intent(in) :: fx !< The model setup
+  integer,                 intent(in) :: i  !< The i-index of the cell
+  integer,                 intent(in) :: j  !< The j-index of the cell
+
+  h2 = st%h(i,j,2) * fx%GV%H_to_m
+end function h2
 
 end module MOM_set_visc_tests

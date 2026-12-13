@@ -94,6 +94,8 @@ subroutine collect_tests(tests)
     new_unittest("law of the wall bottom boundary layer mixing", test_lotw), &
     new_unittest("law of the wall mixing driven by Rayleigh drag", test_lotw_rayleigh), &
     new_unittest("mixed layer radiation", test_ml_rad), &
+    new_unittest("mixed layer radiation below a mixed layer of several layers", test_ml_rad_deep), &
+    new_unittest("bottom drag mixing below a bulk mixed layer is limited by the entrainment", test_bulk_bbl), &
     new_unittest("user-specified diffusivity", test_user_change), &
     new_unittest("debugging output does not change results", test_debug), &
     new_unittest("bottom boundary layer TKE is zero without bottom drag mixing", test_bbl_tke_off), &
@@ -1285,6 +1287,161 @@ subroutine test_ml_rad(error)
     call finish(fx, c)
   enddo
 end subroutine test_ml_rad
+
+!> The turbulence that is radiated from the base of a mixed layer of two layers, with the energy flux
+!! mstar ML_RAD_COEFF ustar^3, that decays through the mixed layer by exp(-h_ml sqrt(len2)) if ML_RAD_APPLY_TKE_DECAY
+!! is true, with len2 = TKE_DECAY^2 f^2 / ustar^2 the inverse square of the decay length.  The deposition in each layer
+!! below it is the energy flux times the conversion to diffusivity times 1 - exp(-z1), with z1 the thickness of the
+!! layer times the inverse decay length I_decay = sqrt((len2 h_sq + 1) / h_sq), h_sq = (ML_RAD_EFOLD_COEFF h_ml)^2,
+!! and the rest continues to the layer below.  The rotation used for f is the Coriolis parameter, the absolute
+!! rotation 2 Omega, or a mix of them set by ML_OMEGA_FRAC.  Each layer is limited by ML_RAD_KD_MAX.  The case with
+!! ML_RAD_BUG divides the deposition in the layers below the first by their thickness in meters.
+subroutine test_ml_rad_deep(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type) :: fx ! The model setup
+  type(sd_case), target :: c ! The state and structures of the test
+  real, parameter :: ustar = 0.01 ! The friction velocity [m s-1]
+  real, parameter :: frac(5) = [0.0, 1.0, 0.5, 0.0, 0.0] ! ML_OMEGA_FRAC of each case [nondim]
+  real, parameter :: kdmax(5) = [1.0e-3, 1.0e-3, 1.0e-3, 1.0e-3, 2.0e-5] ! ML_RAD_KD_MAX of each case [m2 s-1]
+  real :: kdl(5), kdi(6) ! The expected layer and interface diffusivities [m2 s-1]
+  real :: f_sq, flux, len2, h_ml, h_sq, i_decay, z1, ttk, kd_ml, kd_k ! Quantities of the formulas, in MKS units
+  integer :: n, k, nz, nkml_save, nkmb_save
+  character(len=60) :: lines(5) ! The parameters of each case
+
+  do n=1,5
+    lines(1) = 'BOTTOMDRAGLAW = False' ; lines(2) = 'ML_RADIATION = True'
+    lines(3) = 'SIMPLE_TKE_TO_KD = True' ; lines(4) = 'KD_MAX = 1.0'
+    lines(5) = 'ML_RAD_BUG = False'
+    if (n == 4) lines(5) = 'ML_RAD_APPLY_TKE_DECAY = False'
+    if (n == 5) lines(5) = 'ML_RAD_BUG = True'
+    call begin(fx, c, "sd_ml_rad_deep"//to_str(n), [character(len=60) :: lines, &
+                                                   'ML_OMEGA_FRAC = '//to_real(frac(n)), &
+                                                   'ML_RAD_KD_MAX = '//to_real(kdmax(n))])
+    nz = fx%GV%ke
+    nkml_save = fx%GV%nkml ; nkmb_save = fx%GV%nk_rho_varies
+    fx%GV%nkml = 2 ; fx%GV%nk_rho_varies = 3
+    call set_stratified(fx, c, N2_ref)
+    allocate(c%fluxes%ustar(fx%G%isd:fx%G%ied,fx%G%jsd:fx%G%jed))
+    c%fluxes%ustar(:,:) = ustar * fx%US%m_to_Z * fx%US%T_to_s
+    call run_driver(fx, c)
+    ! The expected diffusivities, with the background of KD_ref everywhere
+    f_sq = f_cor_mks**2
+    if (frac(n) >= 1.0) then
+      f_sq = 4.0 * omega_s**2
+    else
+      f_sq = frac(n) * 4.0 * omega_s**2 + (1.0 - frac(n)) * f_sq
+    endif
+    h_ml = 2.0 * dz_m
+    flux = (1.2 * 0.2) * ustar**3
+    len2 = 2.5**2 * f_sq / ustar**2
+    if (n /= 4) flux = flux * exp(-h_ml * sqrt(len2))
+    h_sq = (0.2 * h_ml)**2
+    i_decay = sqrt((len2 * h_sq + 1.0) / h_sq)
+    kdl(:) = KD_ref ; kdi(:) = KD_ref ; kdi(6) = 0.0
+    z1 = dz_m * i_decay
+    ttk = 1.0 / (dz_m * (N2_ref + omega_s**2))
+    kd_ml = min(flux * ttk * (1.0 - exp(-z1)), kdmax(n))
+    flux = flux * exp(-z1)
+    kdl(1:3) = kdl(1:3) + kd_ml
+    kdi(2:3) = kdi(2:3) + kd_ml
+    kdi(4) = kdi(4) + 0.5 * kd_ml
+    do k=4,nz-1
+      kd_k = flux * ttk * (1.0 - exp(-z1))
+      if (n == 5) kd_k = flux * ttk * ((1.0 - exp(-z1)) / dz_m)
+      kd_k = min(kd_k, kdmax(n))
+      kdl(k) = kdl(k) + kd_k
+      kdi(k) = kdi(k) + 0.5 * kd_k ; kdi(k+1) = kdi(k+1) + 0.5 * kd_k
+      flux = flux * exp(-z1)
+    enddo
+    call check_columns(error, fx, c%Kd_lay, fx%GV%HZ_T_to_m2_s, kdl, "layer diffusivity with a mixed layer of two "// &
+                       "layers, case "//to_str(n), 1.0e-6)
+    call check_columns(error, fx, c%Kd_int, fx%GV%HZ_T_to_m2_s, kdi, "interface diffusivity with a mixed layer of "// &
+                       "two layers, case "//to_str(n), 1.0e-6)
+    call check(error, kd_ml > 0.0, .true., more="the radiated diffusivity is positive, case "//to_str(n))
+    call check(error, maxval(c%Kd_lay(fx%G%isc:fx%G%iec,fx%G%jsc:fx%G%jec,:)) * fx%GV%HZ_T_to_m2_s <= &
+               KD_ref + kdmax(n) * (1.0 + 1.0e-9), .true., &
+               more="no layer exceeds the maximum radiated diffusivity, case "//to_str(n))
+    fx%GV%nkml = nkml_save ; fx%GV%nk_rho_varies = nkmb_save
+    deallocate(c%fluxes%ustar)
+    call finish(fx, c)
+  enddo
+end subroutine test_ml_rad_deep
+
+!> With a bulk mixed layer of one mixed layer and one buffer layer, the layers below them in density coordinates are
+!! the interior layers, from layer kb, and bottom drag mixing is limited by the entrainment that the stratification
+!! allows: the diffusivity in the interior layers grows with the energy from bottom drag but saturates at a limit set by
+!! the density difference to the layers around it.  The mixed and buffer layers have only the background diffusivity,
+!! because they get no mixing from the bottom drag, and the diffusivity of the layer at the bottom is
+!! the background one.
+subroutine test_bulk_bbl(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type) :: fx ! The model setup
+  type(sd_case), target :: c ! The state and structures of the test
+  real, parameter :: loss(5) = [1.0e-9, 1.0e-7, 1.0e-5, 1.0e-1, 1.0e3] ! The energy from the bottom drag [m3 s-3]
+  real :: kd(5,5) ! The layer diffusivity for each energy, in each layer [m2 s-1]
+  real :: Rlay_save(5) ! The saved target densities of the layers [R ~> kg m-3]
+  real :: rho_k ! The density of a layer [kg m-3]
+  integer :: n, k, nz, nkml_save, nkmb_save, i, j
+
+  call begin(fx, c, "sd_bulk_bbl", [character(len=60) :: 'BBL_MIXING_MAX_DECAY = 0.0'])
+  nz = fx%GV%ke
+  nkml_save = fx%GV%nkml ; nkmb_save = fx%GV%nk_rho_varies
+  fx%GV%nkml = 1 ; fx%GV%nk_rho_varies = 2
+  c%CS%bulkmixedlayer = .true.
+  call set_stratified(fx, c, N2_ref)
+  Rlay_save(1:nz) = fx%GV%Rlay(1:nz)
+  do k=1,nz ; fx%GV%Rlay(k) = (1035.0 + 0.5 * real(k-1)) * fx%US%kg_m3_to_R ; enddo
+  do k=1,nz
+    rho_k = fx%GV%Rlay(k) * fx%US%R_to_kg_m3
+    if (k == 1) rho_k = 1034.0
+    if (k == 2) rho_k = 1034.5
+    c%T(:,:,k) = 10.0 * fx%US%degC_to_C
+    c%S(:,:,k) = ((rho_k - (1000.0 - 0.2 * 10.0)) / 0.8) * fx%US%ppt_to_S
+  enddo
+  do n=1,5
+    call set_bbl_forcing(fx, c, 0.5, loss(n))
+    call run_driver(fx, c)
+    do k=1,nz ; kd(k,n) = c%Kd_lay(fx%G%isc,fx%G%jsc,k) * fx%GV%HZ_T_to_m2_s ; enddo
+    do j=fx%G%jsc,fx%G%jec ; do i=fx%G%isc,fx%G%iec
+      call check_real_array(error, c%Kd_lay(i,j,:) * fx%GV%HZ_T_to_m2_s, kd(:,n), thr=1.0e-12, &
+                            more="every column has the same diffusivity, energy case "//to_str(n))
+    enddo ; enddo
+    call check_real_array(error, kd(1:2,n), [KD_ref, KD_ref], thr=1.0e-12, &
+                          more="the mixed and buffer layers have the background diffusivity, energy case "//to_str(n))
+    call check_real(error, kd(nz,n), KD_ref, thr=1.0e-12, &
+                    more="the bottom layer has the background diffusivity, energy case "//to_str(n))
+    call check(error, minval(kd(:,n)) >= KD_ref * (1.0 - 1.0e-9), .true., &
+               more="no layer has less than the background diffusivity, energy case "//to_str(n))
+    if (n > 1) then
+      do k=3,nz-1
+        call check(error, kd(k,n) >= kd(k,n-1) * (1.0 - 1.0e-9), .true., &
+                   more="the diffusivity of layer "//to_str(k)//" does not decrease with more energy, case "//to_str(n))
+      enddo
+    endif
+  enddo
+  call check(error, kd(nz-1,3) > 2.0 * KD_ref, .true., more="a moderate energy mixes the layer above the bottom layer")
+  call check(error, kd(nz-1,3) > kd(nz-1,2), .true., more="more energy gives more mixing in the layer above the bottom")
+  call check(error, kd(nz-1,4) > kd(nz-1,3), .true., more="much more energy gives still more mixing")
+  ! The diffusivity is limited by the entrainment that the layer below it allows, the energy that is needed to
+  ! entrain all of that layer, (h + dh_max) maxEnt / dt, with maxEnt = 100 m, the thickness of the layer
+  ! below, and dh_max = maxEnt (1 + 1) because the layers are equally spaced in density.
+  call check_real(error, kd(nz-1,5), 300.0 * 100.0 / dt_s, rel=.true., thr=1.0e-3, &
+                  more="the layer above the bottom layer is limited by the entrainment from the layer below it")
+  call check(error, maxval(kd(3:nz-1,5)) <= 300.0 * 100.0 / dt_s * (1.0 + 1.0e-3), .true., &
+             more="no interior layer is mixed above the limit of the entrainment, at the largest energy")
+  fx%GV%nkml = nkml_save ; fx%GV%nk_rho_varies = nkmb_save ; fx%GV%Rlay(1:nz) = Rlay_save(1:nz)
+  call finish(fx, c)
+end subroutine test_bulk_bbl
+
+!> The text of a real number for a parameter file
+function to_real(x) result(s)
+  real, intent(in) :: x !< The number
+  character(len=:), allocatable :: s !< Its text
+  character(len=32) :: buf ! A buffer for the number
+
+  write(buf, '(es14.6)') x
+  s = trim(adjustl(buf))
+end function to_real
 
 !> Shear-driven mixing from the kappa-shear scheme is added to the background diffusivity, and the same
 !! diffusivity is found by calling the kappa-shear driver directly.  Whether the shear is found at tracer points

@@ -21,7 +21,10 @@ use MOM_hor_visc, only : hor_visc_CS, hor_visc_init, hor_visc_end, horizontal_vi
 use MOM_hor_visc, only : smooth_GME
 use MOM_lateral_mixing_coeffs, only : VarMix_CS
 use MOM_MEKE_types, only : MEKE_type
+use MOM_barotropic, only : barotropic_CS
+use MOM_open_boundary, only : ocean_OBC_type
 use MOM_stochastics, only : stochastic_CS
+use MOM_thickness_diffuse, only : thickness_diffuse_CS
 use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end
 use MOM_testdrive_utils, only : check, check_real
 use MOM_variables, only : thermo_var_ptrs, accel_diag_ptrs
@@ -31,6 +34,7 @@ implicit none ; private
 
 public :: collect_tests
 public :: hv_state, hv_setup, hv_set_vel, hv_run, hv_finish, set_uy_flow, set_random_flow
+public :: cmp_u, cmp_v, alloc_u, alloc_v, lam, x_cell, x_face, y_cell, n_i, n_j, grid_mks, real_str
 
 real, parameter :: pi = 4.0 * atan(1.0)  !< The ratio of the circumference of a circle to its diameter [nondim]
 real, parameter :: h_m = 100.0           !< The thickness of each layer [m]
@@ -158,16 +162,20 @@ subroutine grid_mks(fx, dxm, dym)
 end subroutine grid_mks
 
 !> Set up a test: open its parameters, initialize the horizontal viscosity and allocate the state.
-subroutine hv_setup(fx, st, name, lines, ADp)
+subroutine hv_setup(fx, st, name, lines, ADp, opened)
   type(test_fixture_type), intent(inout) :: fx    !< The model setup
   type(hv_state),          intent(inout) :: st    !< The state, which is allocated here
   character(len=*),        intent(in)    :: name  !< The name of the test, used for its parameter file
   character(len=*),        intent(in)    :: lines(:) !< Lines of MOM_input text for the test
   type(accel_diag_ptrs), optional, intent(in) :: ADp !< The acceleration diagnostics to register
+  logical, optional,       intent(in)    :: opened !< If true, the caller has already opened the fixture
+                                               !! with the parameters of base_lines, as for open boundaries
   ! Local variables
   integer :: isd, ied, jsd, jed, IsdB, IedB, JsdB, JedB, nz
+  logical :: open_here ! True if the fixture is opened here
 
-  call test_fixture_init(fx, name, [ character(len=100) :: base_lines, lines ])
+  open_here = .true. ; if (present(opened)) open_here = .not.opened
+  if (open_here) call test_fixture_init(fx, name, [ character(len=100) :: base_lines, lines ])
   call hor_visc_init(fx%Time, fx%G, fx%GV, fx%US, fx%PF, fx%diag, st%CS, ADp)
   isd = fx%G%isd ; ied = fx%G%ied ; jsd = fx%G%jsd ; jed = fx%G%jed
   IsdB = fx%G%IsdB ; IedB = fx%G%IedB ; JsdB = fx%G%JsdB ; JedB = fx%G%JedB ; nz = fx%GV%ke
@@ -202,7 +210,7 @@ subroutine hv_set_vel(fx, st)
 end subroutine hv_set_vel
 
 !> Run the horizontal viscosity with the velocities in the state
-subroutine hv_run(fx, st, hu_cont, hv_cont, STOCH, ADp)
+subroutine hv_run(fx, st, hu_cont, hv_cont, STOCH, ADp, OBC, BT, TD)
   type(test_fixture_type), intent(inout) :: fx !< The model setup
   type(hv_state),          intent(inout) :: st !< The state
   real, optional,          intent(inout) :: hu_cont(fx%G%IsdB:,fx%G%jsd:,:) !< Layer thickness at u-points
@@ -211,11 +219,16 @@ subroutine hv_run(fx, st, hu_cont, hv_cont, STOCH, ADp)
                                                !! [H ~> m or kg m-2]
   type(stochastic_CS), optional, intent(inout) :: STOCH !< The stochastic control structure
   type(accel_diag_ptrs), optional, intent(in) :: ADp !< The acceleration diagnostics
+  type(ocean_OBC_type), optional, pointer :: OBC !< The open boundaries
+  type(barotropic_CS), optional, intent(in) :: BT !< The barotropic control structure, with its time-averaged
+                                               !! velocities set for the GME
+  type(thickness_diffuse_CS), optional, intent(in) :: TD !< The thickness diffusion control structure, with
+                                               !! its GME diffusivities set
 
   call hv_set_vel(fx, st)
   call horizontal_viscosity(st%u, st%v, st%h, st%uh, st%vh, st%diffu, st%diffv, st%MEKE, st%VarMix, &
-                            fx%G, fx%GV, fx%US, st%CS, st%tv, dt_s*fx%US%s_to_T, hu_cont=hu_cont, hv_cont=hv_cont, &
-                            STOCH=STOCH, ADp=ADp)
+                            fx%G, fx%GV, fx%US, st%CS, st%tv, dt_s*fx%US%s_to_T, OBC=OBC, BT=BT, TD=TD, &
+                            hu_cont=hu_cont, hv_cont=hv_cont, STOCH=STOCH, ADp=ADp)
 end subroutine hv_run
 
 !> Release the horizontal viscosity and the fixture

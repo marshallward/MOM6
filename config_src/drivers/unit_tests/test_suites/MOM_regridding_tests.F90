@@ -22,7 +22,10 @@ use MOM_regridding, only : set_regrid_max_depths, set_regrid_max_thickness, regr
 use MOM_regridding, only : set_h_neglect, set_dz_neglect, check_grid_column
 use MOM_regridding, only : inflate_vanished_layers_old, convective_adjustment
 use MOM_regridding, only : set_target_densities, set_target_densities_from_GV
-use MOM_regridding, only : get_zlike_CS, get_sigma_CS, get_rho_CS
+use MOM_regridding, only : get_zlike_CS, get_sigma_CS, get_rho_CS, setCoordinateResolution
+use MOM_regridding, only : set_target_densities_from_GV
+use netcdf, only : nf90_create, nf90_open, nf90_redef, nf90_enddef, nf90_def_dim, nf90_def_var, nf90_put_var
+use netcdf, only : nf90_close, NF90_CLOBBER, NF90_WRITE, NF90_DOUBLE, NF90_NOERR
 use MOM_hybgen_regrid, only : hybgen_regrid_CS
 use MOM_grid, only : ocean_grid_type
 use MOM_io, only : MOM_netCDF_file, MOM_infra_file, MOM_field, vardesc, var_desc
@@ -79,7 +82,12 @@ subroutine collect_tests(tests)
     new_unittest("negligible thicknesses depend on the answer date", test_neglect), &
     new_unittest("inflate vanished layers", test_inflate_vanished), &
     new_unittest("convective adjustment sorts unstable columns", test_convective_adjustment), &
-    new_unittest("uniform resolution of each coordinate", test_uniform_resolution) ]
+    new_unittest("uniform resolution of each coordinate", test_uniform_resolution), &
+    new_unittest("resolution from the tables of the World Ocean Atlas", test_woa_tables), &
+    new_unittest("default variable names of coordinate files", test_file_default_names), &
+    new_unittest("HyCOM1 coordinate from a map of profiles", test_hycom1_map), &
+    new_unittest("depth-dependent time filter in its transition ranges", test_filter_sweep), &
+    new_unittest("setters of the resolution, densities and maximum depths", test_setters) ]
 end subroutine collect_tests
 
 
@@ -1343,5 +1351,320 @@ subroutine test_uniform_resolution(error)
   call check_real_array(error, uniformResolution(4, "RHO", 1000.0, 1010.0, 1030.0), [5., 5., 5., 5.], &
                         more="rho uniform resolution is the density range over the number of layers", thr=1.0e-12)
 end subroutine test_uniform_resolution
+
+!> Delete a file if it exists, so that a program can be run again in the same directory
+subroutine remove_file(filename)
+  character(len=*), intent(in) :: filename !< The name of the file
+  integer :: unit_nc ! The unit number of the file
+  logical :: found ! True if the file exists
+
+  inquire(file=trim(filename), exist=found)
+  if (found) then
+    open(newunit=unit_nc, file=trim(filename), status='old')
+    close(unit_nc, status='delete')
+  endif
+end subroutine remove_file
+
+!> Write one or two dimensional arrays to a netCDF file, with a dimension for each of their axes, as the files
+!! that coordinates are read from.  If create is true the file is created, and otherwise the variable is added.
+subroutine write_nc_array(filename, varname, values, create)
+  character(len=*), intent(in) :: filename !< The name of the file
+  character(len=*), intent(in) :: varname  !< The name of the variable
+  real,             intent(in) :: values(:,:) !< The values, with one length-1 axis for a vector [arbitrary]
+  logical,          intent(in) :: create   !< If true, create the file
+  integer :: ncid, dimids(2), varid, rc ! The file, dimension and variable identifiers and a return code
+
+  if (create) then
+    call remove_file(filename)
+    rc = nf90_create(trim(filename), NF90_CLOBBER, ncid)
+  else
+    rc = nf90_open(trim(filename), NF90_WRITE, ncid)
+    rc = nf90_redef(ncid)
+  endif
+  rc = nf90_def_dim(ncid, trim(varname)//"_x", size(values, 1), dimids(1))
+  rc = nf90_def_dim(ncid, trim(varname)//"_y", size(values, 2), dimids(2))
+  if (size(values, 2) == 1) then
+    rc = nf90_def_var(ncid, trim(varname), NF90_DOUBLE, dimids(1:1), varid)
+  else
+    rc = nf90_def_var(ncid, trim(varname), NF90_DOUBLE, dimids, varid)
+  endif
+  rc = nf90_enddef(ncid)
+  if (size(values, 2) == 1) then
+    rc = nf90_put_var(ncid, varid, values(:,1))
+  else
+    rc = nf90_put_var(ncid, varid, values)
+  endif
+  rc = nf90_close(ncid)
+end subroutine write_nc_array
+
+!> The coordinate resolution that follows from the tables of the World Ocean Atlas.  Beyond the end of a table
+!! the last layer is as thick as it needs to be to reach the maximum depth, and the layers that are above that
+!! do not depend on the depth.  The tables of 39 layers (WOA09INT), 136 layers (WOA23INT) and 40 layers (WOA09) add
+!! up to 9000, 9000 and 9250 m, and their first layers are 10, 5 and 5 m thick.
+subroutine test_woa_tables(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type) :: fx ! The test fixture
+  type(regridding_CS) :: CS ! The regridding control structure
+  character(len=12), parameter :: cfg(3) = [character(len=12) :: 'WOA09INT', 'WOA23INT', 'WOA09'] ! Tables
+  real, parameter :: first(3) = [10.0, 5.0, 5.0] ! The thickness of the first layer of each table [m]
+  real, parameter :: table_sum(3) = [9000.0, 9000.0, 9250.0] ! The total thickness of each table [m]
+  integer, parameter :: nlay(3) = [39, 136, 40] ! The numbers of layers of each table
+  real, allocatable :: r_shallow(:), r_deep(:), r_ten(:) ! Resolution for 1000 m, 9500 m and 9500 m with 10 layers [m]
+  integer :: n ! A table index
+
+  do n=1,3
+    call test_fixture_init(fx, "woa_shallow"//to_string(n), [character(len=60) :: &
+                           'ALE_COORDINATE_CONFIG = "'//trim(cfg(n))//'"'])
+    call initialize_regridding(CS, fx%G, fx%GV, fx%US, 1000.0*fx%US%m_to_Z, fx%PF, mdl, "ZSTAR", "", "")
+    r_shallow = getCoordinateResolution(CS, undo_scaling=.true.)
+    call end_regridding(CS)
+    call test_fixture_end(fx)
+    call test_fixture_init(fx, "woa_deep"//to_string(n), [character(len=60) :: &
+                           'ALE_COORDINATE_CONFIG = "'//trim(cfg(n))//'"'])
+    call initialize_regridding(CS, fx%G, fx%GV, fx%US, 9500.0*fx%US%m_to_Z, fx%PF, mdl, "ZSTAR", "", "")
+    r_deep = getCoordinateResolution(CS, undo_scaling=.true.)
+    call end_regridding(CS)
+    call test_fixture_end(fx)
+    call test_fixture_init(fx, "woa_ten"//to_string(n), [character(len=60) :: &
+                           'ALE_COORDINATE_CONFIG = "'//trim(cfg(n))//':10"'])
+    call initialize_regridding(CS, fx%G, fx%GV, fx%US, 9500.0*fx%US%m_to_Z, fx%PF, mdl, "ZSTAR", "", "")
+    r_ten = getCoordinateResolution(CS, undo_scaling=.true.)
+    call end_regridding(CS)
+    call test_fixture_end(fx)
+
+    call check_real(error, sum(r_shallow), 1000.0, thr=1.0e-9, more=trim(cfg(n))//": layers add up to 1000 m")
+    call check_real(error, r_shallow(1), first(n), thr=1.0e-12, more=trim(cfg(n))//": first layer")
+    call check(error, size(r_deep), nlay(n) + 1, more=trim(cfg(n))//": the extra layer below the table")
+    call check_real(error, sum(r_deep), 9500.0, thr=1.0e-9, more=trim(cfg(n))//": layers add up to 9500 m")
+    call check_real(error, r_deep(nlay(n) + 1), 9500.0 - table_sum(n), thr=1.0e-9, &
+                    more=trim(cfg(n))//": the extra layer fills the depth below the table")
+    call check_real(error, sum(r_deep(1:nlay(n))), table_sum(n), thr=1.0e-9, more=trim(cfg(n))//": table total")
+    call check_real_array(error, r_shallow(1:size(r_shallow)-1), r_deep(1:size(r_shallow)-1), thr=0.0, &
+                          more=trim(cfg(n))//": layers above the last one do not depend on the depth")
+    call check(error, size(r_ten), 10, more=trim(cfg(n))//": number of layers from the string")
+    call check_real(error, sum(r_ten), 9500.0, thr=1.0e-9, more=trim(cfg(n))//": ten layers fill the depth")
+    call check_real_array(error, r_ten(1:9), r_deep(1:9), thr=0.0, more=trim(cfg(n))//": ten layers are the table")
+  enddo
+end subroutine test_woa_tables
+
+!> If a coordinate file does not say which variable to read, the resolution is read from dz, dsigma or ztest,
+!! in that order, and the target resolution is that of the first of them in the file
+subroutine test_file_default_names(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+
+  call write_nc_array("coord_dsigma_test.nc", "dsigma", reshape([0.1, 0.2, 0.3, 0.25, 0.15], [5, 1]), .true.)
+  call write_nc_array("coord_ztest_test.nc", "ztest", reshape([100., 150., 250., 300., 200.], [5, 1]), .true.)
+  call write_nc_array("coord_both_test.nc", "dsigma", reshape([0.1, 0.2, 0.3, 0.25, 0.15], [5, 1]), .true.)
+  call write_nc_array("coord_both_test.nc", "dz", reshape([100., 150., 250., 300., 200.], [5, 1]), .false.)
+  call check_config(error, "file_dsigma", "SIGMA", "FILE:./coord_dsigma_test.nc", [0.1, 0.2, 0.3, 0.25, 0.15])
+  call check_config(error, "file_ztest", "ZSTAR", "FILE:./coord_ztest_test.nc", [100., 150., 250., 300., 200.])
+  call check_config(error, "file_both", "ZSTAR", "FILE:./coord_both_test.nc", [100., 150., 250., 300., 200.])
+end subroutine test_file_default_names
+
+!> Regrid with a HyCOM1 coordinate whose profiles come from a file and are selected for every column by a map of
+!! profile numbers, which can be fractions.  A column whose map value is a whole number has the target densities and
+!! resolution of that profile, so it is regridded as with a coordinate with only that profile, and a column
+!! with a map value that is between two profiles has the weighted mean of the two profiles, which is half of the
+!! sum for 1.5.
+subroutine test_hycom1_map(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type) :: fx ! The test fixture
+  type(regridding_CS) :: CS ! The regridding control structure
+  type(remapping_CS) :: remapCS ! The remapping control structure
+  type(thermo_var_ptrs) :: tv ! The thermodynamic state
+  type(EOS_type), target :: EOS ! The equation of state
+  type(vardesc) :: vars(1) ! The description of the map
+  type(MOM_field) :: fields(1) ! The map in the file
+  type(MOM_infra_file) :: IO_handle ! The I/O handle of the file
+  real, allocatable :: h(:,:,:), h_new(:,:,:), dzI(:,:,:) ! Thicknesses and interface motion [H ~> m or kg m-2]
+  real, allocatable :: h_ref(:,:,:,:), dzI_ref(:,:,:) ! The thicknesses of the three single-profile runs and a motion
+  real, allocatable :: imap(:,:) ! The map of profile numbers [nondim]
+  real :: rho(6,3), dz(5,3) ! The target densities [kg m-3] and resolution [m] of two profiles and their mean
+  integer :: col_profile(4) ! The reference run that each column of the domain is compared with
+  integer :: i, j, n, io ! Indices and the offset of the column index
+
+  rho(:,1) = [1012., 1016., 1020., 1024., 1028., 1032.] ; rho(:,2) = [1013., 1018., 1021., 1025., 1029., 1034.]
+  dz(:,1) = [100., 150., 250., 300., 200.] ; dz(:,2) = [200., 200., 200., 200., 200.]
+  rho(:,3) = 0.5 * (rho(:,1) + rho(:,2)) ; dz(:,3) = 0.5 * (dz(:,1) + dz(:,2))
+  col_profile = [1, 2, 3, 1]
+
+  call test_fixture_init(fx, "hycom1_map_setup")
+  io = fx%G%isc - 1
+  call remove_file("hycom1_map_test.nc")
+  do n=1,3
+    call remove_file("hycom1_map_ref"//to_string(n)//".nc")
+    call write_hycom_file(fx, "hycom1_map_ref"//to_string(n)//".nc", rho(:,n), dz(:,n))
+  enddo
+  ! The map is 1, 2, 1.5 and 1 in the four columns of the domain, and the profiles are read as arrays of 5 or 6 layers
+  ! for each of two profiles
+  allocate(imap(fx%G%isd:fx%G%ied, fx%G%jsd:fx%G%jed), source=1.0)
+  do j=fx%G%jsd,fx%G%jed
+    imap(io+2,j) = 2.0 ; imap(io+3,j) = 1.5
+  enddo
+  vars(1) = var_desc("imap", "1", "Profile numbers", 'h', '1', '1')
+  call create_MOM_file(IO_handle, "hycom1_map_test.nc", vars, 1, fields, SINGLE_FILE, G=fx%G, GV=fx%GV)
+  call MOM_write_field(IO_handle, fields(1), fx%G%Domain, imap)
+  call IO_handle%close()
+  call write_nc_array("hycom1_map_test.nc", "rho2", rho(:,1:2), .false.)
+  call write_nc_array("hycom1_map_test.nc", "dz2", dz(:,1:2), .false.)
+  allocate(h_ref(fx%G%isd:fx%G%ied, fx%G%jsd:fx%G%jed, 5, 3))
+  call set_layers(fx, h)
+  call test_fixture_end(fx)
+  do n=1,3
+    call init_regrid(fx, CS, "hycom1_map_ref"//to_string(n), "HYCOM1", [character(len=100) :: &
+                     'EQN_OF_STATE = "LINEAR"', 'HYCOM1_REGRID_CONSERVATION_BUG = False', &
+                     'ALE_COORDINATE_CONFIG = "HYBRID:./hycom1_map_ref'//to_string(n)//'.nc,rho,dz"'])
+    call set_linear_state(fx, h, EOS, tv)
+    call initialize_remapping(remapCS, "PLM", answer_date=99991231)
+    call regrid_state(fx, CS, remapCS, h, tv, h_new, dzI_ref)
+    h_ref(:,:,:,n) = h_new(:,:,:)
+    call end_remapping(remapCS)
+    call end_state(tv)
+    deallocate(h_new, dzI_ref)
+    call end_regridding(CS)
+    call test_fixture_end(fx)
+  enddo
+
+  call init_regrid(fx, CS, "hycom1_map", "HYCOM1", [character(len=100) :: &
+                   'EQN_OF_STATE = "LINEAR"', 'HYCOM1_REGRID_CONSERVATION_BUG = False', &
+                   'ALE_COORDINATE_CONFIG = "HYBRID_MAP:./hycom1_map_test.nc,imap,rho2,dz2"'])
+  call check(error, get_regrid_size(CS), 5, more="HyCOM1 map layers")
+  call check_real_array(error, getCoordinateResolution(CS, undo_scaling=.true.), dz(:,1), &
+                        more="the nominal resolution of the map is that of the first profile", thr=1.0e-9)
+  call set_linear_state(fx, h, EOS, tv)
+  call initialize_remapping(remapCS, "PLM", answer_date=99991231)
+  call regrid_state(fx, CS, remapCS, h, tv, h_new, dzI)
+  call check_columns(error, "HyCOM1 map", fx, h, h_new, dzI)
+  do j=fx%G%jsc,fx%G%jec ; do i=fx%G%isc,fx%G%iec
+    call check_real_array(error, h_new(i,j,:)*fx%GV%H_to_m, h_ref(i,j,:,col_profile(i-io))*fx%GV%H_to_m, &
+                          more="map column "//to_string(i-io)//" is regridded as profile "// &
+                          to_string(col_profile(i-io)), thr=1.0e-9)
+  enddo ; enddo
+  call check(error, maxval(abs(h_ref(fx%G%isc+1,fx%G%jsc,:,1) - h_ref(fx%G%isc+1,fx%G%jsc,:,2))) > 1.0e-6, .true., &
+             more="the two profiles give different grids, so the map matters")
+  call end_remapping(remapCS)
+  call end_state(tv)
+  deallocate(h, h_new, dzI, h_ref, imap)
+  call end_regridding(CS)
+  call test_fixture_end(fx)
+end subroutine test_hycom1_map
+
+!> The depth-dependent time filter moves the interfaces between the full motion and the share of it that the
+!! old grid weight leaves, and the motion has the sign of the full motion.  This is tried for filters whose
+!! transition range is narrow, broad, in the middle of the column and with equal ends, so that interfaces cross the
+!! range when they move.
+subroutine test_filter_sweep(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type) :: fx ! The test fixture
+  type(regridding_CS) :: CS ! The regridding control structure
+  type(remapping_CS) :: remapCS ! A remapping control structure, which z* does not use
+  type(thermo_var_ptrs) :: tv ! The thermodynamic state, which z* does not use
+  real, allocatable :: h(:,:,:) ! Layer thicknesses [H ~> m or kg m-2]
+  real, allocatable :: h0(:,:,:), dz0(:,:,:) ! Thicknesses and interface motion with no filtering [H ~> m or kg m-2]
+  real, allocatable :: h1(:,:,:), dz1(:,:,:) ! Thicknesses and interface motion, filtered [H ~> m or kg m-2]
+  real, parameter :: zs(8) = [300., 200., 450., 450., 0., 500., 100., 380.] ! Shallow ends of the filter [m]
+  real, parameter :: zd(8) = [350., 350., 700., 460., 0., 500., 2000., 420.] ! Deep ends of the filter [m]
+  real, parameter :: wold(8) = [0.5, 0.5, 0.5, 0.3, 0.5, 0.5, 0.9, 0.2] ! The weights of the old grid [nondim]
+  real :: lo, hi ! The smallest and the largest motion that the filter allows [m]
+  integer :: i, j, k, n ! Grid indices and a case number
+
+  call init_regrid(fx, CS, "filter_sweep", "ZSTAR", ['ALE_COORDINATE_CONFIG = "PARAM"', res_param])
+  call set_layers(fx, h)
+  call regrid_state(fx, CS, remapCS, h, tv, h0, dz0)
+  do n=1,8
+    call set_regrid_params(CS, old_grid_weight=wold(n), depth_of_time_filter_shallow=zs(n)*fx%GV%m_to_H, &
+                           depth_of_time_filter_deep=zd(n)*fx%GV%m_to_H)
+    call regrid_state(fx, CS, remapCS, h, tv, h1, dz1)
+    call check_columns(error, "filter case "//to_string(n), fx, h, h1, dz1)
+    do j = fx%G%jsc, fx%G%jec ; do i = fx%G%isc, fx%G%iec ; do k = 2, 5
+      ! The motion is a fraction of the full motion that is between the weight of the new grid and one
+      lo = (1.0 - wold(n)) * abs(dz0(i,j,k)) * fx%GV%H_to_m
+      hi = abs(dz0(i,j,k)) * fx%GV%H_to_m
+      call check(error, abs(dz1(i,j,k))*fx%GV%H_to_m >= lo - 1.0e-9, .true., &
+                 more="filtered motion is at least the share of the new grid, case "//to_string(n))
+      call check(error, abs(dz1(i,j,k))*fx%GV%H_to_m <= hi + 1.0e-9, .true., &
+                 more="filtered motion is no more than the full motion, case "//to_string(n))
+      call check(error, dz1(i,j,k) * dz0(i,j,k) >= 0.0, .true., &
+                 more="filtered motion has the sign of the full motion, case "//to_string(n))
+    enddo ; enddo ; enddo
+    deallocate(h1, dz1)
+  enddo
+  deallocate(h, h0, dz0)
+  call end_regridding(CS)
+  call test_fixture_end(fx)
+end subroutine test_filter_sweep
+
+!> The setters of the target resolution, the target densities and the maximum depths.  A resolution that is set without
+!! a scale factor is in the units of the coordinate.  With a single layer the target densities of
+!! the vertical grid are from zero to twice the density of the layer.  A list of maximum depths that are negative
+!! and decrease gives the same maximum depths as the positive ones, which limit the HyCOM1 coordinate.
+subroutine test_setters(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type) :: fx ! The test fixture
+  type(regridding_CS) :: CS ! The regridding control structure
+  type(remapping_CS) :: remapCS ! The remapping control structure
+  type(thermo_var_ptrs) :: tv ! The thermodynamic state
+  type(EOS_type), target :: EOS ! The equation of state
+  real, allocatable :: h(:,:,:), h_pos(:,:,:), h_neg(:,:,:), dzI(:,:,:) ! Thicknesses and interface motion
+                                                                       ! [H ~> m or kg m-2]
+  real :: dz_new(5) ! A new resolution [Z ~> m]
+  integer :: n ! A case index
+
+  call init_regrid(fx, CS, "setters_zstar", "ZSTAR", ['ALE_COORDINATE_CONFIG = "PARAM"', res_param])
+  dz_new = fx%US%m_to_Z * [300., 100., 200., 250., 150.]
+  call setCoordinateResolution(dz_new, CS)
+  call check_real_array(error, getCoordinateResolution(CS, undo_scaling=.true.), [300., 100., 200., 250., 150.], &
+                        more="resolution set without a scale", thr=1.0e-9)
+  call setCoordinateResolution([400., 100., 100., 200., 200.], CS, scale=fx%US%m_to_Z)
+  call check_real_array(error, getCoordinateResolution(CS, undo_scaling=.true.), [400., 100., 100., 200., 200.], &
+                        more="resolution set with a scale", thr=1.0e-9)
+  call end_regridding(CS)
+  call test_fixture_end(fx)
+
+  call init_regrid(fx, CS, "setters_rho1", "RHO", [character(len=60) :: 'EQN_OF_STATE = "LINEAR"', &
+                   'ALE_COORDINATE_CONFIG = "PARAM"', 'ALE_RESOLUTION = 2.0'])
+  call check(error, get_regrid_size(CS), 1, more="a single layer of the density coordinate")
+  call set_target_densities_from_GV(fx%GV, fx%US, CS)
+  call check_real_array(error, getCoordinateInterfaces(CS, undo_scaling=.true.), &
+                        [0.0, 2.0 * fx%GV%Rlay(1) * fx%US%R_to_kg_m3], &
+                        more="the densities that bound a single layer", thr=1.0e-9)
+  call end_regridding(CS)
+  call test_fixture_end(fx)
+
+  call test_fixture_init(fx, "setters_depths_setup")
+  call write_hycom_file(fx, "setters_depths_test.nc", [1012., 1016., 1020., 1024., 1028., 1032.], &
+                        [100., 150., 250., 300., 200.])
+  call test_fixture_end(fx)
+  do n=1,2
+    call init_regrid(fx, CS, "setters_depths"//to_string(n), "HYCOM1", [character(len=90) :: &
+                     'EQN_OF_STATE = "LINEAR"', 'ALE_COORDINATE_CONFIG = "HYBRID:./setters_depths_test.nc,rho,dz"', &
+                     'HYCOM1_REGRID_CONSERVATION_BUG = False'])
+    if (n == 1) then
+      call set_regrid_max_depths(CS, [0., 80., 200., 400., 700., 1000.], fx%GV%m_to_H)
+    else
+      call set_regrid_max_depths(CS, [0., -80., -200., -400., -700., -1000.], fx%GV%m_to_H)
+    endif
+    call set_layers(fx, h)
+    call set_linear_state(fx, h, EOS, tv)
+    call initialize_remapping(remapCS, "PLM", answer_date=99991231)
+    if (n == 1) then
+      call regrid_state(fx, CS, remapCS, h, tv, h_pos, dzI)
+      h_pos(:,:,:) = h_pos(:,:,:) * fx%GV%H_to_m
+    else
+      call regrid_state(fx, CS, remapCS, h, tv, h_neg, dzI)
+      h_neg(:,:,:) = h_neg(:,:,:) * fx%GV%H_to_m
+    endif
+    call end_remapping(remapCS)
+    call end_state(tv)
+    deallocate(h, dzI)
+    call end_regridding(CS)
+    call test_fixture_end(fx)
+  enddo
+  call check_real_array(error, [h_neg(:,:,:)], [h_pos(:,:,:)], thr=1.0e-9, &
+                        more="maximum depths that are negative and decrease limit the grid as the positive ones")
+  call check_real(error, h_pos(lbound(h_pos,1)+2,lbound(h_pos,2)+2,1), 80.0, thr=1.0e-9, &
+                  more="the first interface below the surface is at the maximum depth of 80 m")
+  deallocate(h_pos, h_neg)
+end subroutine test_setters
 
 end module MOM_regridding_tests
