@@ -25,7 +25,8 @@ call set_test_diagnostics([character(len=60) :: 'ocean_model:PFuBT', 'ocean_mode
     'ocean_model:BTC_FA_u_E0', 'ocean_model:BTC_FA_u_WW', 'ocean_model:BTC_FA_u_W0', &
     'ocean_model:BTC_ubt_EE', 'ocean_model:BTC_ubt_WW', 'ocean_model:BTC_FA_v_NN', 'ocean_model:BTC_FA_v_N0', &
     'ocean_model:BTC_FA_v_SS', 'ocean_model:BTC_FA_v_S0', 'ocean_model:BTC_vbt_NN', 'ocean_model:BTC_vbt_SS', &
-    'ocean_model:uhbt0', 'ocean_model:vhbt0'])
+    'ocean_model:uhbt0', 'ocean_model:vhbt0', 'ocean_model:BTC_FA_u_rat0', 'ocean_model:BTC_FA_v_rat0', &
+    'ocean_model:BTC_FA_h_rat0'])
 call test_infra_init()
 call set_test_grid_params([character(len=40) :: 'NIGLOBAL = 8', 'NJGLOBAL = 6', 'NIHALO = 4', 'NJHALO = 4', &
                           'LENLON = 800.0', 'LENLAT = 600.0'])

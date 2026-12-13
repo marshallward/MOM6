@@ -53,6 +53,10 @@ implicit none ; private
 #include <MOM_memory.h>
 
 public :: collect_tests, standing_wave
+! These are shared with the tests of the options of the solver.
+public :: bt_state, init_bt, start_bt, set_eta, step_bt, end_bt, build_bt_obc, free_bt_obc, fill_BT_cont
+public :: obc_specified, obc_rest, geostrophic, area_sum, eta_ref, wave_number, iw, wave_recurrence, filter_weight
+public :: dt_s, dtbt_s, amp_m, f_s1, average_with_filter
 
 real, parameter :: dt_s = 3000.0      !< The baroclinic time step used for the tests [s]
 real, parameter :: dtbt_s = 300.0     !< The barotropic time step used for the tests, which is 10 steps per dt [s]
@@ -840,7 +844,8 @@ subroutine test_mass_source(error)
   call set_eta(fx, st, 1)
   call bt_mass_source(st%h, st%eta, .true., fx%G, fx%GV, st%CS)
   do j=fx%G%jsc,fx%G%jec ; do i=fx%G%isc,fx%G%iec
-    call check_real(error, st%CS%eta_cor(i,j) * fx%GV%H_to_m, 0.7 - st%eta(i,j) * fx%GV%H_to_m, thr=1.0e-12, &
+    call check_real(error, st%CS%eta_cor(i,j) * fx%GV%H_to_m, 0.7 - (st%eta(i,j) - eta_ref(fx)) * fx%GV%H_to_m, &
+                    thr=1.0e-12, &
                     more="correction is the local difference between the heights")
   enddo ; enddo
   ! When the layers fit the depth and the sea surface height is flat there is no correction.
@@ -868,6 +873,7 @@ subroutine test_mass_source_bound(error)
   do k=1,fx%GV%ke
     st%h(:,:,k) = (fx%G%bathyT(:,:) * fx%GV%Z_to_H + 0.7 * fx%GV%m_to_H) / real(fx%GV%ke)
   enddo
+  call set_eta(fx, st, 0)
   call bt_mass_source(st%h, st%eta, .true., fx%G, fx%GV, st%CS)
   call check_real(error, st%CS%eta_cor(fx%G%isc+1,fx%G%jsc+1) * fx%GV%H_to_m, 0.7, rel=.true., thr=1.0e-10, &
                   more="correction before the bound")
@@ -973,6 +979,7 @@ subroutine test_uniform_accel(error)
     is = fx%G%isc ; js = fx%G%jsc
     a = 2.0e-4 / fx%US%L_T2_to_m_s2
     st%bc_u(:,:,:) = a
+    call set_eta(fx, st, 0)
     if (mode == 4) then
       ! A bottom stress of 0.1 Pa, which the baroclinic solver has not applied to the lowest layer, decelerates the
       ! barotropic flow by the stress over the mass per unit area of the column.
@@ -997,8 +1004,9 @@ subroutine test_uniform_accel(error)
     call check_real(error, st%uhbtav(is,js+1) * fx%GV%H_to_m * fx%US%L_to_m**2 * fx%US%s_to_T, &
                     usum * fx%US%L_T_to_m_s * 1000.0 * fx%G%dyCu(is,js+1) * fx%US%L_to_m, rel=.true., &
                     thr=1.0e-8, more="transport is the velocity times the depth and the width")
-    call check_real(error, maxval(abs(st%eta_out(is:fx%G%iec,js:fx%G%jec))), 0.0, thr=1.0e-12, &
-                    more="a uniform zonal flow does not change the sea surface height")
+    call check_real(error, maxval(abs(st%eta_out(is:fx%G%iec,js:fx%G%jec) - eta_ref(fx))), 0.0, &
+                    thr=1.0e-12*(1.0 + abs(eta_ref(fx))), &
+                  more="a uniform zonal flow does not change the sea surface height")
     if (mode < 3) &
       call check_real(error, maxval(abs(st%acc_u(is-1:fx%G%iec,js:fx%G%jec,:))) * fx%US%L_T2_to_m_s2, 0.0, &
                       thr=1.0e-12, more="the barotropic solver adds no acceleration to a uniform forcing")
@@ -1425,6 +1433,9 @@ end subroutine geostrophic
 !! I = isc+5 with 1.0e6 m3 s-1.  Kind 2 has a northern boundary at J = jsc+1 with 3.0e6 m3 s-1 in each column and
 !! a southern boundary at J = jsc+3 with 1.0e6 m3 s-1.  Kind 3 has an eastern Flather boundary at I = isc+2 and a
 !! western boundary at I = isc+5 with a zero gradient, both with no flow and a sea surface height of 0 outside.
+!! Kind 4 has the same, with a northern Flather boundary at J = jsc+1 and a southern boundary with a zero gradient
+!! at J = jsc+3.  Kinds 5 and 6 are kinds 3 and 4 with the two boundaries exchanged, so that the western or southern
+!! boundary is the Flather boundary and the eastern or northern boundary has the zero gradient.
 subroutine build_bt_obc(fx, st, kind)
   type(test_fixture_type), intent(in)    :: fx   !< The model setup
   type(bt_state),          intent(inout) :: st   !< The state, whose OBC is allocated here
@@ -1437,24 +1448,27 @@ subroutine build_bt_obc(fx, st, kind)
   trans_mks = [3.0e6, 1.0e6]
   select case (kind)
     case (1) ; dir = [OBC_DIRECTION_E, OBC_DIRECTION_W]
-    case (2) ; dir = [OBC_DIRECTION_N, OBC_DIRECTION_S]
+    case (2, 4, 6) ; dir = [OBC_DIRECTION_N, OBC_DIRECTION_S]
     case default ; dir = [OBC_DIRECTION_E, OBC_DIRECTION_W]
   end select
   G_isc = fx%G%isc ; G_jsc = fx%G%jsc
   allocate(st%OBC)
   st%OBC%OBC_pe = .true. ; st%OBC%number_of_segments = 2
-  st%OBC%open_u_BCs_exist_globally = (kind == 3) ; st%OBC%open_v_BCs_exist_globally = .false.
+  st%OBC%open_u_BCs_exist_globally = (kind == 3) .or. (kind == 5)
+  st%OBC%open_v_BCs_exist_globally = (kind == 4) .or. (kind == 6)
   st%OBC%specified_u_BCs_exist_globally = (kind == 1) ; st%OBC%specified_v_BCs_exist_globally = (kind == 2)
-  st%OBC%Flather_u_BCs_exist_globally = (kind == 3) ; st%OBC%Flather_v_BCs_exist_globally = .false.
+  st%OBC%Flather_u_BCs_exist_globally = (kind == 3) .or. (kind == 5)
+  st%OBC%Flather_v_BCs_exist_globally = (kind == 4) .or. (kind == 6)
   allocate(st%OBC%segment(2))
   allocate(st%OBC%segnum_u(fx%G%IsdB:fx%G%IedB,fx%G%jsd:fx%G%jed), source=0)
   allocate(st%OBC%segnum_v(fx%G%isd:fx%G%ied,fx%G%JsdB:fx%G%JedB), source=0)
   do n=1,2
     associate (seg => st%OBC%segment(n))
-      seg%on_pe = .true. ; seg%direction = dir(n) ; seg%specified = (kind < 3) ; seg%open = (kind == 3)
-      seg%Flather = (kind == 3) .and. (n == 1) ; seg%gradient = (kind == 3) .and. (n == 2)
-      seg%is_E_or_W = (kind /= 2) ; seg%is_N_or_S = (kind == 2)
-      if (kind == 2) then
+      seg%on_pe = .true. ; seg%direction = dir(n) ; seg%specified = (kind < 3) ; seg%open = (kind >= 3)
+      seg%Flather = (kind >= 3) .and. ((n == 1) .eqv. (kind < 5)) ; seg%gradient = (kind >= 3) .and. .not.seg%Flather
+      seg%is_E_or_W = (kind == 1) .or. (kind == 3) .or. (kind == 5)
+      seg%is_N_or_S = .not.seg%is_E_or_W
+      if (seg%is_N_or_S) then
         f = G_jsc + 1 + 2*(n-1)
         seg%HI%JsdB = f ; seg%HI%JedB = f ; seg%HI%isd = fx%G%isc ; seg%HI%ied = fx%G%iec
         do i=fx%G%isc,fx%G%iec
@@ -1465,6 +1479,10 @@ subroutine build_bt_obc(fx, st, kind)
         do k=1,fx%GV%ke
           seg%normal_trans(:,:,k) = trans_mks(n) / real(fx%GV%ke) / (fx%GV%H_to_m * fx%US%L_to_m**2 * fx%US%s_to_T)
         enddo
+        if ((kind == 4) .or. (kind == 6)) then
+          allocate(seg%normal_vel_bt(fx%G%isd:fx%G%ied,fx%G%JsdB:fx%G%JedB), source=0.0)
+          allocate(seg%SSH(fx%G%isd:fx%G%ied,fx%G%JsdB:fx%G%JedB), source=0.0)
+        endif
       else
         f = G_isc + 2 + 3*(n-1)
         seg%HI%IsdB = f ; seg%HI%IedB = f ; seg%HI%jsd = fx%G%jsc ; seg%HI%jed = fx%G%jec
@@ -1476,7 +1494,7 @@ subroutine build_bt_obc(fx, st, kind)
         do k=1,fx%GV%ke
           seg%normal_trans(:,:,k) = trans_mks(n) / real(fx%GV%ke) / (fx%GV%H_to_m * fx%US%L_to_m**2 * fx%US%s_to_T)
         enddo
-        if (kind == 3) then
+        if ((kind == 3) .or. (kind == 5)) then
           allocate(seg%normal_vel_bt(fx%G%IsdB:fx%G%IedB,fx%G%jsd:fx%G%jed), source=0.0)
           allocate(seg%SSH(fx%G%IsdB:fx%G%IedB,fx%G%jsd:fx%G%jed), source=0.0)
         endif
@@ -1563,7 +1581,8 @@ subroutine obc_specified(error, name, kind, extra, cont_mode)
     enddo
     vol = real(ie-is+1) * (1.0e6 - 3.0e6) * dt_s
   endif
-  call check_real(error, area_sum(fx%G, st%eta_out) * fx%GV%H_to_m * fx%US%L_to_m**2, vol, rel=.true., thr=1.0e-9, &
+  call check_real(error, area_sum(fx%G, st%eta_out - eta_ref(fx)) * fx%GV%H_to_m * fx%US%L_to_m**2, vol, rel=.true., &
+                  thr=1.0e-9, &
                   more="the volume of the domain changes by the transports through the boundaries")
   call free_bt_obc(st)
   nullify(st%OBC)
@@ -1575,24 +1594,39 @@ end subroutine obc_specified
 !! zero-gradient boundaries.
 subroutine test_obc_rest(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
+
+  call obc_rest(error, "bt_obc_flather", 3, [character(len=60) :: 'USE_BT_CONT_TYPE = False', &
+                'BT_THICK_SCHEME = ARITHMETIC', 'DTBT = 300.0'], 0)
+end subroutine test_obc_rest
+
+!> Step the solver with a pair of Flather and zero-gradient boundaries for a fluid at rest.
+subroutine obc_rest(error, name, kind, extra, cont_mode, averaging)
+  type(error_type), allocatable, intent(inout) :: error !< All failures, if any
+  character(len=*), intent(in) :: name     !< A name for the test
+  integer,          intent(in) :: kind     !< The set of boundaries of build_bt_obc, which is 3 or 4
+  character(len=*), intent(in) :: extra(:) !< Lines of MOM_input text for the test
+  integer,          intent(in) :: cont_mode !< 0 to use the depths for the face areas, or 1 to use a BT_cont_type
+  logical, optional, intent(in) :: averaging !< If true, the solver posts its diagnostics
   ! Local variables
   type(test_fixture_type), target :: fx ! The model setup
   type(bt_state) :: st ! The barotropic solver and its state
   integer :: is, ie, js, je
 
-  call init_bt(fx, st, "bt_obc_flather", [character(len=60) :: 'USE_BT_CONT_TYPE = False', &
-               'BT_THICK_SCHEME = ARITHMETIC', 'DTBT = 300.0'])
-  call build_bt_obc(fx, st, 3)
+  call init_bt(fx, st, name, extra)
+  call build_bt_obc(fx, st, kind)
   call start_bt(fx, st)
   is = fx%G%isc ; ie = fx%G%iec ; js = fx%G%jsc ; je = fx%G%jec
-  call step_bt(fx, st)
-  call check_real(error, maxval(abs(st%eta_out(is:ie,js:je))), 0.0, more="sea surface height stays flat")
+  if (cont_mode > 0) call fill_BT_cont(fx, st, .false.)
+  call set_eta(fx, st, 0)
+  call step_bt(fx, st, averaging=averaging)
+  call check_real(error, maxval(abs(st%eta_out(is:ie,js:je) - eta_ref(fx))), 0.0, thr=1.0e-14*abs(eta_ref(fx)), &
+                  more="sea surface height stays flat")
   call check_real(error, maxval(abs(st%uhbtav(is-1:ie,js:je))), 0.0, more="no zonal transport")
   call check_real(error, maxval(abs(st%vhbtav(is:ie,js-1:je))), 0.0, more="no meridional transport")
   call free_bt_obc(st)
   nullify(st%OBC)
   call end_bt(fx, st)
-end subroutine test_obc_rest
+end subroutine obc_rest
 
 !> A uniform zonal velocity that is beyond the CFL limit that CFL_TRUNCATE sets is reduced to 0.95 of that limit,
 !! which is found with the baroclinic time step.
