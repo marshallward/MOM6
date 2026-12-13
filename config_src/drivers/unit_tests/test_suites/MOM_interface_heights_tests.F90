@@ -19,6 +19,7 @@ use MOM_interface_heights, only : find_eta, find_baroclinic_sealev, find_dz_for_
 use MOM_interface_heights, only : thickness_to_dz, dz_to_thickness_simple, calc_derived_thermo
 use MOM_interface_heights, only : convert_MLD_to_ML_thickness, find_rho_bottom, find_col_avg_SpV, find_col_mass
 use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end
+use MOM_test_fixture, only : shared_grid_copy, save_shared_grid, restore_shared_grid
 use MOM_testdrive_utils, only : check, check_real
 use MOM_variables, only : thermo_var_ptrs
 use testdrive, only : error_type, new_unittest, unittest_type
@@ -127,14 +128,13 @@ subroutine clean_up_state(st)
   if (allocated(st%tv%SpV_avg)) deallocate(st%tv%SpV_avg)
 end subroutine clean_up_state
 
-!> Set the target layer densities, which are otherwise zero, to 1025 plus 1 kg m-3 per layer
-subroutine set_Rlay(fx, Rlay_save)
+!> Set the target layer densities, which are otherwise zero, to 1025 plus 1 kg m-3 per layer.  A test that calls this
+!! takes a copy of the shared grids with save_shared_grid first, and restores them when it is done.
+subroutine set_Rlay(fx)
   type(test_fixture_type), intent(inout) :: fx !< The model setup
-  real,                    intent(out)   :: Rlay_save(5) !< The original layer densities [R ~> kg m-3]
   ! Local variables
   integer :: k
 
-  Rlay_save(:) = fx%GV%Rlay(:)
   do k=1,5 ; fx%GV%Rlay(k) = (1025.0 + real(k)) * fx%US%kg_m3_to_R ; enddo
 end subroutine set_Rlay
 
@@ -149,7 +149,7 @@ subroutine test_dz_for_eta(error)
   type(test_fixture_type), target :: fx ! The model setup
   type(ih_state), target :: st ! The state
   real, allocatable :: dz(:,:,:) ! The layer heights [Z ~> m]
-  real :: Rlay_save(5) ! The original layer densities [R ~> kg m-3]
+  type(shared_grid_copy) :: gcopy ! The copy of the shared grids that is restored at the end
   integer :: i, j, k, is, js
 
   call test_fixture_init(fx, "ih_dz_for_eta", eos_lines)
@@ -173,14 +173,15 @@ subroutine test_dz_for_eta(error)
   nullify(st%tv%p_surf)
   if (.not.fx%GV%Boussinesq) then
     ! Without an equation of state, the layer heights come from the target layer densities.
-    call set_Rlay(fx, Rlay_save)
+    call save_shared_grid(fx, gcopy)
+    call set_Rlay(fx)
     nullify(st%tv%eqn_of_state)
     call find_dz_for_eta(st%h, st%tv, fx%G, fx%GV, fx%US, dz)
     do k=1,5
       call check_real(error, dz(is,js,k) * fx%US%Z_to_m, dz_mks(fx, 20.0, 1025.0+real(k)), thr=tol, rel=.true., &
                       more="the layer height from the target density [m]")
     enddo
-    fx%GV%Rlay(:) = Rlay_save(:)
+    call restore_shared_grid(fx, gcopy)
   endif
   call clean_up_state(st)
   call test_fixture_end(fx)
@@ -313,13 +314,14 @@ subroutine test_eta_layered(error)
   type(test_fixture_type), target :: fx ! The model setup
   type(ih_state), target :: st ! The state
   real, allocatable :: eta(:,:,:) ! The interface heights [Z ~> m]
-  real :: Rlay_save(5) ! The original layer densities [R ~> kg m-3]
+  type(shared_grid_copy) :: gcopy ! The copy of the shared grids that is restored at the end
   real :: eta_exp ! The expected interface height [m]
   integer :: k, is, js
 
   call test_fixture_init(fx, "ih_eta_layered")
   call set_up_state(fx, st, 20.0, with_eos=.false.)
-  call set_Rlay(fx, Rlay_save)
+  call save_shared_grid(fx, gcopy)
+  call set_Rlay(fx)
   is = fx%G%isc ; js = fx%G%jsc
   allocate(eta(fx%G%isd:fx%G%ied, fx%G%jsd:fx%G%jed, 6), source=0.0)
   call find_eta(st%h, st%tv, fx%G, fx%GV, fx%US, eta)
@@ -329,7 +331,7 @@ subroutine test_eta_layered(error)
     call check_real(error, eta(is,js,k) * fx%US%Z_to_m, eta_exp, thr=tol, rel=.true., &
                     more="the interface height from the target densities [m]")
   enddo
-  fx%GV%Rlay(:) = Rlay_save(:)
+  call restore_shared_grid(fx, gcopy)
   call clean_up_state(st)
   call test_fixture_end(fx)
 end subroutine test_eta_layered
@@ -342,7 +344,7 @@ subroutine test_dz_to_thickness(error)
   type(ih_state), target :: st ! The state
   real, allocatable :: dz(:,:,:), h2(:,:,:) ! The layer heights [Z ~> m] and the recovered thicknesses
                          ! [H ~> m or kg m-2]
-  real :: Rlay_save(5) ! The original layer densities [R ~> kg m-3]
+  type(shared_grid_copy) :: gcopy ! The copy of the shared grids that is restored at the end
   integer :: k, is, js
 
   call test_fixture_init(fx, "ih_dz_to_h", eos_lines)
@@ -384,7 +386,8 @@ subroutine test_dz_to_thickness(error)
   enddo
   ! Without an equation of state, the thicknesses come from the target densities in the non-Boussinesq case.
   nullify(st%tv%eqn_of_state)
-  call set_Rlay(fx, Rlay_save)
+  call save_shared_grid(fx, gcopy)
+  call set_Rlay(fx)
   dz(:,:,:) = 20.0 * fx%US%m_to_Z
   call dz_to_thickness(dz, st%tv, h2, fx%G, fx%GV, fx%US)
   do k=1,5
@@ -396,7 +399,7 @@ subroutine test_dz_to_thickness(error)
                       more="the thickness is the height times the target density [kg m-2]")
     endif
   enddo
-  fx%GV%Rlay(:) = Rlay_save(:)
+  call restore_shared_grid(fx, gcopy)
   call clean_up_state(st)
   call test_fixture_end(fx)
 end subroutine test_dz_to_thickness
@@ -406,7 +409,7 @@ subroutine test_dz_simple(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
   type(test_fixture_type), target :: fx ! The model setup
   real, allocatable :: dz(:,:,:), h(:,:,:) ! The layer heights [Z ~> m] and thicknesses [H ~> m or kg m-2]
-  real :: Rlay_save(5) ! The original layer densities [R ~> kg m-3]
+  type(shared_grid_copy) :: gcopy ! The copy of the shared grids that is restored at the end
   integer :: k, is, js
 
   call test_fixture_init(fx, "ih_dz_simple")
@@ -420,7 +423,8 @@ subroutine test_dz_simple(error)
   call dz_to_thickness_simple(dz, h, fx%G, fx%GV, fx%US, halo_size=1)
   call check_real(error, h(is-1,js-1,5) / fx%GV%m_to_H, 20.0, thr=tol, rel=.true., &
                   more="the simple conversion fills the halo [m]")
-  call set_Rlay(fx, Rlay_save)
+  call save_shared_grid(fx, gcopy)
+  call set_Rlay(fx)
   h(:,:,:) = 0.0
   call dz_to_thickness_simple(dz, h, fx%G, fx%GV, fx%US, layer_mode=.true.)
   do k=1,5
@@ -432,7 +436,7 @@ subroutine test_dz_simple(error)
                       more="the layered conversion multiplies by the target density [kg m-2]")
     endif
   enddo
-  fx%GV%Rlay(:) = Rlay_save(:)
+  call restore_shared_grid(fx, gcopy)
   call test_fixture_end(fx)
 end subroutine test_dz_simple
 
@@ -483,7 +487,7 @@ subroutine test_derived_thermo(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
   type(test_fixture_type), target :: fx ! The model setup
   type(ih_state), target :: st ! The state
-  real :: Rlay_save(5) ! The original layer densities [R ~> kg m-3]
+  type(shared_grid_copy) :: gcopy ! The copy of the shared grids that is restored at the end
   integer :: k, is, js
 
   call test_fixture_init(fx, "ih_derived", eos_lines)
@@ -510,14 +514,15 @@ subroutine test_derived_thermo(error)
   nullify(st%tv%p_surf)
   ! Without an equation of state
   nullify(st%tv%eqn_of_state)
-  call set_Rlay(fx, Rlay_save)
+  call save_shared_grid(fx, gcopy)
+  call set_Rlay(fx)
   call calc_derived_thermo(st%tv, st%h, fx%G, fx%GV, fx%US, halo=2)
   do k=1,5
     call check_real(error, st%tv%SpV_avg(is-2,js,k) * fx%US%kg_m3_to_R, 1.0/(1025.0 + real(k)), thr=tol, rel=.true., &
                     more="the layer specific volume from the target density [m3 kg-1]")
   enddo
   call check(error, st%tv%valid_SpV_halo == 2, more="the valid halo is recorded without an equation of state")
-  fx%GV%Rlay(:) = Rlay_save(:)
+  call restore_shared_grid(fx, gcopy)
   call clean_up_state(st)
   call test_fixture_end(fx)
 end subroutine test_derived_thermo
@@ -530,7 +535,7 @@ subroutine test_col_avg_spv(error)
   type(test_fixture_type), target :: fx ! The model setup
   type(ih_state), target :: st ! The state
   real, allocatable :: SpV(:,:) ! The column average specific volume [R-1 ~> m3 kg-1]
-  real :: Rlay_save(5) ! The original layer densities [R ~> kg m-3]
+  type(shared_grid_copy) :: gcopy ! The copy of the shared grids that is restored at the end
   real :: w(5), SpV_exp, SpV_lay_exp ! The layer thickness weights [nondim], and the expected column average specific
                          ! volumes from the layer densities and the target densities [m3 kg-1]
   integer :: k, is, js
@@ -543,7 +548,8 @@ subroutine test_col_avg_spv(error)
   SpV_exp = sum([(w(k) / st%rho(k), k=1,5)])
   SpV_lay_exp = sum([(w(k) / (1025.0 + real(k)), k=1,5)])
   allocate(SpV(fx%G%isd:fx%G%ied, fx%G%jsd:fx%G%jed), source=0.0)
-  call set_Rlay(fx, Rlay_save)
+  call save_shared_grid(fx, gcopy)
+  call set_Rlay(fx)
   if (fx%GV%Boussinesq) then
     call find_col_avg_SpV(st%h, SpV, st%tv, fx%G, fx%GV, fx%US, halo_size=1)
     call check_real(error, SpV(is-1,js) * fx%US%kg_m3_to_R, &
@@ -562,7 +568,7 @@ subroutine test_col_avg_spv(error)
     call check_real(error, SpV(is-1,js) * fx%US%kg_m3_to_R, SpV_exp, thr=tol, rel=.true., &
                     more="the column average specific volume from the layer densities [m3 kg-1]")
   endif
-  fx%GV%Rlay(:) = Rlay_save(:)
+  call restore_shared_grid(fx, gcopy)
   call clean_up_state(st)
   call test_fixture_end(fx)
 end subroutine test_col_avg_spv
@@ -576,7 +582,7 @@ subroutine test_col_mass(error)
   real, allocatable :: mass(:,:), p_bot(:,:) ! The column mass [R Z ~> kg m-2] and bottom pressure [R L2 T-2 ~> Pa]
   real, pointer :: p_surf(:,:) => NULL() ! The surface pressure [R L2 T-2 ~> Pa]
   real, pointer :: no_p_surf(:,:) => NULL() ! A null surface pressure pointer [R L2 T-2 ~> Pa]
-  real :: Rlay_save(5) ! The original layer densities [R ~> kg m-3]
+  type(shared_grid_copy) :: gcopy ! The copy of the shared grids that is restored at the end
   real :: mass_exp, g ! The expected mass of the column [kg m-2], and the gravitational acceleration [m s-2]
   integer :: k, is, js
 
@@ -605,11 +611,12 @@ subroutine test_col_mass(error)
   if (fx%GV%Boussinesq) then
     ! Without an equation of state, the target densities are used.
     nullify(st%tv%eqn_of_state)
-    call set_Rlay(fx, Rlay_save)
+    call save_shared_grid(fx, gcopy)
+    call set_Rlay(fx)
     call find_col_mass(st%h, st%tv, fx%G, fx%GV, fx%US, mass)
     call check_real(error, mass(is,js) * fx%US%RZ_to_kg_m2, 20.0 * sum([(1025.0 + real(k), k=1,5)]), thr=tol, &
                     rel=.true., more="the column mass from the target densities [kg m-2]")
-    fx%GV%Rlay(:) = Rlay_save(:)
+    call restore_shared_grid(fx, gcopy)
   endif
   deallocate(p_surf)
   call clean_up_state(st)
@@ -753,9 +760,10 @@ subroutine test_baroclinic_sealev(error)
   type(test_fixture_type), target :: fx ! The model setup
   type(ih_state), target :: st ! The state
   real, allocatable :: bsl(:,:) ! The baroclinic sea level [Z ~> m]
-  real :: Rlay_save(5) ! The original layer densities [R ~> kg m-3]
+  type(shared_grid_copy) :: gcopy ! The copy of the shared grids that is restored at the end
   real :: rho_s, bsl_exp, d, hab ! The surface density [kg m-3], expected sea level [m], layer thickness [m] and
                          ! the height of an interface above the bottom [m]
+  real :: lay_mass ! The mass per unit area of each layer, which is the same for all layers [kg m-2]
   integer :: k, kk, is, js
 
   call test_fixture_init(fx, "ih_bsl", eos_lines)
@@ -764,6 +772,7 @@ subroutine test_baroclinic_sealev(error)
   is = fx%G%isc ; js = fx%G%jsc
   allocate(bsl(fx%G%isd:fx%G%ied, fx%G%jsd:fx%G%jed), source=0.0)
   rho_s = st%rho(1)
+  lay_mass = (d * fx%GV%m_to_H) * fx%GV%H_to_kg_m2
   call find_baroclinic_sealev(st%h, st%tv, fx%G, fx%GV, fx%US, rho_s*fx%US%kg_m3_to_R, bsl)
   if (fx%GV%Boussinesq) then
     bsl_exp = 0.0
@@ -772,6 +781,23 @@ subroutine test_baroclinic_sealev(error)
     call check_real(error, bsl(is,js) * fx%US%Z_to_m, bsl_exp, thr=1.0e-8, rel=.true., &
                     more="the baroclinic sea level with the Boussinesq approximation [m]")
     call check(error, bsl_exp /= 0.0, more="the expected sea level is not trivially zero")
+  else
+    ! Without the Boussinesq approximation the anomaly is of the geopotential, which is the integral over the mass
+    ! of the anomaly of the specific volume, and the sea level is the integral of that over the mass, divided by
+    ! rho_s and the depth.  For layers that each have the mass m, the geopotential anomaly integrated over the mass
+    ! is the sum of the specific volume anomalies of the layers times m**2 times (nz - k + 1/2).  This pins the
+    ! current behavior, which has (nz - k + 3/2): in baroclinic_sealev_nonBous (src/core/MOM_interface_heights.F90,
+    ! lines 477-478) the geopotential anomaly at the bottom of the layer is used to weight the pressure change of the
+    ! layer where the Boussinesq version, and the integral above, use the one at the top, so that the anomaly of
+    ! each layer is counted once more than it should be.
+    bsl_exp = 0.0
+    do k=1,5
+      bsl_exp = bsl_exp - ((1.0 / st%rho(k)) - (1.0 / rho_s)) * (6.5 - real(k)) * lay_mass**2
+    enddo
+    bsl_exp = -bsl_exp / (rho_s * 1000.0)
+    call check_real(error, bsl(is,js) * fx%US%Z_to_m, bsl_exp, thr=1.0e-8, rel=.true., &
+                    more="the baroclinic sea level without the Boussinesq approximation [m]")
+    call check(error, bsl_exp /= 0.0, more="the expected sea level is not trivially zero without Boussinesq")
   endif
   ! A uniform column has no baroclinic sea level.
   do k=2,5 ; st%tv%T(:,:,k) = st%tv%T(:,:,1) ; st%tv%S(:,:,k) = st%tv%S(:,:,1) ; enddo
@@ -780,7 +806,8 @@ subroutine test_baroclinic_sealev(error)
                     more="a uniform column has no sea level anomaly [m]")
   ! Without an equation of state
   nullify(st%tv%eqn_of_state)
-  call set_Rlay(fx, Rlay_save)
+  call save_shared_grid(fx, gcopy)
+  call set_Rlay(fx)
   call find_baroclinic_sealev(st%h, st%tv, fx%G, fx%GV, fx%US, 1030.0*fx%US%kg_m3_to_R, bsl)
   bsl_exp = 0.0
   do k=2,5
@@ -790,7 +817,7 @@ subroutine test_baroclinic_sealev(error)
   bsl_exp = -0.5 * bsl_exp / (1030.0 * 1000.0)
   call check_real(error, bsl(is,js) * fx%US%Z_to_m, bsl_exp, thr=1.0e-8, rel=.true., &
                   more="the baroclinic sea level without an equation of state [m]")
-  fx%GV%Rlay(:) = Rlay_save(:)
+  call restore_shared_grid(fx, gcopy)
   call clean_up_state(st)
   call test_fixture_end(fx)
 end subroutine test_baroclinic_sealev

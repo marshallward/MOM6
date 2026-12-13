@@ -1263,8 +1263,9 @@ subroutine test_qg_leith(error)
   real, allocatable :: dz(:,:,:)
   real, parameter :: leith = 0.5   ! The Leith coefficient [nondim]
   real :: vy, dv ! The y-derivative of the vorticity at u points and the divergence gradient [m-1 s-1]
-  real :: L3, c3, fx_m, fy_m, qx, qy, kh_free, kh_u, kh_v, kh_lim ! The Leith length factor [m3], that over pi**3 [m3], Coriolis
-      ! parameters [s-1], changes in the vorticity gradients per Coriolis parameter [m-1], and viscosities [m2 s-1]
+  real :: L3, c3, fx_m, fy_m, qx, qy, kh_free, kh_u, kh_v, kh_lim ! The Leith length factor [m3], that over pi**3
+      ! [m3], Coriolis parameters [s-1], changes in the vorticity gradients per Coriolis parameter [m-1], and
+      ! viscosities [m2 s-1]
   real :: beta_m ! The meridional gradient of the Coriolis parameter [m-1 s-1]
   integer :: i, j, icase
   character(len=40) :: lab

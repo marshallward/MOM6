@@ -23,6 +23,7 @@ use MOM_EOS, only : EOS_type, EOS_init
 use MOM_isopycnal_slopes, only : calc_isoneutral_slopes, vert_fill_TS
 use MOM_open_boundary, only : ocean_OBC_type, OBC_segment_type
 use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end
+use MOM_test_fixture, only : shared_grid_copy, save_shared_grid, restore_shared_grid
 use MOM_testdrive_utils, only : check, check_real, check_real_array
 use MOM_tracer_diabatic_tests, only : solve_dense
 use MOM_variables, only : thermo_var_ptrs
@@ -217,8 +218,12 @@ subroutine check_output(error, fx, o, drdx, drdy, drho, tilt_x, tilt_y, eos, lab
   logical,                       intent(in)    :: eos       !< True if an equation of state is used
   character(len=*),              intent(in)    :: label     !< A description of the case
   logical,             optional, intent(in)    :: skip_drdx !< If true, do not check the horizontal density gradients,
-                                                            !! which the calculation does not set without an equation
-                                                            !! of state
+                                                            !! which the calculation does not set correctly without an
+                                                            !! equation of state: a production bug in
+                                                            !! calc_isoneutral_slopes (lines 457 and 645 of
+                                                            !! src/core/MOM_isopycnal_slopes.F90) stores drdx
+                                                            !! and drdy, which are not calculated in that case, in
+                                                            !! drdx_u and drdy_v
   ! Local variables
   real :: drdz ! The vertical density gradient [kg m-4]
   logical :: do_drdx ! True if the horizontal density gradients are checked
@@ -347,13 +352,12 @@ subroutine test_tilt(error)
   call set_state(fx, st, 0.0, 0.0, sx, sy)
   call run_slopes(fx, st, o)
   call check_output(error, fx, o, gradx, grady, drho_k, sx, sy, .true., "tilted layers")
-  ! The slope is bounded between -1 and 1 however large the tilt is, and has the sign of the tilt.
+  ! The slope is bounded between -1 and 1 however large the tilt is, and has the sign of the tilt.  For a steep tilt
+  ! of 0.1 it is 0.1 / sqrt(1.01), which check_output finds from the density gradients.
   call set_state(fx, st, 0.0, 0.0, 0.1, -0.1)
   call run_slopes(fx, st, o)
-  call check(error, o%slope_x(fx%G%isc,fx%G%jsc,3) > 0.0 .and. o%slope_x(fx%G%isc,fx%G%jsc,3) < 0.1, &
-             more="the slope of a steep tilt is positive and less than the tilt")
-  call check(error, o%slope_y(fx%G%isc,fx%G%jsc,3) < 0.0 .and. o%slope_y(fx%G%isc,fx%G%jsc,3) > -0.1, &
-             more="the meridional slope of a steep negative tilt is negative and has a smaller magnitude")
+  gradx(:) = (drho_k(:) / dz_m) * 0.1 ; grady(:) = (drho_k(:) / dz_m) * (-0.1)
+  call check_output(error, fx, o, gradx, grady, drho_k, 0.1, -0.1, .true., "steeply tilted layers")
   call test_fixture_end(fx)
 end subroutine test_tilt
 
@@ -388,11 +392,11 @@ subroutine test_no_eos(error)
   type(iso_output) :: o
   real, parameter :: sx = 0.25, sy = -0.125 ! The tilts of the interfaces [nondim]
   real :: gradx(2:5), grady(2:5) ! The density gradients at constant height, which are zero along the layers [kg m-4]
-  real, allocatable :: Rlay_save(:) ! The target densities of the layers of the grid [R ~> kg m-3]
+  type(shared_grid_copy) :: gcopy ! The copy of the shared grids that is restored at the end
   integer :: k
 
   call test_fixture_init(fx, "iso_no_eos")
-  allocate(Rlay_save, source=fx%GV%Rlay)
+  call save_shared_grid(fx, gcopy)
   do k=1,fx%GV%ke
     fx%GV%Rlay(k) = (rho_top + sum(drho_k(1:k-1))) * fx%US%kg_m3_to_R
   enddo
@@ -401,12 +405,14 @@ subroutine test_no_eos(error)
   call run_slopes(fx, st, o)
   call check_output(error, fx, o, gradx, grady, drho_k, sx, sy, .false., "no equation of state", &
                     skip_drdx=.true.)
-  fx%GV%Rlay(:) = Rlay_save(:)
+  call restore_shared_grid(fx, gcopy)
   call test_fixture_end(fx)
 end subroutine test_no_eos
 
 !> The Stanley parameterization adds the second derivative of density with temperature times the variance, which
-!! is zero for a linear equation of state, so the slopes are the same as without it, for any variance.
+!! is zero for a linear equation of state, so the slopes are the same as without it, for any variance.  This only
+!! shows that the variance is accepted and has no effect with a linear equation of state, and does not test the
+!! Stanley term itself, which needs a nonlinear equation of state.
 subroutine test_stanley(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
   type(test_fixture_type), target :: fx
@@ -465,7 +471,8 @@ subroutine test_halo(error)
 end subroutine test_halo
 
 !> A surface pressure does not change the density of a linear equation of state, so the slopes are the same, bit
-!! for bit, with a surface pressure that is zero, as without one.
+!! for bit, with a surface pressure as without one.  This only shows that the pressure is accepted and has no effect
+!! with a linear equation of state, and does not test the use of the pressure by a nonlinear equation of state.
 subroutine test_surface_pressure(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
   type(test_fixture_type), target :: fx
@@ -563,7 +570,7 @@ subroutine test_non_boussinesq(error)
   real, parameter :: gx = 0.5 ! The density change per grid cell along the layers [kg m-3]
   real :: gradx(2:5), grady(2:5) ! The density gradients along the layers [kg m-4]
   real :: dx_m, spv, rho_a, rho_b, drdz ! A grid spacing [m], a specific volume [m3 kg-1] and densities [kg m-3]
-  logical :: bous_save ! The setting of the Boussinesq approximation of the fixture
+  type(shared_grid_copy) :: gcopy ! The copy of the shared grids that is restored at the end
   integer :: i, j, k, K1
 
   call test_fixture_init(fx, "iso_non_boussinesq", eos_lines)
@@ -575,7 +582,7 @@ subroutine test_non_boussinesq(error)
     st%tv%SpV_avg(:,:,k) = fx%US%R_to_kg_m3 / (rho_top + sum(drho_k(1:k-1)))
   enddo
   st%tv%valid_SpV_halo = 1
-  bous_save = fx%GV%Boussinesq ; fx%GV%Boussinesq = .false.
+  call save_shared_grid(fx, gcopy) ; fx%GV%Boussinesq = .false.
   call run_slopes(fx, st, o)
   do K1=2,fx%GV%ke
     rho_a = rho_top + sum(drho_k(1:K1-2)) ; rho_b = rho_top + sum(drho_k(1:K1-1))
@@ -607,7 +614,7 @@ subroutine test_non_boussinesq(error)
     call check_real(error, o%slope_x(fx%G%isc,fx%G%jsc,K1) * fx%US%Z_to_m * fx%US%m_to_L, &
                     gradx(K1) / sqrt(gradx(K1)**2 + drdz**2), thr=1.0e-12, more="the slope does not depend on it")
   enddo
-  fx%GV%Boussinesq = bous_save
+  call restore_shared_grid(fx, gcopy)
   deallocate(st%tv%SpV_avg)
   call test_fixture_end(fx)
 end subroutine test_non_boussinesq

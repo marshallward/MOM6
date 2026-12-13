@@ -459,6 +459,7 @@ subroutine test_names_and_text(error)
   call check(error, index(text, "last line") > index(text, "a tag"), .true., &
              more="an appended line follows the earlier ones")
   call test_fixture_end(fx)
+  call remove_files([character(len=40) :: "plain.nc", "io_names_text.txt", "io_names_missing.txt"])
 end subroutine test_names_and_text
 
 !> Test reading variables and attributes of a file that is made with the netCDF library
@@ -653,6 +654,7 @@ subroutine test_read_raw(error)
   call verify_variable_units("io_no_such_file.nc", "scal", "m", msg, bad)
   call check(error, bad .and. (index(msg, "File not found") > 0), .true., more="a file that is not there")
   call test_fixture_end(fx)
+  call remove_files([character(len=40) :: "io_raw.nc"])
 end subroutine test_read_raw
 
 !> Create a file with the descriptions of variables on the grid of a fixture
@@ -826,6 +828,7 @@ subroutine test_infra_roundtrip(error)
   call read_variable(fn, "Layer", tmp)
   call check_real_array(error, tmp, fx%GV%sLayer(1:nk), more="layer axis with read_variable")
   call test_fixture_end(fx)
+  call remove_files([character(len=40) :: "io_roundtrip.nc"])
 end subroutine test_infra_roundtrip
 
 !> Test the scaling that is applied when writing, the conversion factor of the variable, fill values and signed zeros
@@ -901,6 +904,7 @@ subroutine test_scaling(error)
   call MOM_read_data(fn, "both2d", got, G%Domain, timelevel=1, scale=2.0)
   call check(error, nbad2(got, rh, 0.0, 1.0), 0, more="field written with unscale 0.5 is restored by 2")
   call test_fixture_end(fx)
+  call remove_files([character(len=40) :: "io_scaling.nc"])
 end subroutine test_scaling
 
 !> Test 4-d fields, extra axes, global attributes, the units of the time axis and periodic axes
@@ -987,6 +991,7 @@ subroutine test_extra_axes(error)
     call check_att(error, "io_extra_time.nc", "units", trim(unames(m)), varname="Time")
   enddo
   call test_fixture_end(fx)
+  call remove_files([character(len=40) :: "io_extra.nc", "io_extra_time.nc"])
 end subroutine test_extra_axes
 
 !> Test reopening a file to add a time level, and creating one that does not exist.  Reopening an existing file
@@ -1050,6 +1055,7 @@ subroutine test_reopen(error)
   call MOM_read_data(fn, "h2d", got, G%Domain, timelevel=1, scale=sc)
   call check(error, nbad2(got, rh, 0.0, sc), 0, more="the first time level is intact after appending")
   call test_fixture_end(fx)
+  call remove_files([character(len=40) :: "io_reopen.nc", "io_reopen_new.nc"])
 end subroutine test_reopen
 
 !> Test the legacy file and field types, which are still in use by other components
@@ -1112,6 +1118,7 @@ subroutine test_legacy(error)
   call MOM_read_data(fn, "h3d", g3, G%Domain, timelevel=1, scale=sc)
   call check(error, nbad3(g3, rh, 8.0, sc), 0, more="legacy 3-d field read back, bitwise")
   call test_fixture_end(fx)
+  call remove_files([character(len=40) :: "io_legacy.nc", "io_legacy2.nc"])
 end subroutine test_legacy
 
 !> Test files written and read with the native netCDF interface
@@ -1185,6 +1192,7 @@ subroutine test_netcdf_file(error)
   call read_netCDF_data(fn, "fixed2d", c2, G%Domain)
   call check_real_array(error, reshape(c2, [12]), flat2(rh, 32.0), more="a field read on the compute domain")
   call test_fixture_end(fx)
+  call remove_files([character(len=40) :: "io_nc.nc"])
 end subroutine test_netcdf_file
 
 !> Test reading pairs of vector components on each of the grid staggerings
@@ -1246,6 +1254,7 @@ subroutine test_vectors(error)
   call MOM_read_vector(fn, "ub", "vb", ru2, rv2, G%Domain, timelevel=1, stagger=BGRID_NE, scale=2.0)
   call check(error, nbad2(ru2, rq, 3.0, 2.0) + nbad2(rv2, rq, 4.0, 2.0), 0, more="B-grid vector read with a scale of 2")
   call test_fixture_end(fx)
+  call remove_files([character(len=40) :: "io_vectors.nc"])
 end subroutine test_vectors
 
 !> Test writing and reading with a half turn of the arrays, which keeps the shape of the grid
@@ -1296,6 +1305,7 @@ subroutine test_turns(error)
   call check_real(error, got2(G%isc,G%jsc), fv(G%isd+G%ied-G%isc, G%jsd+G%jed-G%jsc, 0, 0.0), &
                   more="first point of the array that is read without turns", thr=0.0)
   call test_fixture_end(fx)
+  call remove_files([character(len=40) :: "io_turns.nc"])
 end subroutine test_turns
 
 end module MOM_io_tests
