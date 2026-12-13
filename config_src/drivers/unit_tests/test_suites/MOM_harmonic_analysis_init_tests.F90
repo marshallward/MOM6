@@ -41,8 +41,9 @@ end subroutine collect_tests
 !> Collect the test of the frequencies that are looked up if they are not given.  The looked-up frequencies
 !! are in s-1 and are not converted to the internal units of time (a production bug in
 !! HA_init in src/diagnostics/MOM_harmonic_analysis.F90, around lines 186-205: the frequencies from the tidal
-!! forcing module, in rad s-1, are stored in CS%freq [T-1] without the factor US%s_to_T), so that the test can only be used without dimensional rescaling,
-!! and it checks CS%freq times US%s_to_T, which is the frequency in s-1 only when there is no rescaling.
+!! forcing module, in rad s-1, are stored in CS%freq [T-1] without the factor US%s_to_T), so that the test can
+!! only be used without dimensional rescaling, and it checks CS%freq times US%s_to_T, which is the frequency in s-1
+!! only when there is no rescaling.
 subroutine collect_lookup_tests(tests)
   type(unittest_type), allocatable, intent(out) :: tests(:) !< Named tests
 

@@ -16,7 +16,7 @@ use, intrinsic :: ieee_exceptions, only : ieee_invalid, ieee_overflow
 use, intrinsic :: ieee_exceptions, only : ieee_underflow, ieee_inexact
 use, intrinsic :: ieee_exceptions, only : ieee_divide_by_zero
 
-use testdrive, only : error_type, new_unittest, skip_test, unittest_type
+use testdrive, only : error_type, new_unittest, skip_test, unittest_type, to_string
 use MOM_testdrive_utils, only : check, check_real
 use MOM_intrinsic_functions, only : cuberoot, exp_repro, log_repro
 use MOM_exp_repro_tests, only : collect_exp_repro_tests
@@ -100,8 +100,10 @@ end function real_string
 
 !> Test the inverse property: log(exp(x)) = x
 !!
-!! This property test verifies that log_repro and exp_repro are consistent
-!! over a moderate range, within floating-point tolerance.
+!! This property test verifies that log_repro and exp_repro are consistent over the range -10 < x < 10, at points that
+!! are evenly spaced and offset from zero, so that the test does not depend on a random sequence.  The error of the
+!! round trip is a few units of round-off in x itself, whatever the value of x, so it is compared with an absolute
+!! tolerance.
 subroutine test_exp_log_inverse_property(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
 
@@ -111,53 +113,35 @@ subroutine test_exp_log_inverse_property(error)
 
   real :: x
     ! Test input [nondim]
-  real :: log_exp_x
-    ! Round-trip result [nondim]
   real :: err, max_err
     ! Error and maximum [nondim]
   real :: x_max
     ! Input at maximum error [nondim]
   integer :: i
-  real :: seed
-    ! Pseudo-random seed [nondim]
 
   max_err = 0.
-
-  ! Use a simple deterministic sequence for reproducibility.
-  seed = 0.975318642
-
+  x_max = 0.
   do i = 1, npts
-    ! Generate pseudo-random values in a moderate range.
-    seed = mod(seed * 1103515245. + 12345., 2.**31)
-    x = (seed / 2.**31) * 20. - 10.
-
-    log_exp_x = log_repro(exp_repro(x))
-
-    if (x /= 0.) then
-      err = abs(log_exp_x - x) / abs(x)
-    else
-      err = abs(log_exp_x - x)
-    endif
-
+    x = (20. * (real(i) - 0.5)) / real(npts) - 10.
+    err = abs(log_repro(exp_repro(x)) - x)
     if (err > max_err) then
       max_err = err
       x_max = x
     endif
   enddo
 
-  print '("Tested ", i0, " random x values")', npts
-  print '("max rel err in log(exp(x)) vs x:", t52, ES12.5)', max_err
-  print '("  at x = ", f10.6)', x_max
-
-  call check(error, max_err < tol, "exp_repro/log_repro inverse property test failed")
+  call check(error, max_err < tol, .true., &
+             more="exp_repro/log_repro inverse property: max abs error "//to_string(max_err)//" at x = "// &
+             to_string(x_max))
 end subroutine test_exp_log_inverse_property
 
 
 !> Print a summary table of IEEE exception flags for various inputs
 !!
-!! This is informational only - it shows which flags are raised by exp(),
-!! exp_repro(), log(), and log_repro() for different input categories. Not
-!! enforced by assertions.
+!! The table shows which flags are raised by exp(), exp_repro(), log(), and log_repro() for different input
+!! categories.  It is informational, except that for the inputs whose results are finite and well defined (exp_repro
+!! at 0, 0.33, 709.78 and -708.39, and log_repro at 0.33, 709.78 and log(huge)) the functions must not raise the
+!! invalid, overflow or divide-by-zero flags.
 subroutine test_ieee_flags_summary(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
   real, volatile :: x
@@ -169,6 +153,8 @@ subroutine test_ieee_flags_summary(error)
   character(len=5) :: flag_str_intrinsic, flag_str_repro
   character(len=5) :: flag_str_log_intrinsic, flag_str_log_repro
   integer :: i
+  logical :: bad_exp(12), bad_log(12)
+    ! True if exp_repro or log_repro raised the invalid, overflow or divide-by-zero flag for an input
 
   ! Test cases: name, input value
   character(len=20) :: test_names(12)
@@ -243,9 +229,21 @@ subroutine test_ieee_flags_summary(error)
     val_repro = log_repro(x)
     call get_flag_string(flags_log_repro, flag_str_log_repro)
 
+    bad_exp(i) = flags_repro(1) .or. flags_repro(2) .or. flags_repro(5)
+    bad_log(i) = flags_log_repro(1) .or. flags_log_repro(2) .or. flags_log_repro(5)
+
     print '(a18, ": ", a5, 3x, a5, 7x, a5, 3x, a5)', &
         trim(test_names(i)), flag_str_intrinsic, flag_str_repro, &
         flag_str_log_intrinsic, flag_str_log_repro
+  enddo
+
+  do i = 1, 12
+    if (any(i == [1, 2, 5, 6])) &
+      call check(error, bad_exp(i), .false., &
+                 more="exp_repro raises no invalid, overflow or divide-by-zero flag for "//trim(test_names(i)))
+    if (any(i == [2, 5, 7])) &
+      call check(error, bad_log(i), .false., &
+                 more="log_repro raises no invalid, overflow or divide-by-zero flag for "//trim(test_names(i)))
   enddo
 
 contains

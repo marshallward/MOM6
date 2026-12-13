@@ -26,7 +26,8 @@ use MOM_lateral_mixing_coeffs, only : calc_QG_Leith_viscosity, calc_sqg_struct
 use MOM_MEKE_types, only : MEKE_type
 use MOM_open_boundary, only : ocean_OBC_type
 use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end
-use MOM_testdrive_utils, only : check, check_real
+use MOM_test_fixture, only : shared_grid_copy, save_shared_grid, restore_shared_grid
+use MOM_testdrive_utils, only : check, check_real, check_real_array
 use MOM_variables, only : thermo_var_ptrs
 use MOM_wave_speed, only : wave_speed
 use testdrive, only : error_type, new_unittest, unittest_type, to_string
@@ -181,17 +182,23 @@ end function sigma_slope
 !> The vertical average of S*N, in MKS units [s-1], of the interfaces K=2 to 5 for density changes of gr per grid
 !! cell of width dxm.  Each interface is weighted by w(K-1) in both the integral of S*N*dz and in the thickness
 !! that the integral is divided by, where S*N*dz = S * sqrt(g/rho0 * drho * dz).
-real function sn_column(fx, gr, dxm, w)
+real function sn_column(fx, gr, dxm, w, square_weights)
   type(test_fixture_type), intent(in) :: fx  !< The model setup
   real,                    intent(in) :: gr  !< The density change per grid cell [kg m-3]
   real,                    intent(in) :: dxm !< The grid spacing [m]
   real,                    intent(in) :: w(4) !< The weights of the interfaces K=2 to 5 [nondim]
+  logical,       optional, intent(in) :: square_weights !< If true, the weights in the integral of S*N*dz are
+                                                       !! squared but those in the thickness are not, which is
+                                                       !! what the meridional component has
   real :: tot ! The integral of S*N*dz [m s-1]
+  real :: wn ! The weight of an interface in the integral of S*N*dz [nondim]
   integer :: n
 
   tot = 0.0
   do n=1,4
-    tot = tot + w(n) * sigma_slope(gr, dxm, drho_k(n)) * sqrt(g_over_rho0(fx) * drho_k(n) * dz_m)
+    wn = w(n)
+    if (present(square_weights)) then ; if (square_weights) wn = w(n)**2 ; endif
+    tot = tot + wn * sigma_slope(gr, dxm, drho_k(n)) * sqrt(g_over_rho0(fx) * drho_k(n) * dz_m)
   enddo
   sn_column = tot / (sum(w) * dz_m)
 end function sn_column
@@ -612,7 +619,7 @@ subroutine test_sqg_struct(error)
   type(test_fixture_type), target :: fx
   type(vm_state), target :: st
   type(ocean_OBC_type), pointer :: OBC => NULL()
-  real, allocatable :: gp_save(:)
+  type(shared_grid_copy) :: gcopy ! The copy of the shared grids that is restored at the end
   real :: gp_set(4) ! The reduced gravity at the interfaces for a state without an equation of state [m s-2]
   real :: Le_m, expo ! The eddy length scale [m] and the exponent [nondim]
   logical :: all_users ! If true, the thickness and tracer diffusivities and GL90 use the structure
@@ -642,8 +649,7 @@ subroutine test_sqg_struct(error)
       Le_m = 5.0e4
     endif
     if (icase == 4) then
-      allocate(gp_save(size(fx%GV%g_prime)))
-      gp_save(:) = fx%GV%g_prime(:)
+      call save_shared_grid(fx, gcopy)
       do k=2,5
         fx%GV%g_prime(k) = gp_set(k-1) * fx%US%m_to_L**2 * fx%US%Z_to_m * fx%US%T_to_s**2
       enddo
@@ -684,8 +690,7 @@ subroutine test_sqg_struct(error)
                  more=trim(lab)//": the structure decays with depth")
     endif
     if (icase == 4) then
-      fx%GV%g_prime(:) = gp_save(:)
-      deallocate(gp_save)
+      call restore_shared_grid(fx, gcopy)
     endif
     if (icase == 6) deallocate(st%tv%SpV_avg, st%tv%p_surf)
     call VarMix_end(st%CS)
@@ -832,9 +837,9 @@ subroutine test_eady_weights(error)
   type(ocean_OBC_type), pointer :: OBC => NULL()
   real, parameter :: gx = 0.5 ! The density change per grid cell [kg m-3]
   real :: w(4) ! The weight of each interface in the average [nondim]
-  real :: dxm, SNx ! The grid spacing [m] and the expected zonal S*N [s-1]
+  real :: dxm, SNx, SNy ! The grid spacing [m] and the expected zonal and meridional S*N [s-1]
   character(len=60) :: dline, cline ! The lines that set the depth scale and the cropping distance
-  integer :: icase
+  integer :: icase, ipass
   character(len=40) :: lab
 
   do icase=1,4
@@ -857,17 +862,33 @@ subroutine test_eady_weights(error)
         lab = "cropping disabled" ; cline = 'EADY_GROWTH_RATE_CROPPING_DISTANCE = -1.0'
         w = [1.0, 1.0, 1.0, 1.0]
     end select
-    call test_fixture_init(fx, "varmix_eady_w"//to_string(icase), [ character(len=60) :: eos_lines, &
-        'KHTH_SLOPE_CFF = 0.1', 'USE_STORED_SLOPES = True', 'USE_SIMPLER_EADY_GROWTH_RATE = True', &
-        'KD_SMOOTH = 0.0', 'VISBECK_L_SCALE = 1.0e4', dline, cline ])
-    call set_state(fx, st, gx, 0.0)
-    call init_varmix(fx, st)
-    call calc_slope_functions(st%h, st%tv, 0.0, fx%G, fx%GV, fx%US, st%CS, OBC)
-    dxm = fx%G%dxCu(fx%G%isc,fx%G%jsc) * fx%US%L_to_m
-    SNx = sn_column(fx, gx, dxm, w)
-    call check_SN(error, fx, st%CS, SNx, 0.0, trim(lab))
-    call VarMix_end(st%CS)
-    call test_fixture_end(fx)
+    do ipass=1,2
+      call test_fixture_init(fx, "varmix_eady_w"//to_string(icase)//to_string(ipass), [ character(len=60) :: &
+          eos_lines, 'KHTH_SLOPE_CFF = 0.1', 'USE_STORED_SLOPES = True', 'USE_SIMPLER_EADY_GROWTH_RATE = True', &
+          'KD_SMOOTH = 0.0', 'VISBECK_L_SCALE = 1.0e4', dline, cline ])
+      if (ipass == 1) then
+        call set_state(fx, st, gx, 0.0)
+      else
+        call set_state(fx, st, 0.0, gx)
+      endif
+      call init_varmix(fx, st)
+      call calc_slope_functions(st%h, st%tv, 0.0, fx%G, fx%GV, fx%US, st%CS, OBC)
+      dxm = fx%G%dxCu(fx%G%isc,fx%G%jsc) * fx%US%L_to_m
+      if (ipass == 1) then
+        SNx = sn_column(fx, gx, dxm, w)
+        call check_SN(error, fx, st%CS, SNx, 0.0, trim(lab))
+      else
+        ! A production bug in calc_Eady_growth_rate_2D (src/parameterizations/lateral/MOM_lateral_mixing_coeffs.F90,
+        ! lines 1142 and 1154): the meridional integral of S*N has the square of the weight of the layer, where the
+        ! zonal one has the weight, so with a weight that is not 0 or 1 the meridional average is not the weighted
+        ! mean.  This pins the current behavior, so that this pass gives the same result as pass 1 for the weights
+        ! of 0 and 1 and a smaller one for the others.
+        SNy = sn_column(fx, gx, dxm, w, square_weights=.true.)
+        call check_SN(error, fx, st%CS, 0.0, SNy, trim(lab)//", meridional")
+      endif
+      call VarMix_end(st%CS)
+      call test_fixture_end(fx)
+    enddo
   enddo
 end subroutine test_eady_weights
 
@@ -938,7 +959,7 @@ subroutine test_just_e(error)
   type(test_fixture_type), target :: fx
   type(vm_state), target :: st
   type(ocean_OBC_type), pointer :: OBC => NULL()
-  real, allocatable :: gp_save(:)
+  type(shared_grid_copy) :: gcopy ! The copy of the shared grids that is restored at the end
   real, parameter :: tilt_m = 20.0 ! The change in the height of the interface from one cell to the next [m]
   real, parameter :: gp_m = 0.01   ! The reduced gravity at all interfaces [m s-2]
   real :: dxm, tl, tr, hdn, hup, hgeom, Ex, expect ! Spacing [m], interface displacements [m], harmonic mean
@@ -965,8 +986,7 @@ subroutine test_just_e(error)
       st%h(i,j,k-1) = (dz_m - tilt_m * real(i - io)) * fx%GV%m_to_H
       st%h(i,j,k) = (dz_m + tilt_m * real(i - io)) * fx%GV%m_to_H
     enddo ; enddo
-    allocate(gp_save(size(fx%GV%g_prime)))
-    gp_save(:) = fx%GV%g_prime(:)
+    call save_shared_grid(fx, gcopy)
     fx%GV%g_prime(:) = gp_m * fx%US%m_to_L**2 * fx%US%Z_to_m * fx%US%T_to_s**2
     call init_varmix(fx, st)
     call calc_slope_functions(st%h, st%tv, 0.0, fx%G, fx%GV, fx%US, st%CS, OBC)
@@ -998,8 +1018,7 @@ subroutine test_just_e(error)
       call check_real(error, st%CS%SN_v(i,j) * fx%US%s_to_T, expect, thr=1.0e-8*max(expect, 1.0e-30), &
                       more=trim(lab)//": S*N at v points")
     enddo ; enddo
-    fx%GV%g_prime(:) = gp_save(:)
-    deallocate(gp_save)
+    call restore_shared_grid(fx, gcopy)
     call VarMix_end(st%CS)
     call test_fixture_end(fx)
   enddo
@@ -1063,7 +1082,6 @@ subroutine test_obc_resoln(error)
     ! at (isc+2,jsc+2) takes the value from the point to its east.
     do n=1,2
       i = fx%G%isc + n ; j = fx%G%jsc + n
-      ioff = merge(0, 1, n == 1)
       do ioff = 0, 1
         dxt = (st%CS%f2_dx2_h(i+ioff,j) + st%CS%cg1(i+ioff,j) * st%CS%beta_dx2_h(i+ioff,j)) * fx%US%L_T_to_m_s**2
         cgm(ioff) = st%CS%cg1(i+ioff,j) * fx%US%L_T_to_m_s
@@ -1245,7 +1263,7 @@ subroutine test_qg_leith(error)
   real, allocatable :: dz(:,:,:)
   real, parameter :: leith = 0.5   ! The Leith coefficient [nondim]
   real :: vy, dv ! The y-derivative of the vorticity at u points and the divergence gradient [m-1 s-1]
-  real :: L3, c3, fx_m, fy_m, qx, qy, kh_free, kh_u ! The Leith length factor [m3], that over pi**3 [m3], Coriolis
+  real :: L3, c3, fx_m, fy_m, qx, qy, kh_free, kh_u, kh_v, kh_lim ! The Leith length factor [m3], that over pi**3 [m3], Coriolis
       ! parameters [s-1], changes in the vorticity gradients per Coriolis parameter [m-1], and viscosities [m2 s-1]
   real :: beta_m ! The meridional gradient of the Coriolis parameter [m-1 s-1]
   integer :: i, j, icase
@@ -1278,26 +1296,36 @@ subroutine test_qg_leith(error)
     ! since |grad vort| = |vort_xy_dy| when vort_xy_dx = 0, and the same for the divergence.
     call calc_QG_Leith_viscosity(st%CS, G, fx%GV, US, st%h, dz, 1, div_dx, div_dy, slope_x, slope_y, vort_dx, vort_dy)
     call check_real(error, maxval(abs(vort_dx)), 0.0, thr=0.0, more=trim(lab)//": vorticity x-gradient is unchanged")
-    call check_real(error, minval(vort_dy), maxval(vort_dy), thr=0.0, &
-                    more=trim(lab)//": vorticity y-gradient is unchanged")
+    call check_real(error, minval(vort_dy), vy * (US%L_to_m * US%T_to_s), thr=0.0, &
+                    more=trim(lab)//": vorticity y-gradient is unchanged, smallest value")
+    call check_real(error, maxval(vort_dy), vy * (US%L_to_m * US%T_to_s), thr=0.0, &
+                    more=trim(lab)//": vorticity y-gradient is unchanged, largest value")
     kh_free = (vy + dv) * c3
+    kh_lim = ((3.0 * sqrt(2.0)) * beta_m) * c3
     call check_real(error, st%CS%Laplac3_const_u(G%isc,G%jsc) * US%L_to_m**3, L3, thr=1.0e-10*L3, rel=.false., &
                     more=trim(lab)//": the Leith length factor")
     do j=G%jsc,G%jec ; do i=G%isc-1,G%iec
       kh_u = st%CS%KH_u_QG(i,j,1) * US%L_to_m**2 * US%s_to_T
       if (icase == 2) then
-        ! The limit is 3 beta, with the value of beta found at the face, which is between beta and sqrt(2) beta
-        call check(error, (kh_u >= 3.0 * beta_m * c3 * (1.0 - 1.0e-6)) .and. &
-                          (kh_u <= 3.0 * sqrt(2.0) * beta_m * c3 * (1.0 + 1.0e-6)), .true., &
-                   more=trim(lab)//": viscosity at u points is limited to 3 beta")
+        ! The limit is 3 beta at the face.  A production bug in calc_QG_Leith_viscosity (src/parameterizations/lateral/
+        ! MOM_lateral_mixing_coeffs.F90, lines 1482 and 1498) takes 0.5*(a+b)**2 instead of (0.5*(a+b))**2 in beta
+        ! at the faces, so that for the uniform beta of the grid beta at the face is sqrt(2) beta, and this pins it.
+        call check_real(error, kh_u, kh_lim, thr=1.0e-10*kh_lim, rel=.false., &
+                        more=trim(lab)//": viscosity at u points is limited to 3 sqrt(2) beta (bug)")
       else
         call check_real(error, kh_u, kh_free, thr=1.0e-10*kh_free, more=trim(lab)//": viscosity at u points")
       endif
     enddo ; enddo
     do j=G%jsc-1,G%jec ; do i=G%isc,G%iec
-      if (icase /= 2) &
-        call check_real(error, st%CS%KH_v_QG(i,j,1) * US%L_to_m**2 * US%s_to_T, kh_free, thr=1.0e-10*kh_free, &
-                        more=trim(lab)//": viscosity at v points")
+      kh_v = st%CS%KH_v_QG(i,j,1) * US%L_to_m**2 * US%s_to_T
+      if (icase == 2) then
+        ! The v-points at the walls use beta from halo points that are not set, so only the interior is checked.
+        if ((j >= G%jsc) .and. (j < G%jec)) &
+          call check_real(error, kh_v, kh_lim, thr=1.0e-10*kh_lim, rel=.false., &
+                          more=trim(lab)//": viscosity at v points is limited to 3 sqrt(2) beta (bug)")
+      else
+        call check_real(error, kh_v, kh_free, thr=1.0e-10*kh_free, more=trim(lab)//": viscosity at v points")
+      endif
     enddo ; enddo
 
     if (icase == 1) then
@@ -1460,16 +1488,22 @@ subroutine test_debug(error)
     call run_case("varmix_dbg_a"//to_string(icase), icase, "DEBUG = False", st_a)
     call run_case("varmix_dbg_b"//to_string(icase), icase, "DEBUG = True ", st_b)
     if (icase == 1) then
-      call check_real(error, maxval(abs(st_a%CS%SN_u)), maxval(abs(st_b%CS%SN_u)), thr=0.0, &
-                      more="debugging does not change the Eady growth rate")
+      call check_real_array(error, reshape(st_a%CS%SN_u, [size(st_a%CS%SN_u)]), &
+                            reshape(st_b%CS%SN_u, [size(st_b%CS%SN_u)]), thr=0.0, &
+                            more="debugging does not change the Eady growth rate at any u point")
+      call check_real_array(error, reshape(st_a%CS%SN_v, [size(st_a%CS%SN_v)]), &
+                            reshape(st_b%CS%SN_v, [size(st_b%CS%SN_v)]), thr=0.0, &
+                            more="debugging does not change the Eady growth rate at any v point")
       call check(error, maxval(abs(st_a%CS%SN_u)) > 0.0, .true., more="there is an Eady growth rate to compare")
     elseif (icase == 2) then
-      call check_real(error, maxval(abs(st_a%CS%SN_u)), maxval(abs(st_b%CS%SN_u)), thr=0.0, &
-                      more="debugging does not change the old Visbeck coefficients")
+      call check_real_array(error, reshape(st_a%CS%SN_u, [size(st_a%CS%SN_u)]), &
+                            reshape(st_b%CS%SN_u, [size(st_b%CS%SN_u)]), thr=0.0, &
+                            more="debugging does not change the old Visbeck coefficients at any u point")
       call check(error, maxval(abs(st_a%CS%SN_u)) > 0.0, .true., more="there are coefficients to compare")
     else
-      call check_real(error, maxval(abs(st_a%CS%Res_fn_h - st_b%CS%Res_fn_h)), 0.0, thr=0.0, &
-                      more="debugging does not change the resolution function")
+      call check_real_array(error, reshape(st_a%CS%Res_fn_h, [size(st_a%CS%Res_fn_h)]), &
+                            reshape(st_b%CS%Res_fn_h, [size(st_b%CS%Res_fn_h)]), thr=0.0, &
+                            more="debugging does not change the resolution function at any point")
       call check(error, maxval(abs(st_a%CS%Res_fn_h)) > 0.0, .true., more="there is a resolution function to compare")
     endif
     call VarMix_end(st_a%CS) ; call VarMix_end(st_b%CS)

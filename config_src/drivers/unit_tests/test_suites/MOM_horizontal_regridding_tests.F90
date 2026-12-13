@@ -97,10 +97,10 @@ subroutine test_linear_field(error)
   real :: miss_out ! The missing value that is returned [conc]
   integer :: i, j, k
 
-  call remove_files([character(len=60) :: "horizontal_regridding_linear.nc"])
-  call test_fixture_init(fx, "horizontal_regridding_linear")
-  call write_linear_file("horizontal_regridding_linear.nc", [0., 100., 200.], .false.)
-  call horiz_interp_and_extrap_tracer("horizontal_regridding_linear.nc", "tr", 1, fx%G, tr_z, mask_z, z_in, z_edges_in, miss_out, &
+  call remove_files([character(len=60) :: "hregrid_linear.nc"])
+  call test_fixture_init(fx, "hregrid_linear")
+  call write_linear_file("hregrid_linear.nc", [0., 100., 200.], .false.)
+  call horiz_interp_and_extrap_tracer("hregrid_linear.nc", "tr", 1, fx%G, tr_z, mask_z, z_in, z_edges_in, miss_out, &
                                       scale=1.0, m_to_Z=fx%US%m_to_Z, answer_date=20230101)
   call check(error, size(tr_z, 3), 3, more="number of levels returned")
   do k=1,3 ; do j=fx%G%jsc,fx%G%jec ; do i=fx%G%isc,fx%G%iec
@@ -114,7 +114,7 @@ subroutine test_linear_field(error)
   call check_real_array(error, z_edges_in * fx%US%Z_to_m, [0., 50., 150., 1000.], thr=1.0e-9, &
                         more="depths of the interfaces of the levels")
   call test_fixture_end(fx)
-  call remove_files([character(len=60) :: "horizontal_regridding_linear.nc"])
+  call remove_files([character(len=60) :: "hregrid_linear.nc"])
 end subroutine test_linear_field
 
 !> The scale factor multiplies the data, and homogenizing the result sets every point to the mean of the values on
@@ -127,10 +127,10 @@ subroutine test_scale_homogenize(error)
   real :: mean(2) ! The mean of the field over the model grid at two levels [conc]
   integer :: i, j, k, n
 
-  call remove_files([character(len=60) :: "horizontal_regridding_scale.nc"])
-  call test_fixture_init(fx, "horizontal_regridding_scale")
-  call write_linear_file("horizontal_regridding_scale.nc", [0., 100.], .false.)
-  call horiz_interp_and_extrap_tracer("horizontal_regridding_scale.nc", "tr", 1, fx%G, tr_z, mask_z, z_in, z_edges_in, miss_out, &
+  call remove_files([character(len=60) :: "hregrid_scale.nc"])
+  call test_fixture_init(fx, "hregrid_scale")
+  call write_linear_file("hregrid_scale.nc", [0., 100.], .false.)
+  call horiz_interp_and_extrap_tracer("hregrid_scale.nc", "tr", 1, fx%G, tr_z, mask_z, z_in, z_edges_in, miss_out, &
                                       scale=2.5, m_to_Z=fx%US%m_to_Z, answers_2018=.false.)
   do k=1,2 ; do j=fx%G%jsc,fx%G%jec ; do i=fx%G%isc,fx%G%iec
     call check_real(error, tr_z(i,j,k), 2.5*linear_value(fx%G%geoLonT(i,j), fx%G%geoLatT(i,j), k), thr=1.0e-9, &
@@ -143,7 +143,7 @@ subroutine test_scale_homogenize(error)
     mean(k) = mean(k) + linear_value(fx%G%geoLonT(i,j), fx%G%geoLatT(i,j), k) / 12.0
   enddo ; enddo ; enddo
   do n=1,2
-    call horiz_interp_and_extrap_tracer("horizontal_regridding_scale.nc", "tr", 1, fx%G, tr_z, mask_z, z_in, z_edges_in, miss_out, &
+    call horiz_interp_and_extrap_tracer("hregrid_scale.nc", "tr", 1, fx%G, tr_z, mask_z, z_in, z_edges_in, miss_out, &
                                         scale=1.0, m_to_Z=fx%US%m_to_Z, homogenize=.true., &
                                         answer_date=merge(20230101, 20181231, n == 1))
     do k=1,2 ; do j=fx%G%jsc,fx%G%jec ; do i=fx%G%isc,fx%G%iec
@@ -151,7 +151,7 @@ subroutine test_scale_homogenize(error)
     enddo ; enddo ; enddo
   enddo
   call test_fixture_end(fx)
-  call remove_files([character(len=60) :: "horizontal_regridding_scale.nc"])
+  call remove_files([character(len=60) :: "hregrid_scale.nc"])
 end subroutine test_scale_homogenize
 
 !> A missing value of the input data at the corner of the interpolation cell that is nearest to a model point makes the
@@ -165,11 +165,11 @@ subroutine test_missing_fill(error)
   real :: expect ! The expected value [conc]
   integer :: i, j, k, ig, jg
 
-  call remove_files([character(len=60) :: "horizontal_regridding_missing.nc"])
-  call test_fixture_init(fx, "horizontal_regridding_missing")
+  call remove_files([character(len=60) :: "hregrid_missing.nc"])
+  call test_fixture_init(fx, "hregrid_missing")
   ! The levels have interface depths of 0, 250, 1250 and then 2000, so the third level starts below the 1000 m bottom.
-  call write_linear_file("horizontal_regridding_missing.nc", [0., 500., 2000.], .true.)
-  call horiz_interp_and_extrap_tracer("horizontal_regridding_missing.nc", "tr", 1, fx%G, tr_z, mask_z, z_in, z_edges_in, miss_out, &
+  call write_linear_file("hregrid_missing.nc", [0., 500., 2000.], .true.)
+  call horiz_interp_and_extrap_tracer("hregrid_missing.nc", "tr", 1, fx%G, tr_z, mask_z, z_in, z_edges_in, miss_out, &
                                       scale=1.0, m_to_Z=fx%US%m_to_Z, answer_date=20230101, tr_iter_tol=1.0e-12)
   ! The input point at 18 E and 28 N is the corner that is nearest to the model point at 15 E and 25 N.  The three
   ! other points that have it as a corner (the model points to the east and the north of that point) are
@@ -192,7 +192,7 @@ subroutine test_missing_fill(error)
     endif
   enddo ; enddo ; enddo
   call test_fixture_end(fx)
-  call remove_files([character(len=60) :: "horizontal_regridding_missing.nc"])
+  call remove_files([character(len=60) :: "hregrid_missing.nc"])
 end subroutine test_missing_fill
 
 !> Data that are already on the model grid are returned as they are, apart from a missing value, which is replaced by
@@ -206,16 +206,16 @@ subroutine test_ongrid(error)
   real :: expect ! The expected value [conc]
   integer :: i, j, k, n
 
-  call remove_files([character(len=60) :: "horizontal_regridding_ongrid.nc"])
-  call test_fixture_init(fx, "horizontal_regridding_ongrid")
+  call remove_files([character(len=60) :: "hregrid_ongrid.nc"])
+  call test_fixture_init(fx, "hregrid_ongrid")
   do k=1,2 ; do j=1,3 ; do i=1,4
     data(i,j,k,1) = real(i*i) + 3.0*real(j) + 0.5*real(k)
   enddo ; enddo ; enddo
   data(2,2,1,1) = missing
-  call write_lonlatz_file("horizontal_regridding_ongrid.nc", [5., 15., 25., 35.], [15., 25., 35.], [0., 100.], &
+  call write_lonlatz_file("hregrid_ongrid.nc", [5., 15., 25., 35.], [15., 25., 35.], [0., 100.], &
                           [character(len=8) :: "tr"], data, missing)
   do n=1,2
-    call horiz_interp_and_extrap_tracer("horizontal_regridding_ongrid.nc", "tr", 1, fx%G, tr_z, mask_z, z_in, z_edges_in, miss_out, &
+    call horiz_interp_and_extrap_tracer("hregrid_ongrid.nc", "tr", 1, fx%G, tr_z, mask_z, z_in, z_edges_in, miss_out, &
                                         scale=1.0, m_to_Z=fx%US%m_to_Z, ongrid=.true., tr_iter_tol=1.0e-12, &
                                         answer_date=merge(20230101, 20181231, n == 1))
     do k=1,2 ; do j=1,3 ; do i=1,4
@@ -229,7 +229,7 @@ subroutine test_ongrid(error)
     enddo ; enddo ; enddo
   enddo
   call test_fixture_end(fx)
-  call remove_files([character(len=60) :: "horizontal_regridding_ongrid.nc"])
+  call remove_files([character(len=60) :: "hregrid_ongrid.nc"])
 end subroutine test_ongrid
 
 !> A field that is opened as an external, time-interpolated field is regridded in the same way as a record of a file,
@@ -249,16 +249,16 @@ subroutine test_external_field(error)
 
   cal_save = get_calendar_type()
   call set_calendar_type(GREGORIAN)
-  call remove_files([character(len=60) :: "horizontal_regridding_external.nc", &
-                    "horizontal_regridding_external_grid.nc", "horizontal_regridding_external_rec.nc"])
-  call test_fixture_init(fx, "horizontal_regridding_external")
+  call remove_files([character(len=60) :: "hregrid_external.nc", &
+                    "hregrid_external_grid.nc", "hregrid_external_rec.nc"])
+  call test_fixture_init(fx, "hregrid_external")
   call time_interp_external_init()
-  call write_linear_file("horizontal_regridding_external.nc", [0., 500., 2000.], .true., with_time=.true.)
-  call write_linear_file("horizontal_regridding_external_rec.nc", [0., 500., 2000.], .true.)
-  field = init_external_field("horizontal_regridding_external.nc", "tr")
+  call write_linear_file("hregrid_external.nc", [0., 500., 2000.], .true., with_time=.true.)
+  call write_linear_file("hregrid_external_rec.nc", [0., 500., 2000.], .true.)
+  field = init_external_field("hregrid_external.nc", "tr")
   call horiz_interp_and_extrap_tracer(field, fx%Time, fx%G, tr_z, mask_z, z_in, z_edges_in, miss_out, &
                                       scale=1.0, m_to_Z=fx%US%m_to_Z, answer_date=20230101, tr_iter_tol=1.0e-12)
-  call horiz_interp_and_extrap_tracer("horizontal_regridding_external_rec.nc", "tr", 1, fx%G, tr_rec, mask_rec, z_rec, edges_rec, &
+  call horiz_interp_and_extrap_tracer("hregrid_external_rec.nc", "tr", 1, fx%G, tr_rec, mask_rec, z_rec, edges_rec, &
                                       miss_rec, scale=1.0, m_to_Z=fx%US%m_to_Z, answer_date=20230101, &
                                       tr_iter_tol=1.0e-12)
   call check(error, size(tr_z, 3), 3, more="number of levels of the time-interpolated field")
@@ -283,9 +283,9 @@ subroutine test_external_field(error)
     data(i,j,k,1) = real(i*i) + 3.0*real(j) + 0.5*real(k)
   enddo ; enddo ; enddo
   data(2,2,2,1) = missing
-  call write_lonlatz_file("horizontal_regridding_external_grid.nc", [5., 15., 25., 35.], [15., 25., 35.], [0., 100.], &
+  call write_lonlatz_file("hregrid_external_grid.nc", [5., 15., 25., 35.], [15., 25., 35.], [0., 100.], &
                           [character(len=8) :: "tr"], data, missing, with_time=.true.)
-  field = init_external_field("horizontal_regridding_external_grid.nc", "tr", MOM_domain=fx%G%Domain)
+  field = init_external_field("hregrid_external_grid.nc", "tr", MOM_domain=fx%G%Domain)
   do n=1,2
     call horiz_interp_and_extrap_tracer(field, fx%Time, fx%G, tr_z, mask_z, z_in, z_edges_in, miss_out, &
                                         scale=2.0, spongeOngrid=.true., m_to_Z=fx%US%m_to_Z, &
@@ -300,8 +300,8 @@ subroutine test_external_field(error)
   enddo
   call set_calendar_type(cal_save)
   call test_fixture_end(fx)
-  call remove_files([character(len=60) :: "horizontal_regridding_external.nc", &
-                    "horizontal_regridding_external_grid.nc", "horizontal_regridding_external_rec.nc"])
+  call remove_files([character(len=60) :: "hregrid_external.nc", &
+                    "hregrid_external_grid.nc", "hregrid_external_rec.nc"])
 end subroutine test_external_field
 
 !> A single point that is missing in the middle of the domain is filled with the mean of its four neighbors, and

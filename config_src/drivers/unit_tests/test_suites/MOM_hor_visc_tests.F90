@@ -790,7 +790,8 @@ subroutine test_leith(error)
   integer :: j, nj, icase, i, i0
 
   do icase=1,3
-    call hv_setup(fx, st, "hv_leith"//to_string(icase), [character(len=60) :: 'LAPLACIAN = True', 'BIHARMONIC = False', &
+    call hv_setup(fx, st, "hv_leith"//to_string(icase), [character(len=60) :: 'LAPLACIAN = True', &
+                  'BIHARMONIC = False', &
                   'LEITH_KH = True', 'LEITH_LAP_CONST = 1.0', &
                   'USE_BETA_IN_LEITH = '//merge('False', 'True ', icase==2), &
                   'USE_CIRCULATION_IN_HORVISC = '//merge('True ', 'False', icase==3)])
@@ -1020,7 +1021,8 @@ subroutine test_noslip(error)
   integer :: icase, j, nj
 
   do icase=1,2
-    call hv_setup(fx, st, "hv_noslip"//to_string(icase), [character(len=60) :: 'LAPLACIAN = True', 'BIHARMONIC = False', &
+    call hv_setup(fx, st, "hv_noslip"//to_string(icase), [character(len=60) :: 'LAPLACIAN = True', &
+                  'BIHARMONIC = False', &
                   'KH = 1.0e4', 'NOSLIP = '//merge('True ', 'False', icase==1)])
     call grid_mks(fx, dxm, dym) ; nj = n_j(fx)
     call alloc_u(fx, expu)

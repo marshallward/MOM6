@@ -153,7 +153,7 @@ subroutine setup_hbd_CS(CS)
   CS%limiter_remap = .false.
   CS%hbd_nk = 2 + (2*2)
   call initialize_remapping( CS%remap_CS, 'PLM', boundary_extrapolation=.true., &
-                             om4_remap_via_sub_cells=.true., & ! The case marked below is wrong without the OM4 sub-cell algorithm.
+                             om4_remap_via_sub_cells=.true., & ! See the case marked below.
                              check_reconstruction=.true., check_remapping=.true., &
                              h_neglect=CS%H_subroundoff, h_neglect_edge=CS%H_subroundoff)
   call extract_member_remapping_CS(CS%remap_CS, degree=CS%deg)

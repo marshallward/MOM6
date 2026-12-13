@@ -473,7 +473,8 @@ subroutine test_transports(error)
     ! The periodic points on the western and eastern edges of the domain are the same face
     call check_real(error, &
         maxval(abs(st%uhtr(fx%G%isc-1,fx%G%jsc:fx%G%jec,:) - st%uhtr(fx%G%iec,fx%G%jsc:fx%G%jec,:))) &
-                    * (st%hconv*fx%US%L_to_m**2), 0.0, thr=1.0e-6, more="form "//to_string(ic)//": periodic faces agree")
+                    * (st%hconv*fx%US%L_to_m**2), 0.0, thr=1.0e-6, &
+                    more="form "//to_string(ic)//": periodic faces agree")
     ! The thickness changes are the convergence of the transports
     err = 0.0 ; derr = 0.0
     do k=1,nz ; do j=fx%G%jsc,fx%G%jec ; do i=fx%G%isc,fx%G%iec
@@ -481,7 +482,8 @@ subroutine test_transports(error)
       err = max(err, abs(du + ((uhD(i,j,k) - uhD(i-1,j,k)) + (vhD(i,j,k) - vhD(i,j-1,k)))))
       derr = max(derr, abs(du))
     enddo ; enddo ; enddo
-    call check_real(error, err, 0.0, thr=1.0e-9*scale+1.0e-5, more="form "//to_string(ic)//": dh is minus the divergence")
+    call check_real(error, err, 0.0, thr=1.0e-9*scale+1.0e-5, &
+                    more="form "//to_string(ic)//": dh is minus the divergence")
     call check(error, derr > 1.0e7, .true., more="form "//to_string(ic)//": the thicknesses change")
     ! The transports that the diagnostics store are the transports divided by the time step
     call check_real(error, maxval(abs(st%CDp%uh_smooth(fx%G%isc-1:fx%G%iec,fx%G%jsc:fx%G%jec,:) * &
@@ -509,7 +511,8 @@ subroutine test_conservation(error)
   integer :: order, i, j, K, n
 
   do order=2,6,2
-    call setup(fx, st, "ifilt_cons"//to_string(order), [ character(len=60) :: filter_lines(order, 0.5, 0.8, .false.) ], &
+    call setup(fx, st, "ifilt_cons"//to_string(order), &
+               [ character(len=60) :: filter_lines(order, 0.5, 0.8, .false.) ], &
                [30.0, 50.0, 40.0, 20.0], 1, 1, multi=.true.)
     call layer_volumes(fx, st, st%h0, vol0)
     call run_filter(fx, st)
@@ -686,7 +689,8 @@ subroutine test_nonbous(error)
       var0 = var0 + (eta_m(fx, st, st%h0, K2, i, j) - mean)**2
       var1 = var1 + (eta_m(fx, st, st%h, K2, i, j) - mean)**2
     enddo ; enddo
-    call check(error, var1 < 0.999*var0, .true., more="order 4: the variance of interface "//to_string(K2)//" decreases")
+    call check(error, var1 < 0.999*var0, .true., &
+               more="order 4: the variance of interface "//to_string(K2)//" decreases")
   enddo
   call finish(fx, st)
 end subroutine test_nonbous

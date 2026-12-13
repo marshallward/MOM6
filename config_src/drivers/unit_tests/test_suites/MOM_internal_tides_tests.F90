@@ -18,7 +18,6 @@
 module MOM_internal_tides_tests
 
 use MOM_EOS, only : EOS_type, EOS_init
-use MOM_error_handler, only : MOM_error, FATAL
 use MOM_forcing_type, only : forcing
 use MOM_int_tide_input, only : int_tide_input_CS, int_tide_input_type, int_tide_input_init, int_tide_input_end
 use MOM_int_tide_input, only : set_int_tide_input
@@ -29,11 +28,13 @@ use MOM_internal_tides, only : sum_En, itidal_lowmode_loss, refract, PPM_angular
 use MOM_internal_tides, only : reflect, turning_latitude, teleport, correct_halo_rotation, correct_halo_rotation_2d
 use MOM_restart, only : MOM_restart_CS, restart_init, restart_end
 use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end
+use MOM_test_fixture, only : shared_grid_copy, save_shared_grid, restore_shared_grid
 use MOM_testdrive_utils, only : check, check_real, check_real_array, check_int_array
+use MOM_testdrive_utils, only : nc_check, remove_file, remove_files
 use MOM_variables, only : thermo_var_ptrs
 use MOM_wave_speed, only : wave_speed
 use netcdf, only : nf90_create, nf90_def_dim, nf90_def_var, nf90_put_att, nf90_enddef, nf90_put_var, nf90_close
-use netcdf, only : nf90_strerror, NF90_CLOBBER, NF90_DOUBLE, NF90_NOERR
+use netcdf, only : NF90_CLOBBER, NF90_DOUBLE
 use testdrive, only : error_type, new_unittest, unittest_type, to_string
 
 implicit none ; private
@@ -47,6 +48,10 @@ real, parameter :: cg_m_s = 3.0         !< The uniform group speed that is used 
 real, parameter :: dt_prop_s = 1.0e4    !< The time step of the propagation tests, so the CFL number of a
                                         !! wave traveling along an axis is 0.3 [s]
 real, parameter :: nullangle = -999.9   !< The value of the reflection angle at points with no reflection [rad]
+character(len=40), parameter :: written_files(6) = [ character(len=40) :: "internal_tides_h2.nc", &
+    "internal_tides_angle.nc", "internal_tides_pref.nc", "internal_tides_trans.nc", "internal_tides_dbl.nc", &
+    "internal_tides_decay.nc" ] !< The files that the tests write, of which the first is the roughness that every
+                                !! test needs, which is removed when the test ends
 character(len=80), parameter :: eos_lines(4) = [ character(len=80) :: 'EQN_OF_STATE = "LINEAR"', &
     'RHO_T0_S0 = 1000.', 'DRHO_DT = -0.2', 'DRHO_DS = 0.8' ] !< The parameters of the linear equation of
                        !! state, in which the density of a layer is 1000 - 0.2 T + 0.8 S [kg m-3]
@@ -140,7 +145,7 @@ function it_lines(extra, nfreq, nangle, nmode, periods) result(lines)
   if (present(nmode)) nm = nmode
   lines = [ character(len=80) :: 'INTERNAL_TIDES = True', 'INTERNAL_TIDE_FREQS = '//to_string(nf), &
             'INTERNAL_TIDE_ANGLES = '//to_string(na), 'INTERNAL_TIDE_MODES = '//to_string(nm), &
-            'H2_FILE = "it_h2.nc"' ]
+            'H2_FILE = "internal_tides_h2.nc"' ]
   if (present(periods)) then
     lines = [ lines, [ character(len=80) :: 'TIDAL_PERIODS = "'//trim(periods)//'"' ] ]
   else
@@ -163,14 +168,6 @@ subroutine check_near(error, actual, expected, more, rtol, atol)
   call check_real(error, actual, expected, more=more, thr=rtol*abs(expected) + a)
 end subroutine check_near
 
-!> Stop with a message if a netCDF call has failed
-subroutine nc_check(status)
-  integer, intent(in) :: status !< The status that a netCDF call returned
-
-  if (status /= NF90_NOERR) &
-    call MOM_error(FATAL, "MOM_internal_tides_tests: netCDF error: "//trim(nf90_strerror(status)))
-end subroutine nc_check
-
 !> Write a two-dimensional field on the global grid of the model to a netCDF file
 subroutine write_field_file(filename, varname, a)
   character(len=*),        intent(in) :: filename !< The name of the file
@@ -180,6 +177,7 @@ subroutine write_field_file(filename, varname, a)
   integer :: ncid, dim_x, dim_y, var_x, var_y, var_f ! NetCDF identifiers
   integer :: i, j ! Loop indices
 
+  call remove_file(filename)
   call nc_check(nf90_create(filename, NF90_CLOBBER, ncid))
   call nc_check(nf90_def_dim(ncid, "lon", size(a,1), dim_x))
   call nc_check(nf90_def_dim(ncid, "lat", size(a,2), dim_y))
@@ -204,7 +202,7 @@ subroutine write_h2(fx, h2)
   real, allocatable :: a(:,:) ! The global field [m2]
 
   allocate(a(fx%G%ieg-fx%G%isg+1, fx%G%jeg-fx%G%jsg+1), source=h2)
-  call write_field_file("it_h2.nc", "h2", a)
+  call write_field_file("internal_tides_h2.nc", "h2", a)
 end subroutine write_h2
 
 !> The conversion from the internal energy density to J m-2 [J m-2 H-1 Z-2 T2 ~> 1]
@@ -347,6 +345,7 @@ subroutine end_tides(fx, st)
   if (associated(st%in_CS)) call int_tide_input_end(st%in_CS)
   if (associated(st%itide)) deallocate(st%itide)
   call restart_end(st%restart_CS)
+  call remove_file(written_files(1))
   if (allocated(st%T)) deallocate(st%T)
   if (allocated(st%S)) deallocate(st%S)
   if (allocated(st%h)) deallocate(st%h)
@@ -495,7 +494,7 @@ subroutine test_init_defaults(error)
   call test_fixture_init(fx, "it_init_default", it_lines())
   allocate(h2(fx%G%ieg-fx%G%isg+1, fx%G%jeg-fx%G%jsg+1), source=100.0)
   h2(1,1) = 1.0e6 ; h2(2,1) = -5.0
-  call write_field_file("it_h2.nc", "h2", h2)
+  call write_field_file("internal_tides_h2.nc", "h2", h2)
   call init_state(fx, st, .false., 200.0)
   call init_tides(fx, st, .false.)
 
@@ -634,18 +633,18 @@ subroutine test_init_files(error)
   call test_fixture_end(fx)
   allocate(a(ni,nj), source=nullangle)
   a(3,4) = 0.5*pi ; a(5,5) = 0.25*pi ; a(6,2) = 1.0
-  call write_field_file("it_angle.nc", "refl_angle", a)
+  call write_field_file("internal_tides_angle.nc", "refl_angle", a)
   a(:,:) = 1.0 ; a(3,4) = 0.6 ; a(5,5) = 0.0 ; a(6,2) = 0.4
-  call write_field_file("it_pref.nc", "refl_pref", a)
+  call write_field_file("internal_tides_pref.nc", "refl_pref", a)
   a(:,:) = 0.0 ; a(3,4) = 0.1 ; a(6,2) = 0.25
-  call write_field_file("it_trans.nc", "trans", a)
+  call write_field_file("internal_tides_trans.nc", "trans", a)
   a(:,:) = 0.0 ; a(6,2) = 1.0
-  call write_field_file("it_dbl.nc", "refl_dbl", a)
+  call write_field_file("internal_tides_dbl.nc", "refl_dbl", a)
   a(:,:) = 3.0e-6 ; a(2,2) = 7.0e-6
-  call write_field_file("it_decay.nc", "decay_rate_freq1_mode1", a)
-  files(:) = [ character(len=80) :: 'REFL_ANGLE_FILE = "it_angle.nc"', 'REFL_PREF_FILE = "it_pref.nc"', &
-                                    'TRANS_FILE = "it_trans.nc"', 'REFL_DBL_FILE = "it_dbl.nc"', &
-                                    'ITIDES_DECAY_FILE = "it_decay.nc"' ]
+  call write_field_file("internal_tides_decay.nc", "decay_rate_freq1_mode1", a)
+  files(:) = [ character(len=80) :: 'REFL_ANGLE_FILE = "internal_tides_angle.nc"', &
+               'REFL_PREF_FILE = "internal_tides_pref.nc"', 'TRANS_FILE = "internal_tides_trans.nc"', &
+               'REFL_DBL_FILE = "internal_tides_dbl.nc"', 'ITIDES_DECAY_FILE = "internal_tides_decay.nc"' ]
 
   do n=1,3
     select case (n)
@@ -692,6 +691,7 @@ subroutine test_init_files(error)
     end select
     call end_tides(fx, st)
   enddo
+  call remove_files(written_files(2:))
 end subroutine test_init_files
 
 !> The restart fields are allocated for the modes that are used, and registering twice is ignored.
@@ -1364,8 +1364,8 @@ subroutine test_walls(error)
     st%CS%En_restart_mode1(:,:,a,1) = E0 / J_per_int(fx)
     c = 0.3 * abs(cgy_bin(a, 24))
     call do_step(fx, st, dt_prop_s)
-    call check_near(error, total_energy(fx, st, 1, 1), 64.0*1.0e10*E0, "one step conserves energy, bin "//to_string(a), &
-                    1.0e-13)
+    call check_near(error, total_energy(fx, st, 1, 1), 64.0*1.0e10*E0, &
+                    "one step conserves energy, bin "//to_string(a), 1.0e-13)
     call check_near(error, st%CS%En_restart_mode1(i,fx%G%jsc+3,a,1) * J_per_int(fx), E0, &
                     "the interior is unchanged, bin "//to_string(a), 1.0e-12)
     call check_near(error, st%CS%En_restart_mode1(i,js,a,1) * J_per_int(fx), merge(1.0 - c, 1.0 + c, k == 1) * E0, &
@@ -1412,7 +1412,8 @@ subroutine test_evanescent(error)
     endif
     do j=fx%G%jsc,fx%G%jec ; do i=fx%G%isc,fx%G%iec
       call check_real_array(error, [(st%CS%En_restart_mode1(i,j,a,1) * J_per_int(fx), a=1,24)], expected, &
-                            thr=1.0e-11, more="the bins at i="//to_string(i)//" j="//to_string(j)//", case "//to_string(k))
+                            thr=1.0e-11, &
+                            more="the bins at i="//to_string(i)//" j="//to_string(j)//", case "//to_string(k))
     enddo ; enddo
     call check_near(error, total_energy(fx, st, 1, 1), 64.0*1.0e10*240.0, "energy is conserved, case "//to_string(k), &
                     1.0e-13)
@@ -1650,15 +1651,16 @@ subroutine test_slope_loss(error)
   call test_fixture_end(fx)
   allocate(a(ni,nj), source=nullangle)
   a(4,4) = 0.5*pi ; a(6,6) = 0.5*pi
-  call write_field_file("it_angle.nc", "refl_angle", a)
+  call write_field_file("internal_tides_angle.nc", "refl_angle", a)
   a(:,:) = 1.0 ; a(4,4) = 0.6 ; a(6,6) = 0.7
-  call write_field_file("it_pref.nc", "refl_pref", a)
+  call write_field_file("internal_tides_pref.nc", "refl_pref", a)
   a(:,:) = 0.0 ; a(4,4) = 0.1 ; a(6,6) = 0.05
-  call write_field_file("it_trans.nc", "trans", a)
+  call write_field_file("internal_tides_trans.nc", "trans", a)
 
   call setup_test(fx, st, "it_slope", [ character(len=80) :: 'UNIFORM_TEST_CG = 3.0', &
       'INTERNAL_TIDE_UPWIND_1ST = True', 'INTERNAL_TIDE_RESIDUAL_DRAG = True', 'INTTIDES_SLOPELOSS_BUG = False', &
-      'REFL_ANGLE_FILE = "it_angle.nc"', 'REFL_PREF_FILE = "it_pref.nc"', 'TRANS_FILE = "it_trans.nc"' ])
+      'REFL_ANGLE_FILE = "internal_tides_angle.nc"', 'REFL_PREF_FILE = "internal_tides_pref.nc"', &
+      'TRANS_FILE = "internal_tides_trans.nc"' ])
   E0 = 100.0
   c1 = [lidx(fx, 4), ljdx(fx, 4)] ; c2 = [lidx(fx, 6), ljdx(fx, 6)] ; c3 = [lidx(fx, 2), ljdx(fx, 2)]
   st%CS%En_restart_mode1(:,:,:,:) = 0.0
@@ -1678,6 +1680,7 @@ subroutine test_slope_loss(error)
                   E0 * (1.0 - 1.0/(1.0 + dt_prop_s*rate*0.3)) / dt_prop_s, "the loss that is reported", 1.0e-6)
   call check_near(error, st%CS%tot_residual_loss(c3(1),c3(2)), 0.0, "no loss reported away from slopes", 0.0)
   call end_tides(fx, st)
+  call remove_files(written_files(2:))
 end subroutine test_slope_loss
 
 !> With two frequency bands and five modes the input is shared out with the fractions of the bands, and each band and
@@ -1736,6 +1739,7 @@ subroutine test_lowmode_diffusivity(error)
   real :: eff, rho0, kdmax_mks, loss_conv, kd_conv, thick_lim ! The mixing efficiency [nondim], density [kg m-3],
                           ! a limit on the diffusivity [m2 s-1], and conversions from MKS to internal units
   real :: sum_lay(5), sum_int(6) ! The expected total diffusivities [m2 s-1]
+  type(shared_grid_copy) :: gcopy ! The copy of the shared grids that is restored at the end
   integer :: i, j, k, m, n
 
   call setup_test(fx, st, "it_lowmode_kd", [character(len=80) :: 'INTERNAL_TIDE_BACKGROUND_DRAG = True', &
@@ -1793,8 +1797,8 @@ subroutine test_lowmode_diffusivity(error)
                             more="the interface diffusivity of the mechanism "//to_string(m)//", case "//to_string(n))
       call check_real_array(error, prof(i,:,m) * fx%GV%m_to_H, frac(:,m) / dz, thr=1.0e-12/sum(dz), &
                             more="the profile of the mechanism "//to_string(m)//", case "//to_string(n))
-      call check_near(error, sum(prof(i,:,m) * h(i,j,:)), 1.0, "the profile "//to_string(m)//" integrates to one, case " &
-                      //to_string(n), 1.0e-12)
+      call check_near(error, sum(prof(i,:,m) * h(i,j,:)), 1.0, &
+                      "the profile "//to_string(m)//" integrates to one, case "//to_string(n), 1.0e-12)
     enddo
     sum_lay(:) = 0.0 ; sum_int(:) = 0.0
     do m=1,5
@@ -1803,19 +1807,30 @@ subroutine test_lowmode_diffusivity(error)
     enddo
     call check_real_array(error, Kd_lay(i,:) / kd_conv, sum_lay, thr=1.0e-12*maxval(sum_lay), &
                           more="the total layer diffusivity, case "//to_string(n))
-    if (kdmax_mks >= 0.0) call check_real_array(error, Kd_int(i,:) / kd_conv, sum_int, thr=1.0e-12*maxval(sum_int), &
-                          more="the total interface diffusivity, case "//to_string(n))
+    if (kdmax_mks >= 0.0) then
+      call check_real_array(error, Kd_int(i,:) / kd_conv, sum_int, thr=1.0e-12*maxval(sum_int), &
+                            more="the total interface diffusivity, case "//to_string(n))
+    else
+      ! A production bug in get_lowmode_diffusivity (src/parameterizations/lateral/MOM_internal_tides.F90, lines
+      ! 1891, 1906, 1921 and 1936): when there is no limit on the diffusivity
+      ! the branches that should add the diffusivity of each mechanism to the total at the interfaces assign
+      ! Kd_int(i,K) = Kd_int(i,K) instead, so that the total stays at its input value of 0.  This pins that value.
+      call check_real_array(error, Kd_int(i,:), [0.0, 0.0, 0.0, 0.0, 0.0, 0.0], thr=0.0, &
+                            more="the total interface diffusivity is not accumulated without a limit (bug), case "// &
+                            to_string(n))
+    endif
     ! The energy that is lost is what mixes the water column: the integral over depth of the layer diffusivity
     ! over TKE_to_Kd (without a limit) and the efficiency is the lost energy of the mechanisms that are not limited.
     if (n == 1) call check_near(error, sum(Kd_lay(i,:) / kd_conv), sum(sum_lay), "the sum over the layers", 1.0e-12)
   enddo
   ! Cells that are on land have no profile or diffusivity
+  call save_shared_grid(fx, gcopy)
   fx%G%mask2dT(i,j) = 0.0
   call get_lowmode_diffusivity(fx%G, fx%GV, h, st%tv, fx%US, h_bot, k_bot, j, N2_lay, N2_int, TKE_to_Kd, &
                                -1.0, st%CS, Kd(:,:,1), Kd(:,:,2), Kd(:,:,3), Kd(:,:,4), Kd(:,:,5), &
                                Kd_lay, Kd_int, prof(:,:,1), prof(:,:,2), prof(:,:,3), prof(:,:,4), prof(:,:,5))
   call check_near(error, maxval(abs(prof(i,:,:))), 0.0, "no profiles on land", 0.0, 1.0e-300)
-  fx%G%mask2dT(i,j) = 1.0
+  call restore_shared_grid(fx, gcopy)
   call end_tides(fx, st)
 end subroutine test_lowmode_diffusivity
 
