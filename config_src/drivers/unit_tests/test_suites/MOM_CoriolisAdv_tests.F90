@@ -260,10 +260,10 @@ subroutine set_transports(fx, st)
   integer :: i, j, k
 
   do k=1,fx%GV%ke
-    do j=fx%G%jsd,fx%G%jed ; do i=fx%G%IsdB,fx%G%IedB-1
+    do j=fx%G%jsd,fx%G%jed ; do i=fx%G%isd,fx%G%ied-1
       st%uh(i,j,k) = st%u(i,j,k) * fx%G%dy_Cu(i,j) * (0.5 * (st%h(i,j,k) + st%h(i+1,j,k)))
     enddo ; enddo
-    do j=fx%G%JsdB,fx%G%JedB-1 ; do i=fx%G%isd,fx%G%ied
+    do j=fx%G%jsd,fx%G%jed-1 ; do i=fx%G%isd,fx%G%ied
       st%vh(i,j,k) = st%v(i,j,k) * fx%G%dx_Cv(i,j) * (0.5 * (st%h(i,j,k) + st%h(i,j+1,k)))
     enddo ; enddo
   enddo

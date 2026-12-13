@@ -1466,7 +1466,7 @@ subroutine test_kappa_shear(error)
   call set_stratified(fx, c, 1.0e-6)
   do k=1,nz
     c%u_h(:,:,k) = shear * ((real(k) - 0.5) * dz_m) * fx%US%m_s_to_L_T
-    c%u(:,:,k) = c%u_h(:,:,k)
+    c%u(:,:,k) = shear * ((real(k) - 0.5) * dz_m) * fx%US%m_s_to_L_T
   enddo
   allocate(c%visc%Kd_shear(fx%G%isd:fx%G%ied,fx%G%jsd:fx%G%jed,nz+1), source=0.0)
   allocate(c%visc%Kv_shear(fx%G%isd:fx%G%ied,fx%G%jsd:fx%G%jed,nz+1), source=0.0)

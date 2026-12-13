@@ -85,9 +85,18 @@ subroutine test_chksums(error)
     f3(i,j,k) = 100.0*real(k) + 10.0*real(j) + real(i)
   enddo ; enddo ; enddo
   f2(:,:) = f3(:,:,1)
-  fu3(:,:,:) = f3(G_r%IsdB:G_r%IedB,:,:) ; fu2(:,:) = f2(G_r%IsdB:G_r%IedB,:)
-  fv3(:,:,:) = f3(:,G_r%JsdB:G_r%JedB,:) ; fv2(:,:) = f2(:,G_r%JsdB:G_r%JedB)
-  fq3(:,:,:) = f3(G_r%IsdB:G_r%IedB,G_r%JsdB:G_r%JedB,:) ; fq2(:,:) = f2(G_r%IsdB:G_r%IedB,G_r%JsdB:G_r%JedB)
+  do k=1,GV_r%ke
+    do j=G_r%jsd,G_r%jed ; do i=G_r%IsdB,G_r%IedB
+      fu3(i,j,k) = 100.0*real(k) + 10.0*real(j) + real(i)
+    enddo ; enddo
+    do j=G_r%JsdB,G_r%JedB ; do i=G_r%isd,G_r%ied
+      fv3(i,j,k) = 100.0*real(k) + 10.0*real(j) + real(i)
+    enddo ; enddo
+    do j=G_r%JsdB,G_r%JedB ; do i=G_r%IsdB,G_r%IedB
+      fq3(i,j,k) = 100.0*real(k) + 10.0*real(j) + real(i)
+    enddo ; enddo
+  enddo
+  fu2(:,:) = fu3(:,:,1) ; fv2(:,:) = fv3(:,:,1) ; fq2(:,:) = fq3(:,:,1)
   f1(:) = [(real(k), k=1,5)]
 
   id(1) = register_scalar_field('ocean_model', 'cs_scalar', set_time(0), diag_r, 'A scalar', 'm')

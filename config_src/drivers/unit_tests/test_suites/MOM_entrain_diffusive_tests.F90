@@ -366,7 +366,7 @@ subroutine test_linear_small_kd(error)
   nz = fx%GV%ke
   call run_ed(fx, st, CS, use_tv=.false.)
   eb_small = st%eb(fx%G%isc,fx%G%jsc,3)
-  st%Kd_lay(:,:,:) = 4.0e-7 * fx%GV%m2_s_to_HZ_T ; st%Kd_int(:,:,:) = st%Kd_lay(:,:,1:1)
+  st%Kd_lay(:,:,:) = 4.0e-7 * fx%GV%m2_s_to_HZ_T ; st%Kd_int(:,:,:) = spread(st%Kd_lay(:,:,1), 3, size(st%Kd_int, 3))
   call run_ed(fx, st, CS, use_tv=.false.)
   eb_4 = st%eb(fx%G%isc,fx%G%jsc,3)
   eb_fwd = (fx%GV%Z_to_H * ((dt_s*fx%US%s_to_T) * (1.0e-7*fx%GV%m2_s_to_HZ_T))) / (layer_m*fx%GV%m_to_H)
@@ -457,7 +457,7 @@ subroutine test_large_kd(error)
   call run_ed(fx, st, CS, use_tv=.false.)
   call check_entrainment_basics(error, fx, st, "large Kd")
   eb_mod = st%eb(fx%G%isc,fx%G%jsc,3) * fx%GV%H_to_m
-  st%Kd_lay(:,:,:) = 1.0e4 * fx%GV%m2_s_to_HZ_T ; st%Kd_int(:,:,:) = st%Kd_lay(:,:,1:1)
+  st%Kd_lay(:,:,:) = 1.0e4 * fx%GV%m2_s_to_HZ_T ; st%Kd_int(:,:,:) = spread(st%Kd_lay(:,:,1), 3, size(st%Kd_int, 3))
   call run_ed(fx, st, CS, use_tv=.false.)
   call check_entrainment_basics(error, fx, st, "huge Kd")
   eb_huge = st%eb(fx%G%isc,fx%G%jsc,3) * fx%GV%H_to_m
@@ -916,7 +916,7 @@ subroutine test_bulk_large_kd(error)
         st%Kd_lay(:,:,:) = 10.0 * fx%GV%m2_s_to_HZ_T
         st%h(:,:,4) = 0.5 * fx%GV%m_to_H ; st%h(:,:,5) = 0.5 * fx%GV%m_to_H
     end select
-    st%Kd_int(:,:,:) = st%Kd_lay(:,:,1:1)
+    st%Kd_int(:,:,:) = spread(st%Kd_lay(:,:,1), 3, size(st%Kd_int, 3))
     call run_ed(fx, st, CS, use_tv=.true.)
     call check_entrainment_basics(error, fx, st, "bulk with a large Kd")
   enddo

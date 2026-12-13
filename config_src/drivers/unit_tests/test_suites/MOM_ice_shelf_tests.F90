@@ -692,6 +692,7 @@ subroutine test_add_flux(error)
   type(test_fixture_type), target :: fx ! The model setup
   type(shelf_setup) :: S ! The shelf, its forcing and ocean state
   real :: f, wf, q ! The shelf fraction [nondim], water flux [kg m-2 s-1] and heat flux [W m-2] of a cell
+  real :: hn ! The shelf thickness of a cell, zero beyond the shelf [m]
   real :: lp0, ev0, se0, sw0 ! The original precipitation, evaporation [kg m-2 s-1], sensible heat and shortwave [W m-2]
   integer :: i, j, n, pass ! Indices
 
@@ -710,7 +711,8 @@ subroutine test_add_flux(error)
     call calc_flux(fx, S)
     do n=1,4
       i = S%CS%Grid%isc + n - 1
-      f = 0.0 ; if (n <= 3) f = f_cell(n)
+      f = 0.0 ; hn = 0.0 ! The cell fraction and shelf thickness, which are zero beyond the shelf
+      if (n <= 3) then ; f = f_cell(n) ; hn = h_cell(n) ; endif
       wf = S%CS%ISS%water_flux(i,j) * fx%US%RZ_T_to_kg_m2s
       q = S%CS%ISS%tflux_ocn(i,j) * fx%US%QRZ_T_to_W_m2
       call check_real(error, S%fluxes%sw(i,j)*fx%US%QRZ_T_to_W_m2, (1.0 - f)*sw0, thr=1e-12, rel=.true., &
@@ -718,7 +720,7 @@ subroutine test_add_flux(error)
       call check_real(error, S%fluxes%sens(i,j)*fx%US%QRZ_T_to_W_m2, f*q + (1.0 - f)*se0, thr=1e-10, rel=.true., &
                       more="add flux: the sensible heat is a mix of that of the shelf and of the ocean")
       call check_real(error, S%fluxes%p_surf(i,j)*fx%US%RL2_T2_to_Pa, &
-                      f * g_earth * rho_ice * merge(h_cell(n), 0.0, n <= 3), thr=1e-10, rel=.true., &
+                      f * g_earth * rho_ice * hn, thr=1e-10, rel=.true., &
                       more="add flux: the pressure is f g m")
       if (pass == 1) then
         if (n <= 3) call check(error, wf > 0.0, more="add flux: melting")
@@ -831,6 +833,7 @@ subroutine test_frazil(error)
   type(test_fixture_type), target :: fx ! The model setup
   type(shelf_setup) :: S ! The shelf, its forcing and ocean state
   real :: fz, avail ! The frazil [J m-2] and the most frazil that can be refrozen in a step [J m-2]
+  real :: fn, fzn ! The shelf fraction [nondim] and the frazil given to the shelf [J m-2] of a cell
   integer :: i, j, n, pass ! Indices
 
   fz = 1.0e5
@@ -850,10 +853,12 @@ subroutine test_frazil(error)
     call adjust_ice_sheet_frazil(S%sfc, S%fluxes, S%CS)
     do n=1,4
       i = S%CS%Grid%isc + n - 1
-      call check_real(error, S%CS%ISS%frazil(i,j)*fx%US%Q_to_J_kg*fx%US%RZ_to_kg_m2, merge(fz, 0.0, n <= 3), &
+      fn = 0.0 ; fzn = 0.0 ! The shelf fraction and the frazil given to the shelf, which are zero beyond the shelf
+      if (n <= 3) then ; fn = f_cell(n) ; fzn = fz ; endif
+      call check_real(error, S%CS%ISS%frazil(i,j)*fx%US%Q_to_J_kg*fx%US%RZ_to_kg_m2, fzn, &
                       thr=1e-12, rel=.true., more="frazil: the shelf is given the frazil of the cells with ice")
       call check_real(error, S%sfc%frazil(i,j)*fx%US%Q_to_J_kg*fx%US%RZ_to_kg_m2, &
-                      fz*(1.0 - merge(f_cell(n), 0.0, n <= 3)), thr=1e-12, rel=.true., &
+                      fz*(1.0 - fn), thr=1e-12, rel=.true., &
                       more="frazil: the ocean keeps the fraction of the frazil outside of the shelf")
     enddo
     if (pass == 2) then

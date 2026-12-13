@@ -499,7 +499,8 @@ subroutine test_solve(error)
   allocate(st%visc%Ray_u(fx%G%IsdB:fx%G%IedB,fx%G%jsd:fx%G%jed,5), &
            st%visc%Ray_v(fx%G%isd:fx%G%ied,fx%G%JsdB:fx%G%JedB,5))
   do k=1,5
-    st%visc%Ray_u(:,:,k) = rm(k) * (fx%GV%m_to_H * fx%US%T_to_s) ; st%visc%Ray_v(:,:,k) = st%visc%Ray_u(:,:,k)
+    st%visc%Ray_u(:,:,k) = rm(k) * (fx%GV%m_to_H * fx%US%T_to_s)
+    st%visc%Ray_v(:,:,k) = rm(k) * (fx%GV%m_to_H * fx%US%T_to_s)
   enddo
   call vf_fill(fx, st, hm, uo, vo)
   call vf_set_a(fx, st, hm, am)
@@ -642,7 +643,8 @@ subroutine test_remnant(error)
   allocate(st%visc%Ray_u(fx%G%IsdB:fx%G%IedB,fx%G%jsd:fx%G%jed,5), &
            st%visc%Ray_v(fx%G%isd:fx%G%ied,fx%G%JsdB:fx%G%JedB,5))
   do k=1,5
-    st%visc%Ray_u(:,:,k) = rm(k) * (fx%GV%m_to_H * fx%US%T_to_s) ; st%visc%Ray_v(:,:,k) = st%visc%Ray_u(:,:,k)
+    st%visc%Ray_u(:,:,k) = rm(k) * (fx%GV%m_to_H * fx%US%T_to_s)
+    st%visc%Ray_v(:,:,k) = rm(k) * (fx%GV%m_to_H * fx%US%T_to_s)
   enddo
   call vf_fill(fx, st, hm, [(1.0, k=1,5)], [(1.0, k=1,5)])
   call vf_set_a(fx, st, hm, am)
