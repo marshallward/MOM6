@@ -209,7 +209,11 @@ end type MOM_diag_IDs
 
 !> Control structure for the MOM module, including the variables that describe
 !! the state of the ocean.
+#ifdef MOM6_UNIT_TEST
+type, public :: MOM_control_struct ! The members are public so that the unit tests can inspect the state
+#else
 type, public :: MOM_control_struct ; private
+#endif
   real ALLOCABLE_, dimension(NIMEM_,NJMEM_,NKMEM_) :: &
     h, &            !< layer thickness [H ~> m or kg m-2]
     T, &            !< potential temperature [C ~> degC]
