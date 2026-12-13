@@ -11,7 +11,7 @@ use MOM_random, only : random_2d_constructor, random_2d_01, random_2d_norm
 use MOM_random, only : seed_from_index, seed_from_time
 use MOM_time_manager, only : time_type, set_date, set_calendar_type, JULIAN
 use testdrive, only : error_type, new_unittest, unittest_type
-use MOM_testdrive_utils, only : check, check_real
+use MOM_testdrive_utils, only : check, check_real, check_real_array
 
 implicit none ; private
 
@@ -44,7 +44,9 @@ subroutine test_time_seeds(error)
   call check(error, seed_from_time(Time), 212596634, more="time seed 1903/11/21 13:47:30")
 end subroutine test_time_seeds
 
-!> Check the values and reproducibility of the scalar generator.
+!> Check the values and reproducibility of the scalar generator.  The golden values are the output of the
+!! generator of MOM_random (a Mersenne Twister adapted from the FMS implementation) for these
+!! seeds, from when the tests were written, so they pin the sequence rather than being derived independently.
 subroutine test_prng_sequence(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
   type(PRNG) :: test_rng ! Generator
@@ -184,6 +186,11 @@ subroutine test_statistics(error)
   r2 = maxval(r2d)
   call check(error, r1>=0., more="2d all set")
   call check(error, r2<=1., more="2d all valid")
+  ! The seeds of the halo points follow the periodic global indices in x, so the east and west halos copy the
+  ! opposite edges, and the northern halo is folded as in a tripolar grid, mirroring the northern row.
+  call check_real_array(error, r2d(0,1:nj), r2d(ni,1:nj), thr=0.0, more="2d, west halo is the east edge")
+  call check_real_array(error, r2d(ni+1,1:nj), r2d(1,1:nj), thr=0.0, more="2d, east halo is the west edge")
+  call check_real_array(error, r2d(1:ni,nj+1), r2d(ni:1:-1,nj), thr=0.0, more="2d, north halo is the folded edge")
   mean = sum( r2d(1:ni,1:nj) - 0.5 )/real(ni*nj)
   var = sum( (r2d(1:ni,1:nj) - 0.5 - mean)**2 )/real(ni*nj)
   std = sqrt(var)
@@ -200,7 +207,7 @@ subroutine test_statistics(error)
   r2 = mean*sqrt(real(ni*nj)) ! Normalized error in mean
   r3 = std ! Normalized standard deviation
   call check_real(error, r2, 0., more="2d, mean within 2 sigma [norm]", thr=2.)
-  call check_real(error, r3, 1., more="2d, std ~ 1/sqrt(12) [norm]", thr=1./sqrt(real(ni*nj)))
+  call check_real(error, r3, 1., more="2d, std ~ 1 [norm]", thr=1./sqrt(real(ni*nj)))
 
   deallocate(r2d)
 end subroutine test_statistics

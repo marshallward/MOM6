@@ -17,7 +17,7 @@ use MOM_opacity, only : extract_optics_slice, extract_optics_fields, absorbRemai
 use MOM_opacity, only : lookup_ohlmann_swpen, lookup_ohlmann_opacity
 use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end
 use testdrive, only : error_type, new_unittest, unittest_type
-use MOM_testdrive_utils, only : check, check_real, check_real_array
+use MOM_testdrive_utils, only : check, check_real, check_real_array, to_string
 
 implicit none ; private
 
@@ -350,14 +350,15 @@ subroutine test_ohlmann(error)
   call alloc_2d(fx%G, sw_total, 300.0*fx%US%W_m2_to_QRZ_T) ; call alloc_2d(fx%G, no_sw)
   call set_opacity(optics, sw_total, no_sw, no_sw, no_sw, no_sw, fx%G, fx%GV, fx%US, CS, chl_2d=chl)
   i = fx%G%isc ; j = fx%G%jsc
-  ! At a table node (chlorophyll 0.1 mg m-3, Table 1a of Ohlmann 2003) the lookup is within 2.5% of the table.
-  call check_real(error, optics%sw_pen_band(1,i,j) * fx%US%QRZ_T_to_W_m2 / 300.0, 0.4877, thr=2.5e-2, rel=.true., &
+  ! At a table node (chlorophyll 0.1 mg m-3, Table 1a of Ohlmann 2003) the lookup is within 0.7% of the table
+  ! (the nearest of table points that are half a step, 1.2% in chlorophyll, from the node).
+  call check_real(error, optics%sw_pen_band(1,i,j) * fx%US%QRZ_T_to_W_m2 / 300.0, 0.4877, thr=7.0e-3, rel=.true., &
                   more="band 1 fraction at 0.1 mg m-3")
-  call check_real(error, optics%sw_pen_band(2,i,j) * fx%US%QRZ_T_to_W_m2 / 300.0, 0.2703, thr=2.5e-2, rel=.true., &
+  call check_real(error, optics%sw_pen_band(2,i,j) * fx%US%QRZ_T_to_W_m2 / 300.0, 0.2703, thr=7.0e-3, rel=.true., &
                   more="band 2 fraction at 0.1 mg m-3")
-  call check_real(error, optics%opacity_band(1,i,j,2) * fx%US%m_to_Z, 0.0532, thr=2.5e-2, rel=.true., &
+  call check_real(error, optics%opacity_band(1,i,j,2) * fx%US%m_to_Z, 0.0532, thr=7.0e-3, rel=.true., &
                   more="band 1 decay scale at 0.1 mg m-3 [m-1]")
-  call check_real(error, optics%opacity_band(2,i,j,5) * fx%US%m_to_Z, 0.4031, thr=2.5e-2, rel=.true., &
+  call check_real(error, optics%opacity_band(2,i,j,5) * fx%US%m_to_Z, 0.4031, thr=7.0e-3, rel=.true., &
                   more="band 2 decay scale at 0.1 mg m-3 [m-1]")
   call check(error, sum(optics%sw_pen_band(:,i,j)) < 300.0*fx%US%W_m2_to_QRZ_T, &
              more="the Ohlmann bands do not exceed the total, the rest is absorbed at the surface")
@@ -523,8 +524,9 @@ end subroutine init_kernel_optics
 
 !> Apply absorbRemainingSW to a column of NZ_COL layers, the same at every i, with all inputs and outputs in MKS.
 !! The temperatures start at zero and the heating in each layer is returned.
-subroutine absorb_column(fx, optics, nsw, h_m, kappa, pen_in, hlim_m, adjust, absorb_all, T_out, pen_out, &
+subroutine absorb_column(error, fx, optics, nsw, h_m, kappa, pen_in, hlim_m, adjust, absorb_all, T_out, pen_out, &
                          tke_out, dsv_dt_mks, eps_m, ksort, htot_m, Ttot_out)
+  type(error_type), allocatable, intent(inout) :: error !< All failures, if any
   type(test_fixture_type), intent(in) :: fx        !< The model setup
   type(optics_type),       intent(in) :: optics    !< The optics
   integer,                 intent(in) :: nsw       !< The number of bands
@@ -581,20 +583,14 @@ subroutine absorb_column(fx, optics, nsw, h_m, kappa, pen_in, hlim_m, adjust, ab
     endif
     ! The columns are independent, so any column is the same as the first.
     do i=G%isc,G%iec
-      call check_columns_equal(T(i,:), T(G%isc,:))
+      call check(error, all(T(i,:) == T(G%isc,:)), "absorb_column: column "//to_string(i)// &
+                 " of the test differs from the first, but the kernel treats every i independently")
     enddo
     T_out(:) = T(G%isc,:) * US%C_to_degC
     pen_out(:) = (pen(:,G%isc) * US%C_to_degC) * GV%H_to_m
     if (present(Ttot_out)) Ttot_out = (Ttot(G%isc) * US%C_to_degC) * GV%H_to_m
     if (present(tke_out)) tke_out(:) = tke(G%isc,:) * (US%R_to_kg_m3 * US%Z_to_m**3 * US%s_to_T**2)
   end associate
-contains
-  !> Stop if two columns differ, because the kernel treats every i independently
-  subroutine check_columns_equal(a, b)
-    real, intent(in) :: a(:) !< One column [C]
-    real, intent(in) :: b(:) !< Another column [C]
-    if (any(a /= b)) error stop "absorb_column: the columns of the test differ"
-  end subroutine check_columns_equal
 end subroutine absorb_column
 
 !> The expected heating in layer k [degC] for exponentially decaying shortwave in bands of opacity kappa [m-1],
@@ -630,7 +626,7 @@ subroutine test_absorb_exponential(error)
   integer :: k
 
   call init_kernel_optics(fx, "opac_abs1", 1, 'OPACITY_LAND_VALUE = 10.0', CS, optics)
-  call absorb_column(fx, optics, 1, h_m, [0.08], [0.5], 1.0e-3, .false., .false., T, pen_out)
+  call absorb_column(error, fx, optics, 1, h_m, [0.08], [0.5], 1.0e-3, .false., .false., T, pen_out)
   call exp_heating(h_m, [0.08], [0.5], T_exp, pen_exp)
   do k=1,NZ_COL
     call check_real(error, T(k), T_exp(k), thr=1.0e-12, more="heating of each layer [degC]")
@@ -655,7 +651,7 @@ subroutine test_absorb_two_bands(error)
   integer :: k
 
   call init_kernel_optics(fx, "opac_abs2", 2, 'PEN_SW_FLUX_ABSORB = 0.0', CS, optics)
-  call absorb_column(fx, optics, 2, h_m, [0.5, 0.02], [0.3, 0.2], 1.0e-3, .false., .false., T, pen_out)
+  call absorb_column(error, fx, optics, 2, h_m, [0.5, 0.02], [0.3, 0.2], 1.0e-3, .false., .false., T, pen_out)
   call exp_heating(h_m, [0.5, 0.02], [0.3, 0.2], T_exp, pen_exp)
   do k=1,NZ_COL
     call check_real(error, T(k), T_exp(k), thr=1.0e-12, more="two-band heating of each layer [degC]")
@@ -668,7 +664,7 @@ subroutine test_absorb_two_bands(error)
   call check_real(error, pen_out(2), 0.2*exp(-1.2), thr=1.0e-12, more="weak band flux out of the bottom [degC m]")
   call check(error, pen_out(1) < 1.0e-4*pen_out(2), more="strong band is absorbed within the column")
   ! Superposition: the first band alone gives the same heating as in the two-band column.
-  call absorb_column(fx, optics, 1, h_m, [0.5], [0.3], 1.0e-3, .false., .false., Tb, pb)
+  call absorb_column(error, fx, optics, 1, h_m, [0.5], [0.3], 1.0e-3, .false., .false., Tb, pb)
   call check_real(error, T(1) - Tb(1), 0.2*(1.0 - exp(-0.02*5.0))/5.0, thr=1.0e-12, &
                   more="the second band adds its own absorption in the top layer [degC]")
   call opacity_end(CS, optics)
@@ -685,7 +681,7 @@ subroutine test_absorb_zero(error)
   real :: T(NZ_COL), pen_out(1) ! Heating [degC] and flux out [degC m]
 
   call init_kernel_optics(fx, "opac_abs0", 1, 'OPACITY_LAND_VALUE = 10.0', CS, optics)
-  call absorb_column(fx, optics, 1, h_m, [0.1], [0.0], 1.0e-3, .true., .true., T, pen_out)
+  call absorb_column(error, fx, optics, 1, h_m, [0.1], [0.0], 1.0e-3, .true., .true., T, pen_out)
   call check_real_array(error, T, [0.0, 0.0, 0.0, 0.0, 0.0], thr=0.0, more="no heating with no shortwave [degC]")
   call check_real(error, pen_out(1), 0.0, thr=0.0, more="no flux out with no shortwave [degC m]")
   call opacity_end(CS, optics)
@@ -702,8 +698,8 @@ subroutine test_absorb_short_scale(error)
   real :: T_short(NZ_COL), T_long(NZ_COL), p_short(1), p_long(1) ! Heating [degC] and flux out [degC m]
 
   call init_kernel_optics(fx, "opac_abs_scale", 1, 'OPACITY_LAND_VALUE = 10.0', CS, optics)
-  call absorb_column(fx, optics, 1, h_m, [1.0], [1.0], 1.0e-3, .false., .false., T_short, p_short)
-  call absorb_column(fx, optics, 1, h_m, [0.01], [1.0], 1.0e-3, .false., .false., T_long, p_long)
+  call absorb_column(error, fx, optics, 1, h_m, [1.0], [1.0], 1.0e-3, .false., .false., T_short, p_short)
+  call absorb_column(error, fx, optics, 1, h_m, [0.01], [1.0], 1.0e-3, .false., .false., T_long, p_long)
   ! An opacity of 1 m-1 over a 10 m layer is an optical depth of 10, which leaves exp(-10) of the flux.
   call check_real(error, T_short(1), (1.0 - exp(-10.0)) / 10.0, thr=1.0e-12, rel=.true., &
                   more="top layer absorbs all of a short-scale flux, flux/thickness [degC]")
@@ -729,9 +725,9 @@ subroutine test_absorb_all(error)
 
   call init_kernel_optics(fx, "opac_abs_all", 1, 'OPACITY_LAND_VALUE = 10.0', CS, optics)
   call exp_heating(h_m, [0.1], [1.0], T_exp, pen_exp)
-  call absorb_column(fx, optics, 1, h_m, [0.1], [1.0], 1.0e-3, .false., .false., T_plain, p_plain)
+  call absorb_column(error, fx, optics, 1, h_m, [0.1], [1.0], 1.0e-3, .false., .false., T_plain, p_plain)
   ! In deep water everything is absorbed, and the remainder is spread evenly over the 50 m of the column.
-  call absorb_column(fx, optics, 1, h_m, [0.1], [1.0], 1.0e-3, .false., .true., T, pen_out)
+  call absorb_column(error, fx, optics, 1, h_m, [0.1], [1.0], 1.0e-3, .false., .true., T, pen_out)
   call check_real(error, pen_out(1), 0.0, thr=1.0e-14, more="all shortwave is absorbed in deep water [degC m]")
   do k=1,NZ_COL
     call check_real(error, T(k) - T_plain(k), p_plain(1) / 50.0, thr=1.0e-13, &
@@ -740,7 +736,7 @@ subroutine test_absorb_all(error)
   call check_real(error, sum(T * h_m), 1.0, thr=1.0e-12, more="all of the incoming flux heats the column [degC m]")
 
   ! If the water is shallower than H_limit_fluxes only a fraction h/H_limit of the remainder is absorbed.
-  call absorb_column(fx, optics, 1, h_m, [0.1], [1.0], 100.0, .false., .true., T, pen_out)
+  call absorb_column(error, fx, optics, 1, h_m, [0.1], [1.0], 100.0, .false., .true., T, pen_out)
   call check_real(error, pen_out(1), 0.5 * p_plain(1), thr=1.0e-13, &
                   more="half of the remainder is left over when the water is half the limiting depth [degC m]")
   call check_real(error, sum(T * h_m) + pen_out(1), 1.0, thr=1.0e-12, &
@@ -764,8 +760,8 @@ subroutine test_absorb_adjust(error)
   real :: T(NZ_COL), pen_out(1), T_plain(NZ_COL), p_plain(1) ! Heating [degC] and flux out [degC m]
 
   call init_kernel_optics(fx, "opac_abs_adj", 1, 'OPACITY_LAND_VALUE = 10.0', CS, optics)
-  call absorb_column(fx, optics, 1, h_m, [0.1], [1.0], 1.0e-3, .false., .true., T_plain, p_plain)
-  call absorb_column(fx, optics, 1, h_m, [0.1], [1.0], 1.0e-3, .true., .true., T, pen_out)
+  call absorb_column(error, fx, optics, 1, h_m, [0.1], [1.0], 1.0e-3, .false., .true., T_plain, p_plain)
+  call absorb_column(error, fx, optics, 1, h_m, [0.1], [1.0], 1.0e-3, .true., .true., T, pen_out)
   call check_real(error, sum(T * h_m), 1.0, thr=1.0e-12, more="adjusting the profile conserves heat [degC m]")
   call check_real(error, pen_out(1), 0.0, thr=1.0e-14, more="no flux is left in deep water [degC m]")
   call check(error, T(1) > T_plain(1), more="the top layer receives the heat moved up from below")
@@ -774,17 +770,18 @@ subroutine test_absorb_adjust(error)
   call check(error, sum(T(1:2) * h_m(1:2)) > sum(T_plain(1:2) * h_m(1:2)), &
              more="more heat is in the upper layers after adjusting the profile")
   ! Without absorbAllSW the adjustment is still applied to the absorbed heat.
-  call absorb_column(fx, optics, 1, h_m, [0.1], [1.0], 1.0e-3, .true., .false., T, pen_out)
+  call absorb_column(error, fx, optics, 1, h_m, [0.1], [1.0], 1.0e-3, .true., .false., T, pen_out)
   call check_real(error, sum(T * h_m) + pen_out(1), 1.0, thr=1.0e-12, &
                   more="adjusting the profile without absorbing all shortwave conserves heat [degC m]")
   ! Very weak absorption uses a series expansion for the part of the heating that is moved upward.
-  call absorb_column(fx, optics, 1, h_m, [5.0e-7], [1.0], 1.0e-3, .true., .false., T, pen_out)
+  call absorb_column(error, fx, optics, 1, h_m, [5.0e-7], [1.0], 1.0e-3, .true., .false., T, pen_out)
   call check_real(error, sum(T * h_m) + pen_out(1), 1.0, thr=1.0e-12, &
                   more="adjusting a weakly absorbed profile conserves heat [degC m]")
   call check_real(error, T(2) * h_m(2) + T(3) * h_m(3) + T(1) * h_m(1) + T(4) * h_m(4) + T(5) * h_m(5), &
                   1.0 - exp(-5.0e-7*50.0), thr=1.0e-12, more="the heat absorbed is the flux lost [degC m]")
   ! A thin top layer with a thick layer below, where the heat moved upward is limited by the thickness above.
-  call absorb_column(fx, optics, 1, [0.5, 10.0, 10.0, 15.0, 14.5], [0.1], [1.0], 1.0e-3, .true., .true., T, pen_out)
+  call absorb_column(error, fx, optics, 1, [0.5, 10.0, 10.0, 15.0, 14.5], [0.1], [1.0], 1.0e-3, .true., &
+                     .true., T, pen_out)
   call check_real(error, sum(T * [0.5, 10.0, 10.0, 15.0, 14.5]), 1.0, thr=1.0e-12, &
                   more="adjusting with a thin top layer conserves heat [degC m]")
   call check(error, all(T > 0.0), more="every layer is heated")
@@ -815,7 +812,7 @@ subroutine test_absorb_tke(error)
   g_Hconv2 = (fx%GV%g_Earth_Z_T2 * fx%US%Z_to_m * fx%US%s_to_T**2) * (fx%GV%Rho0 * fx%US%R_to_kg_m3)**2
   do pass=1,2
     if (pass == 1) then ; kappa = 0.05 ; else ; kappa = 5.0e-4 ; endif ! Optical depths of 0.5 and 0.005 per layer
-    call absorb_column(fx, optics, 1, h_m, [kappa], [1.0], 1.0e-3, .false., .false., T, pen_out, tke, dsv)
+    call absorb_column(error, fx, optics, 1, h_m, [kappa], [1.0], 1.0e-3, .false., .false., T, pen_out, tke, dsv)
     z_top = 0.0
     do k=1,NZ_COL
       od = kappa * h_m(k) ; e = exp(-od)
@@ -828,23 +825,23 @@ subroutine test_absorb_tke(error)
     call check(error, all(tke < 0.0), more="heating with positive dSV_dT removes TKE")
   enddo
   ! With no change of specific volume with temperature the TKE does not change.
-  call absorb_column(fx, optics, 1, h_m, [0.05], [1.0], 1.0e-3, .false., .false., T, pen_out, tke, 0.0)
+  call absorb_column(error, fx, optics, 1, h_m, [0.05], [1.0], 1.0e-3, .false., .false., T, pen_out, tke, 0.0)
   call check_real_array(error, tke, [0.0, 0.0, 0.0, 0.0, 0.0], thr=0.0, more="no TKE change if dSV_dT is zero")
   ! A bottom layer with eps = 8 m of its 10 m is thick enough to heat only if h > 1.5 eps, which it is not.
-  call absorb_column(fx, optics, 1, h_m, [0.05], [1.0], 1.0e-3, .false., .false., T0, p0)
-  call absorb_column(fx, optics, 1, h_m, [0.05], [1.0], 1.0e-3, .false., .false., T, pen_out, tke, dsv, eps_m)
+  call absorb_column(error, fx, optics, 1, h_m, [0.05], [1.0], 1.0e-3, .false., .false., T0, p0)
+  call absorb_column(error, fx, optics, 1, h_m, [0.05], [1.0], 1.0e-3, .false., .false., T, pen_out, tke, dsv, eps_m)
   call check_real(error, T(5), 0.0, thr=0.0, more="a layer thinner than 1.5 eps is not heated [degC]")
   call check_real(error, T(4), T0(4), thr=0.0, more="other layers are heated as before [degC]")
   call check_real(error, pen_out(1), exp(-0.05*40.0), thr=1.0e-12, &
                   more="the flux passes through the unheated layer and out of the bottom [degC m]")
   call check_real(error, tke(5), 0.0, thr=0.0, more="no TKE change in the unheated layer")
-  call absorb_column(fx, optics, 1, h_m, [0.05], [1.0], 1.0e-3, .false., .false., T, pen_out, tke_new, dsv)
+  call absorb_column(error, fx, optics, 1, h_m, [0.05], [1.0], 1.0e-3, .false., .false., T, pen_out, tke_new, dsv)
   call opacity_end(CS, optics)
   call test_fixture_end(fx)
 
   ! The old answers order the arithmetic differently, and so agree to rounding.
   call init_kernel_optics(fx, "opac_abs_tke_old", 1, 'OPTICS_ANSWER_DATE = 20181231', CS, optics)
-  call absorb_column(fx, optics, 1, h_m, [0.05], [1.0], 1.0e-3, .false., .false., T, pen_out, tke, dsv)
+  call absorb_column(error, fx, optics, 1, h_m, [0.05], [1.0], 1.0e-3, .false., .false., T, pen_out, tke, dsv)
   call check_real_array(error, tke, tke_new, thr=1.0e-12 * abs(tke_new(1)), &
                         more="TKE sink with the old answer date agrees with the new to rounding [J m-2]")
   call opacity_end(CS, optics)
@@ -984,7 +981,7 @@ subroutine test_absorb_weak(error)
 
   kappa = -log(0.07) / 10.0
   call init_kernel_optics(fx, "opac_weak_old", 1, 'OPTICS_ANSWER_DATE = 20181231', CS, optics)
-  call absorb_column(fx, optics, 1, h_m, [kappa], [P], 1.0e-3, .false., .false., T, pen_out)
+  call absorb_column(error, fx, optics, 1, h_m, [kappa], [P], 1.0e-3, .false., .false., T, pen_out)
   call check_real(error, T(1), P / 10.0, thr=1.0e-6, rel=.true., more="old answers absorb the weak flux in layer 1")
   call check_real_array(error, T(2:NZ_COL), [0.0, 0.0, 0.0, 0.0], thr=0.0, more="old answers heat nothing below")
   call check_real(error, pen_out(1), 0.0, thr=0.0, more="old answers leave no flux [degC m]")
@@ -992,7 +989,7 @@ subroutine test_absorb_weak(error)
   call test_fixture_end(fx)
 
   call init_kernel_optics(fx, "opac_weak_new", 1, 'OPTICS_ANSWER_DATE = 20240101', CS, optics)
-  call absorb_column(fx, optics, 1, h_m, [kappa], [P], 1.0e-3, .false., .false., T, pen_out)
+  call absorb_column(error, fx, optics, 1, h_m, [kappa], [P], 1.0e-3, .false., .false., T, pen_out)
   ! The flux that is absorbed in layer 1 is P less what remains, which is P - 2.5e-8 * 10 m / 1 m = 1e-8 degC m,
   ! and then that remainder, being less than the 2.5e-7 that is absorbed over 1 m, heats layer 2.
   call check_real(error, T(1), (P - 1.0e-8) / 10.0, thr=1.0e-6, rel=.true., &
@@ -1024,28 +1021,32 @@ subroutine test_absorb_special(error)
   ! A layer between 1 and 2 times the minimum thickness for heating (2 Angstrom) is heated by absorbAllSW as a fraction.
   h_thin(:) = h_m(:)
   h_thin(2) = 3.0 * fx%GV%Angstrom_H * fx%GV%H_to_m
-  call absorb_column(fx, optics, 1, h_thin, [0.1], [1.0], 1.0e-3, .false., .true., T, pen_out)
+  call absorb_column(error, fx, optics, 1, h_thin, [0.1], [1.0], 1.0e-3, .false., .true., T, pen_out)
   call check_real(error, sum(T * h_thin) + pen_out(1), 1.0, thr=1.0e-12, &
                   more="heat is conserved with a very thin layer [degC m]")
   call check_real(error, pen_out(1), 0.0, thr=1.0e-14, more="all shortwave is absorbed [degC m]")
 
   ! Skipping layer 3 means that it is neither heated nor attenuates the flux.
-  call absorb_column(fx, optics, 1, h_m, [0.1], [1.0], 1.0e-3, .false., .false., T, pen_out, ksort=[1, 2, 0, 4, 5])
+  call absorb_column(error, fx, optics, 1, h_m, [0.1], [1.0], 1.0e-3, .false., .false., T, pen_out, ksort=[1, &
+                     2, 0, 4, 5])
   call check_real_array(error, T, [1.0 - exp(-1.0), exp(-1.0) - exp(-2.0), 0.0, exp(-2.0) - exp(-3.0), &
                         exp(-3.0) - exp(-4.0)] / 10.0, thr=1.0e-12, more="heating with layer 3 skipped [degC]")
   call check_real(error, pen_out(1), exp(-4.0), thr=1.0e-12, more="flux out with layer 3 skipped [degC m]")
   ! With absorbAllSW the flux from the bottom is spread only over the layers that are not skipped.
-  call absorb_column(fx, optics, 1, h_m, [0.1], [1.0], 1.0e-3, .false., .true., T, pen_out, ksort=[1, 2, 0, 4, 5])
+  call absorb_column(error, fx, optics, 1, h_m, [0.1], [1.0], 1.0e-3, .false., .true., T, pen_out, ksort=[1, &
+                     2, 0, 4, 5])
   call check_real(error, T(3), 0.0, thr=0.0, more="the skipped layer is not heated by the flux from the bottom [degC]")
   call check_real(error, (T(1) + T(2) + T(4) + T(5)) * 10.0, 1.0, thr=1.0e-12, &
                   more="heat is conserved when a layer is skipped [degC m]")
   ! Processing the layers in the natural order is the same as not specifying an order.
-  call absorb_column(fx, optics, 1, h_m, [0.1], [1.0], 1.0e-3, .false., .false., T0, p0)
-  call absorb_column(fx, optics, 1, h_m, [0.1], [1.0], 1.0e-3, .false., .false., T, pen_out, ksort=[1, 2, 3, 4, 5])
+  call absorb_column(error, fx, optics, 1, h_m, [0.1], [1.0], 1.0e-3, .false., .false., T0, p0)
+  call absorb_column(error, fx, optics, 1, h_m, [0.1], [1.0], 1.0e-3, .false., .false., T, pen_out, ksort=[1, &
+                     2, 3, 4, 5])
   call check_real_array(error, T, T0, thr=0.0, more="the natural sort order gives the same heating [degC]")
 
   ! A mixed layer of 20 m above shares the heat from the bottom with the layers: each gets the flux / 70 m.
-  call absorb_column(fx, optics, 1, h_m, [0.1], [1.0], 1.0e-3, .false., .true., T, pen_out, htot_m=20.0, Ttot_out=Ttot)
+  call absorb_column(error, fx, optics, 1, h_m, [0.1], [1.0], 1.0e-3, .false., .true., T, pen_out, &
+                     htot_m=20.0, Ttot_out=Ttot)
   do k=1,NZ_COL
     call check_real(error, T(k) - T0(k), p0(1) / 70.0, thr=1.0e-13, &
                     more="layers share the flux from the bottom with the mixed layer [degC]")
@@ -1127,7 +1128,7 @@ subroutine test_sum_weak(error)
                  more="the net flux is positive and does not increase with depth")
     enddo
     if (pass == 1) then
-      call absorb_column(fx, optics, 1, h_m, [-log(0.07) / 10.0], [P], 1.0e-3, .false., .false., T, pen_out)
+      call absorb_column(error, fx, optics, 1, h_m, [-log(0.07) / 10.0], [P], 1.0e-3, .false., .false., T, pen_out)
       do k=1,NZ_COL
         call check_real(error, ((net(is,k) - net(is,k+1)) * fx%US%C_to_degC) * fx%GV%H_to_m / h_m(k), T(k), &
                         thr=1.0e-6 * P, more="old answers: flux divergence equals the heating in each layer [degC]")

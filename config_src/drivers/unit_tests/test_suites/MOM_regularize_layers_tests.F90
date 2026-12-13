@@ -6,8 +6,9 @@
 !! restructuring of the mixed and buffer layers where their thicknesses vary too much horizontally.
 !!
 !! The restructuring only acts with a bulk mixed layer, which the shared vertical grid of the test fixture does not
-!! have, so the tests that need one set the numbers of mixed layers (one) and of mixed and buffer layers (two or
-!! three) in the shared vertical grid, and restore them at their end.  The state is the one of the entrainment tests:
+!! have, so the tests that need one set the numbers of mixed layers (two) and of mixed and buffer layers (two or
+!! three) in the shared vertical grid, and restore them at their end.  A bulk mixed layer of a single layer is
+!! not tested.  The state is the one of the entrainment tests:
 !! flat 100 m deep columns with five layers, a linear equation of state, interior layers (3 to 5) at their
 !! target densities of 1036, 1036.5 and 1037 kg m-3 and lighter mixed and buffer layers.  The columns differ in the
 !! thickness of the mixed and buffer layers, with the interior layers taking up the rest of the depth.

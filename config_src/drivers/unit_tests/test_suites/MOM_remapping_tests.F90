@@ -566,22 +566,29 @@ subroutine test_plm_remap_vanished(error)
                             h_neglect=h_neglect, h_neglect_edge=h_neglect_edge)
 
   ! Remapping to just the two interior layers yields the same values as u_src(2:3)
+  call remapping_set_param(CS, om4_remap_via_sub_cells=.true.)
   call remapping_core_h(CS, 4, (/0.,1.,1.,0./), (/5.,4.,2.,1./), 2, (/1.,1./), u2)
   call check_real_array(error, u2, (/4.,2./), more='PLM: remapped  h=0110->h=11 om4')
+  call remapping_set_param(CS, om4_remap_via_sub_cells=.false.)
   call remapping_core_h(CS, 4, (/0.,1.,1.,0./), (/5.,4.,2.,1./), 2, (/1.,1./), u2)
   call check_real_array(error, u2, (/4.,2./), more='PLM: remapped  h=0110->h=11')
 
   ! Remapping to two layers that are deeper. For the bottom layer of thickness 4,
   ! the first 1/4 has average 2, the remaining 3/4 has the bottom edge value or 1
   ! yielding an average of 1.25
+  call remapping_set_param(CS, om4_remap_via_sub_cells=.true.)
   call remapping_core_h(CS, 4, (/0.,1.,1.,0./), (/5.,4.,2.,1./), 2, (/1.,4./), u2)
   call check_real_array(error, u2, (/4.,1.25/), more='PLM: remapped  h=0110->h=14 om4')
+  call remapping_set_param(CS, om4_remap_via_sub_cells=.false.)
   call remapping_core_h(CS, 4, (/0.,1.,1.,0./), (/5.,4.,2.,1./), 2, (/1.,4./), u2)
   call check_real_array(error, u2, (/4.,1.25/), more='PLM: remapped  h=0110->h=14')
 
   ! Remapping to two layers with lowest layer not reach the bottom.
   ! Here, the bottom layer samples top half of source yeilding 2.5.
-  ! Note: OM4 used the value as if the target layer was the same thickness as source.
+  ! Note: OM4 used the value as if the target layer was the same thickness as source, so the OM4 value of 2.0 below
+  ! is the mean of the whole third source layer and not of its top half (2.5).  This
+  ! is a deficiency of the OM4 remapping via sub-cells that is kept for reproducing old answers; the expected value
+  ! was obtained by hand from this description of the algorithm.
   call remapping_set_param(CS, om4_remap_via_sub_cells=.true.)
   call remapping_core_h(CS, 4, (/0.,4.,4.,0./), (/5.,4.,2.,1./), 2, (/4.,2./), u2)
   call check_real_array(error, u2, (/4.,2./), more='PLM: remapped  h=0440->h=42 om4 (with known bug)')
@@ -992,6 +999,8 @@ subroutine check_compare_schemes(error, msg, scheme1, scheme2, answer_date, boun
   real :: u0(n0), u1(n1), u2(n1)  ! Source and two target values [A]
   real :: h0_tot, h1_tot ! Sum of thicknesses on source and target grids [H but really nondim]
   real :: max_diff ! The largest difference between the two answers [A]
+  real :: tot0, tot1 ! The column integrals of the source and target values [H A]
+  real :: max_cons ! The largest relative difference of the column integrals over the iterations [nondim]
   integer :: iter ! Loop counter
   integer :: k ! Level index
 
@@ -1010,6 +1019,7 @@ subroutine check_compare_schemes(error, msg, scheme1, scheme2, answer_date, boun
 
   call seed_random_numbers()
 
+  max_cons = 0.
   f_van = 0.05 ; if (present(frac_vanished)) f_van = frac_vanished
 
   do iter = 1, num_comp_samp
@@ -1027,12 +1037,20 @@ subroutine check_compare_schemes(error, msg, scheme1, scheme2, answer_date, boun
     call remapping_core_h( CS2, n0, h0, u0, n1, h1, u2 )
     max_diff = 0.
     do k=1,n1 ; max_diff = max(max_diff, abs( u2(k) - u1(k) )) ; enddo
+    ! Remapping conserves the column integral, to within rounding of the sums and of the normalization of
+    ! the grid thicknesses to a depth of 1 (a few times epsilon per term, for up to about 100 layers).
+    tot0 = 0.0 ; do k=1,n0 ; tot0 = tot0 + h0(k) * u0(k) ; enddo
+    tot1 = 0.0 ; do k=1,n1 ; tot1 = tot1 + h1(k) * u1(k) ; enddo
+    max_cons = max(max_cons, abs(tot1 - tot0) / tot0)
     if (max_diff > 0.) then
       call fail(error, trim(to_string(num_comp_samp))//' comparisons of '//msg, &
                 'The answers differ at iteration '//to_string(iter)//' by up to '//to_string(max_diff))
       exit
     endif
   enddo
+
+  if (max_cons > 1.0e-13) call fail(error, 'conservation in '//msg, &
+                'The column integral changed by a relative '//to_string(max_cons)//' in remapping with '//scheme1)
 
   call end_remapping(CS1)
   call end_remapping(CS2)

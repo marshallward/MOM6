@@ -26,7 +26,8 @@ use MOM_mixed_layer_restrat, only : mu, xi, detect_mld, growth_time, get_restrat
 use MOM_io, only : create_MOM_file, MOM_write_field, MOM_field, MOM_infra_file, vardesc, var_desc, SINGLE_FILE
 use MOM_restart, only : MOM_restart_CS, restart_init, restart_end, set_initialized
 use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end
-use MOM_testdrive_utils, only : check, check_real
+use MOM_test_fixture, only : shared_grid_copy, save_shared_grid, restore_shared_grid
+use MOM_testdrive_utils, only : check, check_real, remove_files
 use MOM_variables, only : thermo_var_ptrs
 use testdrive, only : error_type, new_unittest, unittest_type
 
@@ -36,6 +37,7 @@ implicit none ; private
 
 public :: collect_tests
 
+type(shared_grid_copy) :: saved_grids !< The copy of the shared grids made while the model is non-Boussinesq
 real, parameter :: dt_s = 900.0     !< The time step used for the tests [s]
 real, parameter :: layer_m = 20.0   !< The thickness of each layer [m]
 real, parameter :: rho_a = 1025.0   !< The density at the top of the columns, before the zonal variations [kg m-3]
@@ -1774,14 +1776,13 @@ subroutine set_non_boussinesq(fx, non_bous, semi)
   type(test_fixture_type), intent(inout) :: fx       !< The model setup
   logical,                 intent(in)    :: non_bous !< If true, make the model non-Boussinesq
   logical,       optional, intent(in)    :: semi     !< If present and true, make the model semi-Boussinesq
-  logical, save :: bous_orig, semi_orig ! The original settings of the vertical grid
 
   if (non_bous) then
-    bous_orig = fx%GV%Boussinesq ; semi_orig = fx%GV%semi_Boussinesq
+    call save_shared_grid(fx, saved_grids)
     fx%GV%Boussinesq = .false. ; fx%GV%semi_Boussinesq = .false.
     if (present(semi)) fx%GV%semi_Boussinesq = semi
   else
-    fx%GV%Boussinesq = bous_orig ; fx%GV%semi_Boussinesq = semi_orig
+    call restore_shared_grid(fx, saved_grids)
   endif
 end subroutine set_non_boussinesq
 
@@ -1939,12 +1940,17 @@ subroutine test_bodner_files(error)
   real :: tf, aw, bw, little_h ! The filter time [s], its weights and the expected boundary layer depth [m]
   integer :: i, j, k
   logical :: used
+  character(len=40), parameter :: files(3) = [ character(len=40) :: "MOM_mlr_driver_tests_cr_a.nc", &
+      "MOM_mlr_driver_tests_cr_b.nc", "MOM_mlr_driver_tests_tf.nc" ] ! The files that the test writes
+
+  call remove_files(files)
 
   ! Cr is read from a file when MLE%CR is zero.
   call test_fixture_init(fx, "mlr_bod_cr_a", [character(len=60) :: base_lines, &
-      'MLE_USE_PBL_MLD = True', 'RESTRAT_SCHEME = BODNER23', 'MLE%USE_CR_GRID = True', 'MLE%CR_FILE = mlr_cr_a.nc', &
+      'MLE_USE_PBL_MLD = True', 'RESTRAT_SCHEME = BODNER23', 'MLE%USE_CR_GRID = True', &
+      'MLE%CR_FILE = MOM_mlr_driver_tests_cr_a.nc', &
       'MLE%CR_VAR = Cr'])
-  call write_field_file(fx, "mlr_cr_a.nc", "Cr", "nondim", 0.05, 0.01, 0.005)
+  call write_field_file(fx, "MOM_mlr_driver_tests_cr_a.nc", "Cr", "nondim", 0.05, 0.01, 0.005)
   call init_restrat(fx, CS, restart_CS, used)
   call set_up_state(fx, st, 2, 0.1, 40.0)
   allocate(st%bflux(fx%G%isd:fx%G%ied, fx%G%jsd:fx%G%jed), source=0.0)
@@ -1965,8 +1971,8 @@ subroutine test_bodner_files(error)
   ! When MLE%CR is positive the file only sets a mask, by which Cr is scaled.
   call test_fixture_init(fx, "mlr_bod_cr_b", [character(len=60) :: base_lines, &
       'MLE_USE_PBL_MLD = True', 'RESTRAT_SCHEME = BODNER23', 'MLE%CR = 0.2', 'MLE%USE_CR_GRID = True', &
-      'MLE%CR_FILE = mlr_cr_b.nc', 'MLE%CR_VAR = mask'])
-  call write_field_file(fx, "mlr_cr_b.nc", "mask", "nondim", 1.0, -0.25, 0.0)
+      'MLE%CR_FILE = MOM_mlr_driver_tests_cr_b.nc', 'MLE%CR_VAR = mask'])
+  call write_field_file(fx, "MOM_mlr_driver_tests_cr_b.nc", "mask", "nondim", 1.0, -0.25, 0.0)
   call init_restrat(fx, CS, restart_CS, used)
   call set_up_state(fx, st, 2, 0.1, 40.0)
   allocate(st%bflux(fx%G%isd:fx%G%ied, fx%G%jsd:fx%G%jed), source=0.0)
@@ -1983,8 +1989,8 @@ subroutine test_bodner_files(error)
   ! The MLD filter time scale is read from a file, and used when the MLD shoals.
   call test_fixture_init(fx, "mlr_bod_tf", [character(len=60) :: base_lines, &
       'MLE_USE_PBL_MLD = True', 'RESTRAT_SCHEME = BODNER23', 'MLE%CR = 0.1', 'MLE%USE_MLD_GRID = True', &
-      'MLE%MLD_TFILT_FILE = mlr_tf.nc', 'MLE%MLD_TFILT_VAR = tf'])
-  call write_field_file(fx, "mlr_tf.nc", "tf", "s", 3600.0, 1800.0, 0.0)
+      'MLE%MLD_TFILT_FILE = MOM_mlr_driver_tests_tf.nc', 'MLE%MLD_TFILT_VAR = tf'])
+  call write_field_file(fx, "MOM_mlr_driver_tests_tf.nc", "tf", "s", 3600.0, 1800.0, 0.0)
   call init_restrat(fx, CS, restart_CS, used)
   call set_up_state(fx, st, 4, 0.1, 80.0)
   allocate(st%bflux(fx%G%isd:fx%G%ied, fx%G%jsd:fx%G%jed), source=0.0)
@@ -1999,6 +2005,7 @@ subroutine test_bodner_files(error)
                     more="the MLD filter time from a file [m]", thr=1.0e-9, rel=.true.)
   enddo
   call restart_end(restart_CS) ; call test_fixture_end(fx)
+  call remove_files(files)
 end subroutine test_bodner_files
 
 !> Check that there is no Bodner transport across a face that is closed, as at a land boundary or an open boundary.

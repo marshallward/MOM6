@@ -10,7 +10,7 @@ use, intrinsic :: ieee_arithmetic, only : ieee_quiet_nan, ieee_signaling_nan
 use, intrinsic :: ieee_arithmetic, only : ieee_positive_inf, ieee_negative_inf
 use, intrinsic :: ieee_arithmetic, only : ieee_is_nan
 
-use testdrive, only : error_type, new_unittest, skip_test, unittest_type
+use testdrive, only : error_type, new_unittest, skip_test, unittest_type, to_string
 use MOM_testdrive_utils, only : check, check_ulp_accuracy
 use MOM_intrinsic_functions, only : exp_repro, log_repro
 
@@ -484,7 +484,7 @@ subroutine test_log_near_one_sensitive_bit(error)
 end subroutine test_log_near_one_sensitive_bit
 
 
-!> Print an informational accuracy sweep for log_repro near 1.
+!> Sweep the accuracy of log_repro near 1, printing the errors and requiring log_repro to be within 1 ULP.
 !!
 !! The broad bit-pattern sweep does not sample values close to 1 densely.
 !! This diagnostic sweep extends beyond both the original and symmetric
@@ -619,6 +619,8 @@ subroutine test_log_near_one_sweep(error)
   print '(2x,"log() max ULP err:", t34, f12.10, " at input = ", ES22.15)', &
       max_ulp_log, x_max_ulp_log
   print '(2x,"log() points > 0.5 ULP:", t34, i12)', n_half_ulp_log
+  call check(error, max_ulp <= 1., "log_repro near-one sweep ULP error exceeds 1 ULP, input "// &
+             to_string(x_max_ulp)//", error "//to_string(max_ulp)//" ULP")
 end subroutine test_log_near_one_sweep
 
 

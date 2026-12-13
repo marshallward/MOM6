@@ -26,7 +26,8 @@ use MOM_offline_aux, only : update_offline_from_files, update_offline_from_array
 use MOM_offline_test_utils, only : write_offline_files, flux_pattern
 use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end
 use MOM_testdrive_utils, only : check, check_real, check_real_array
-use MOM_time_manager, only : time_type, set_time, set_date, set_calendar_type, GREGORIAN, operator(+)
+use MOM_time_manager, only : time_type, set_time, set_date, set_calendar_type, get_calendar_type, GREGORIAN
+use MOM_time_manager, only : operator(+)
 use testdrive, only : error_type, new_unittest, unittest_type
 
 implicit none ; private
@@ -552,16 +553,21 @@ subroutine test_diurnal(error)
   real :: sw_sum, mean ! The sum of the factors over the steps and its mean [nondim]
   real :: f ! The factor that scaled the shortwave radiation [nondim]
   integer :: n, j, jj, ni, nj
+  integer :: calendar_orig ! The calendar type before the test
   real, parameter :: dt3h = 3.0*3600.0 ! A step of three hours [s]
 
   call test_fixture_init(fx, "offline_aux_diurnal")
   associate (G => fx%G)
     ni = G%iec - G%isc + 1 ; nj = G%jec - G%jsc + 1
+    calendar_orig = get_calendar_type()
     call set_calendar_type(GREGORIAN)
     call astronomy_init()
     ! The routine finds the indices of the fluxes from the lower bounds of the sensible heat flux, which it
-    ! takes to start at 1 for a field on the computational domain only, as it does in the ice model that it
-    ! was written for.
+    ! takes to be those of the first point of the computational domain, as it does in the ice model that it
+    ! was written for.  This is a deficiency of offline_add_diurnal_SW in MOM_offline_aux.F90 (the offset
+    ! i_off = lbound(fluxes%sens,1) - G%isc): fluxes that are on the data domain, like every other field of the
+    ! ocean model, are shifted by the width of the halo, so that the factor of the wrong column is applied.
+    ! The test uses arrays that start at 1 so that the factors are applied to the points that they are for.
     allocate(fluxes%sens(ni,nj), fluxes%sw(ni,nj), fluxes%sw_vis_dir(ni,nj), fluxes%sw_vis_dif(ni,nj), &
              fluxes%sw_nir_dir(ni,nj), fluxes%sw_nir_dif(ni,nj))
     t0 = set_date(2001, 3, 15, 0, 0, 0)
@@ -610,6 +616,7 @@ subroutine test_diurnal(error)
     call offline_add_diurnal_sw(fluxes, G, t1, t1 + set_time(nint(dt3h)))
     call check_real(error, maxval(abs(fluxes%sw)), 0.0, thr=0.0, more="no radiation stays no radiation")
     deallocate(fluxes%sens, fluxes%sw, fluxes%sw_vis_dir, fluxes%sw_vis_dif, fluxes%sw_nir_dir, fluxes%sw_nir_dif)
+    call set_calendar_type(calendar_orig)
   end associate
   call test_fixture_end(fx)
 end subroutine test_diurnal

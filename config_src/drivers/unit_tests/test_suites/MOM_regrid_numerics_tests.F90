@@ -683,10 +683,13 @@ subroutine test_vanished_constant(error)
       ! Constants are reproduced by all of the fits to within round-off of their weights, which sum to 1.
       ! Thin layers are replaced by minimum thicknesses of order 1e-12 (ih4) or 1e-5 (ih6) of the stencil
       ! width, so the implicit h4 tridiagonal system has a condition number of order 1e12 and amplifies
-      ! round-off of 1e-16 to as much as 1e-4 (the exact size varies with the compiler), so for ih4 this only
-      ! checks that nothing is wildly wrong.  The ih6 error is set by the hMinFrac regularization (1e-5).
+      ! round-off of 1e-16 to as much as 1e-4 (the exact size varies with the compiler).  With ifx the largest
+      ! error seen for a constant of 3.5 is 1.3e-4 (4e-5 relative), which is far above round-off and suggests
+      ! that the thin-layer regularization of the h4 edge values in regrid_edge_values.F90 spoils the
+      ! exactness for constant data, so for ih4 the tolerance of 1e-3 only checks that nothing is wildly wrong.
+      ! The ih6 error is set by the hMinFrac regularization (1e-5).
       ! The other schemes only need 1e-9.
-      tol = 1.0e-9 ; if (scheme == SCHEME_IH4) tol = 1.0e-2 ; if (scheme == SCHEME_IH6) tol = 1.0e-6
+      tol = 1.0e-9 ; if (scheme == SCHEME_IH4) tol = 1.0e-3 ; if (scheme == SCHEME_IH6) tol = 1.0e-6
       expected(:) = 3.5 ; if (scheme >= SCHEME_SLOPE_IH3) expected(:) = 0.0
       ! Two adjacent vanished layers make the matrices of the h5 scheme singular, and the h2 scheme is
       ! documented only to tolerate pairs of vanished layers by averaging, which is a different constant here.

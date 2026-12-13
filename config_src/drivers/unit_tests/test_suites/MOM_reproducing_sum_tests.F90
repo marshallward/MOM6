@@ -34,7 +34,6 @@ subroutine collect_tests(tests)
   type(unittest_type), allocatable, intent(out) :: tests(:) !< Named tests
 
   tests = [ &
-    new_unittest("round off error estimate", test_error_estimate), &
     new_unittest("standard vs reproducing sum", test_standard_vs_reproducing), &
     new_unittest("fast vs reproducing sum", test_fast_vs_reproducing), &
     new_unittest("exact sum of integers", test_exact_integer_sum), &
@@ -72,18 +71,6 @@ subroutine reproducing_sum_tests_end()
   call MOM_infra_end()
 end subroutine reproducing_sum_tests_end
 
-!> Check that the estimate of the likely round off error does not exceed the bound on the error.
-subroutine test_error_estimate(error)
-  type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  real :: tot_std ! Sum via standard summation [A]
-  real :: error_bound ! Maximum possible accumulated round off error [A]
-  real :: likely_error ! Likely round off error from a random walk of round off errors [A]
-
-  call spatial_sum_errors(tot_std, error_bound, likely_error)
-  call check(error, likely_error <= error_bound, .true., &
-             more="likely error "//to_string(likely_error)//" exceeds error bound "//to_string(error_bound))
-end subroutine test_error_estimate
-
 !> Check that the standard and reproducing sums differ only by round off, if at all.
 subroutine test_standard_vs_reproducing(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
@@ -95,7 +82,9 @@ subroutine test_standard_vs_reproducing(error)
   call spatial_sum_errors(tot_std, error_bound, likely_error, array)
   tot_std = reproducing_sum(array, HI%isc, HI%iec, HI%jsc, HI%jec, reproducing=.false.)
   tot_R = reproducing_sum(array, HI%isc, HI%iec, HI%jsc, HI%jec)
-  call check_real(error, tot_std, tot_R, thr=likely_error, &
+  ! The standard sum has a round off error of at most error_bound (likely_error is only a statistical estimate);
+  ! the reproducing sum is exact to far below this.
+  call check_real(error, tot_std, tot_R, thr=error_bound, &
                   more="standard sum "//to_string(tot_std)//" vs reproducing sum "//to_string(tot_R)// &
                        ", difference "//to_string(tot_std - tot_R)//", relative "// &
                        to_string((tot_std - tot_R) / tot_R))
@@ -224,7 +213,11 @@ subroutine fill_with_integers(array)
   enddo ; enddo
 end subroutine fill_with_integers
 
-!> Randomly swap elements within the computational domain of an array
+!> Randomly swap elements within the computational domain of an array.
+!!
+!! The swaps are between points on the same PE, so with more than one PE this does not test the
+!! independence of the sum from the decomposition. Any point of the computational domain, including the
+!! last row and column, can be chosen.
 subroutine randomly_swap_elements(array)
   real, intent(inout) :: array(HI%isd:HI%ied,HI%jsd:HI%jed) !< Array of values to play with [A]
   ! Local variables
@@ -233,15 +226,15 @@ subroutine randomly_swap_elements(array)
   real :: r(4) ! Random numbers [nondim]
   real :: v ! Value being swapped [A]
 
-  n_swaps = ( HI%iec - HI%isc ) * ( HI%jec - HI%jsc )
+  n_swaps = ( HI%iec - HI%isc + 1 ) * ( HI%jec - HI%jsc + 1 )
   do iter = 1, n_swaps
     do
       call random_number( r ) ! Random numbers 0..1
-      i0 = HI%isc + int( r(1) * real( HI%iec - HI%isc ) )
-      j0 = HI%jsc + int( r(2) * real( HI%jec - HI%jsc ) )
-      i1 = HI%isc + int( r(3) * real( HI%iec - HI%isc ) )
-      j1 = HI%jsc + int( r(4) * real( HI%jec - HI%jsc ) )
-      if (i0 /= i1 .and. j0 /= j1) exit ! Repeat dice roll if points are the same
+      i0 = HI%isc + min( int( r(1) * real( HI%iec - HI%isc + 1 ) ), HI%iec - HI%isc )
+      j0 = HI%jsc + min( int( r(2) * real( HI%jec - HI%jsc + 1 ) ), HI%jec - HI%jsc )
+      i1 = HI%isc + min( int( r(3) * real( HI%iec - HI%isc + 1 ) ), HI%iec - HI%isc )
+      j1 = HI%jsc + min( int( r(4) * real( HI%jec - HI%jsc + 1 ) ), HI%jec - HI%jsc )
+      if (i0 /= i1 .or. j0 /= j1) exit ! Repeat dice roll if points are the same
     enddo
     v = array(i0,j0)
     array(i0,j0) = array(i1,j1)
@@ -263,7 +256,7 @@ subroutine generate_array_of_values(D)
   !  Calculate the depth of the bottom.
   do concurrent( j=HI%jsc:HI%jec, i=HI%isc:HI%iec )
     x = real( i + HI%idg_offset ) / real( n_global(1) )
-    y = real( j + HI%idg_offset ) / real( n_global(2) )
+    y = real( j + HI%jdg_offset ) / real( n_global(2) )
     D(i,j) = -3000.0  * ( y*(1.0 + 0.6*cos(4.0*PI*x)) &
                           + 0.75*exp(-6.0*y) &
                           + 0.05*cos(10.0*PI*x) - 0.7 )

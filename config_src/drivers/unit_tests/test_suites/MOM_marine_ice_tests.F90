@@ -93,8 +93,7 @@ end subroutine test_forces
 !! sensible heat, salt flux and precipitation are set to zero, and the frazil of the ocean is given to the
 !! icebergs, which takes the heat flux out of the ocean as an evaporation of the frazil over the latent heat of fusion
 !! and the time step: -1e6 J m-2 / (3600 s * 3.34e5 J kg-1) = -8.32e-4 kg m-2 s-1.  The iceberg fraction and the
-!! friction
-!! velocity are added to those under the shelf (which are set to zero first if there is no shelf).  Without the
+!! friction velocity are added to those under the shelf (which are set to zero first if there is no shelf).  Without the
 !! threshold (the default), only the fractions and friction velocities are added.
 subroutine test_fluxes(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any

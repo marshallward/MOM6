@@ -197,7 +197,7 @@ subroutine test_morel_pen_range(error)
     f = SW_pen_frac_morel(chl, CS)
     call check(error, (f > 0.0) .and. (f < 1.0), "SW_pen_frac_morel [nondim] = "//real_str(f)// &
                " is outside (0,1) at chl [mg m-3] = "//real_str(chl))
-    if (chl <= 1.0) f_prev = 1.0
+    if (chl <= 1.0) f_prev = 1.0 ! No ordering is required below 1 mg m-3, where the polynomial rises.
     call check(error, (f <= f_prev), "SW_pen_frac_morel [nondim] = "//real_str(f)// &
                " exceeds the previous value "//real_str(f_prev)//" at chl [mg m-3] = "//real_str(chl))
     f_prev = f
@@ -228,11 +228,11 @@ subroutine test_ohlmann_nodes(error)
     ! The lookup is nearest-neighbour in a 401-point table in log10(chl), which was interpolated linearly in
     ! chl from Table 1a.  The nearest table point is within half a table step (0.005 decades, or 1.2% in chl)
     ! of the node, and no coefficient changes by more than about 0.45 times the relative change in chl
-    ! (a 0.5% change in the value), so a 2.5% relative tolerance has a safe margin.
-    call check_real(error, A(1), tab_a1(n), more="a1 at chl [mg m-3] = "//real_str(tab_chl(n)), thr=2.5e-2, rel=.true.)
-    call check_real(error, A(2), tab_a2(n), more="a2 at chl [mg m-3] = "//real_str(tab_chl(n)), thr=2.5e-2, rel=.true.)
-    call check_real(error, B(1), tab_b1(n), more="b1 at chl [mg m-3] = "//real_str(tab_chl(n)), thr=2.5e-2, rel=.true.)
-    call check_real(error, B(2), tab_b2(n), more="b2 at chl [mg m-3] = "//real_str(tab_chl(n)), thr=2.5e-2, rel=.true.)
+    ! (a 0.5% change in the value), so a 0.7% relative tolerance has a margin of about a third.
+    call check_real(error, A(1), tab_a1(n), more="a1 at chl [mg m-3] = "//real_str(tab_chl(n)), thr=7.0e-3, rel=.true.)
+    call check_real(error, A(2), tab_a2(n), more="a2 at chl [mg m-3] = "//real_str(tab_chl(n)), thr=7.0e-3, rel=.true.)
+    call check_real(error, B(1), tab_b1(n), more="b1 at chl [mg m-3] = "//real_str(tab_chl(n)), thr=7.0e-3, rel=.true.)
+    call check_real(error, B(2), tab_b2(n), more="b2 at chl [mg m-3] = "//real_str(tab_chl(n)), thr=7.0e-3, rel=.true.)
   enddo
   ! The end points of the table are exact, as they are on lookup nodes.
   A = lookup_ohlmann_swpen(tab_chl(1), optics)
@@ -257,14 +257,14 @@ subroutine test_ohlmann_between(error)
     B = lookup_ohlmann_opacity(chl, optics)
     ! The table is linear in chl between nodes, but the lookup takes the nearest of the table points, which
     ! are within 1.2% in chl of the requested value.  This shifts the result by at most about 0.5%, so the
-    ! tolerance of 1.5% is generous.
-    call check_real(error, A(1), 0.5*tab_a1(n) + 0.5*tab_a1(n+1), thr=1.5e-2, rel=.true., &
+    ! tolerance of 0.7% has a margin of about a third.
+    call check_real(error, A(1), 0.5*tab_a1(n) + 0.5*tab_a1(n+1), thr=7.0e-3, rel=.true., &
                     more="a1 at midpoint chl [mg m-3] = "//real_str(chl))
-    call check_real(error, A(2), 0.5*tab_a2(n) + 0.5*tab_a2(n+1), thr=1.5e-2, rel=.true., &
+    call check_real(error, A(2), 0.5*tab_a2(n) + 0.5*tab_a2(n+1), thr=7.0e-3, rel=.true., &
                     more="a2 at midpoint chl [mg m-3] = "//real_str(chl))
-    call check_real(error, B(1), 0.5*tab_b1(n) + 0.5*tab_b1(n+1), thr=1.5e-2, rel=.true., &
+    call check_real(error, B(1), 0.5*tab_b1(n) + 0.5*tab_b1(n+1), thr=7.0e-3, rel=.true., &
                     more="b1 at midpoint chl [mg m-3] = "//real_str(chl))
-    call check_real(error, B(2), 0.5*tab_b2(n) + 0.5*tab_b2(n+1), thr=1.5e-2, rel=.true., &
+    call check_real(error, B(2), 0.5*tab_b2(n) + 0.5*tab_b2(n+1), thr=7.0e-3, rel=.true., &
                     more="b2 at midpoint chl [mg m-3] = "//real_str(chl))
   enddo
 end subroutine test_ohlmann_between

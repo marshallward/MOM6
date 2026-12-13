@@ -21,9 +21,10 @@ use MOM_oda_incupd, only : set_up_oda_incupd_field, set_up_oda_incupd_vel_field,
 use MOM_oda_incupd, only : apply_oda_incupd, oda_incupd_end, init_oda_incupd_diags, output_oda_incupd_inc
 use MOM_restart, only : MOM_restart_CS, restart_init, restart_end, set_initialized
 use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end
-use MOM_testdrive_utils, only : check, check_real
+use MOM_testdrive_utils, only : check, check_real, remove_file, nc_check
+use netcdf, only : nf90_open, nf90_close, nf90_inq_varid, nf90_get_var, nf90_inquire_variable, NF90_NOWRITE
 use MOM_variables, only : thermo_var_ptrs
-use testdrive, only : error_type, new_unittest, unittest_type
+use testdrive, only : error_type, new_unittest, unittest_type, to_string
 
 implicit none ; private
 
@@ -420,66 +421,93 @@ subroutine test_no_uv(error)
   call teardown(fx, st)
 end subroutine test_no_uv
 
-!> With ODA_INCUPD_RESET_NCOUNT false and the counter from a restart, the number of updates already done is used
+!> With ODA_INCUPD_RESET_NCOUNT false and the counter marked as read from a restart, initializing the module again
+!! keeps the number of updates already done, so a window of five updates (ODA_INCUPD_NHOURS of one hour with a
+!! time step of ten minutes) that has had three updates only has two more.  With the counter reset, the second
+!! initialization starts the window again and three more updates follow, so six fifths are applied in all.
 subroutine test_ncount(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
   type(test_fixture_type) :: fx ! The test fixture
   type(oda_state), target :: st ! The state
   real, allocatable :: pt(:), ps(:) ! The changes by the full increments in the model layers [MKS]
+  character(len=40) :: reset_line ! The parameter line for the reset of the counter
   real :: dt ! The time step [T ~> s]
-  integer :: nk
+  real :: frac ! The fraction of the increment that is expected to be applied [nondim]
+  integer :: nk, n, q
 
-  ! The restart counter is registered by initialize_oda_incupd_fixed, so mark it as read from a restart first.
-  call test_fixture_init(fx, "oda_ncount", [ character(len=80) :: 'ODA_INCUPD = True', 'DT = 600.0', &
-                         'DT_THERM = 600.0', 'ODA_REMAPPING_SCHEME = "PCM"', 'ODA_INCUPD_NHOURS = 1.0', &
-                         'ODA_INCUPD_UV = False', 'ODA_INCUPD_RESET_NCOUNT = False' ])
-  call restart_init(fx%PF, st%restart_CS)
-  nk = fx%GV%ke
-  allocate(st%h(fx%G%isd:fx%G%ied,fx%G%jsd:fx%G%jed,nk), source=dz_m*fx%GV%m_to_H)
-  allocate(st%data_h(fx%G%isd:fx%G%ied,fx%G%jsd:fx%G%jed,1), source=real(nk)*dz_m*fx%GV%m_to_H)
-  allocate(st%T(fx%G%isd:fx%G%ied,fx%G%jsd:fx%G%jed,nk), source=1.0*fx%US%degC_to_C)
-  allocate(st%S(fx%G%isd:fx%G%ied,fx%G%jsd:fx%G%jed,nk), source=35.0*fx%US%ppt_to_S)
-  allocate(st%u(fx%G%IsdB:fx%G%IedB,fx%G%jsd:fx%G%jed,nk), source=0.0)
-  allocate(st%v(fx%G%isd:fx%G%ied,fx%G%JsdB:fx%G%JedB,nk), source=0.0)
-  st%tv%T => st%T ; st%tv%S => st%S ; st%nzd = 1
-  call initialize_oda_incupd_fixed(fx%G, fx%GV, fx%US, st%CS, st%restart_CS)
-  call set_initialized("oda_incupd_ncount", st%restart_CS)
-  call initialize_oda_incupd(fx%G, fx%GV, fx%US, fx%PF, st%CS, st%data_h, 1, st%restart_CS)
-  call set_increments(fx, st, [5.0], [0.0])
-  dt = dt_s * fx%US%s_to_T
-  call apply_oda_incupd(st%h, st%tv, st%u, st%v, dt, fx%G, fx%GV, fx%US, st%CS)
-  ! The restart counter that was registered has the value zero, so the first call applies a fifth.
-  allocate(pt(nk), ps(nk))
-  pt(:) = 5.0 ; ps(:) = 0.0
-  call check(error, abs(st%T(fx%G%isc,fx%G%jsc,1) * fx%US%C_to_degC - 2.0) < 1.0e-9, &
-             more="the first update with a restart counter of zero adds a fifth of the increment")
-  call teardown(fx, st)
+  do q=1,2
+    reset_line = merge('ODA_INCUPD_RESET_NCOUNT = True ', 'ODA_INCUPD_RESET_NCOUNT = False', q==2)
+    call setup(fx, st, "oda_ncount", 1, 1.0, [ character(len=80) :: 'ODA_INCUPD_NHOURS = 1.0', &
+                                              'ODA_INCUPD_UV = False', reset_line ])
+    nk = fx%GV%ke
+    call set_increments(fx, st, [5.0], [0.0])
+    dt = dt_s * fx%US%s_to_T
+    do n=1,3
+      call apply_oda_incupd(st%h, st%tv, st%u, st%v, dt, fx%G, fx%GV, fx%US, st%CS)
+    enddo
+    ! Initialize the module again, with the counter now marked as read from a restart.
+    call set_initialized("oda_incupd_ncount", st%restart_CS)
+    call initialize_oda_incupd(fx%G, fx%GV, fx%US, fx%PF, st%CS, st%data_h, 1, st%restart_CS)
+    do n=1,3
+      call apply_oda_incupd(st%h, st%tv, st%u, st%v, dt, fx%G, fx%GV, fx%US, st%CS)
+    enddo
+    allocate(pt(nk), ps(nk))
+    pt(:) = 5.0 ; ps(:) = 0.0
+    frac = merge(6.0, 5.0, q==2) / 5.0
+    if (q==2) then
+      call check_real(error, max_dev(fx, st, 'T', pt, frac), 0.0, thr=tol, &
+                      more="a reset counter restarts the window of updates: six fifths of the increment")
+    else
+      call check_real(error, max_dev(fx, st, 'T', pt, frac), 0.0, thr=tol, &
+                      more="the counter from a restart limits the window: the whole increment")
+    endif
+    deallocate(pt, ps)
+    call teardown(fx, st)
+  enddo
 end subroutine test_ncount
 
-!> The increments are written to the file MOM.inc.nc, which is removed first.  The increment grid must have the
-!! same number of layers as the model for the layer axis of the file.
+!> The increments are written to the file named by ODA_INCUPD_OUTPUT_FILE, which is removed at the start and the
+!! end, and are read back from it.  The increment grid must have the same number of layers as the model for the
+!! layer axis of the file.
 subroutine test_output(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
   type(test_fixture_type) :: fx ! The test fixture
   type(oda_state), target :: st ! The state
-  logical :: exists ! True if the file exists
-  integer :: unit, nk
+  character(len=*), parameter :: fname = "oda_incupd_test_inc.nc" ! The name of the file
+  real, allocatable :: val(:) ! The values of the increments in one column of the file [degC] or [ppt]
+  real :: inc_exp ! The expected increment [degC] or [ppt]
+  integer :: ncid, vid, nk, k, nd, q
+  integer :: dimids(4)
+  character(len=5) :: vname(2) = [ character(len=5) :: "T_inc", "S_inc" ]
 
-  inquire(file="MOM.inc.nc", exist=exists)
-  if (exists) then
-    open(newunit=unit, file="MOM.inc.nc", status="old") ; close(unit, status="delete")
-  endif
-  call setup(fx, st, "oda_output", 5, 1.0, [ character(len=80) :: 'ODA_INCUPD_NHOURS = 1.0' ])
+  call remove_file(fname)
+  call setup(fx, st, "oda_output", 5, 1.0, [ character(len=80) :: 'ODA_INCUPD_NHOURS = 1.0', &
+                                           'ODA_INCUPD_OUTPUT_FILE = "oda_incupd_test_inc"' ])
   nk = fx%GV%ke
-  call set_increments(fx, st, [(0.1*real(unit), unit=1,5)], [(0.01*real(unit), unit=1,5)], &
-                      [(0.01*real(unit), unit=1,5)], [(-0.01*real(unit), unit=1,5)])
+  call set_increments(fx, st, [(0.1*real(k), k=1,5)], [(0.01*real(k), k=1,5)], &
+                      [(0.01*real(k), k=1,5)], [(-0.01*real(k), k=1,5)])
   call check(error, nk == 5, more="the model has the five layers of the increments")
   call output_oda_incupd_inc(fx%Time, fx%G, fx%GV, fx%PF, st%CS, fx%US)
-  inquire(file="MOM.inc.nc", exist=exists)
-  call check(error, exists, more="the increments file is written")
-  if (exists) then
-    open(newunit=unit, file="MOM.inc.nc", status="old") ; close(unit, status="delete")
-  endif
+  allocate(val(nk))
+  call nc_check(nf90_open(fname, NF90_NOWRITE, ncid), "opening "//fname)
+  do q=1,2
+    call nc_check(nf90_inq_varid(ncid, trim(vname(q)), vid), "finding "//trim(vname(q)))
+    call nc_check(nf90_inquire_variable(ncid, vid, ndims=nd, dimids=dimids), "inquiring "//trim(vname(q)))
+    ! The first point of the file is a point of the first PE, and the first column is read from it.
+    if (nd == 4) then
+      call nc_check(nf90_get_var(ncid, vid, val, start=[1,1,1,1], count=[1,1,nk,1]), "reading "//trim(vname(q)))
+    else
+      call nc_check(nf90_get_var(ncid, vid, val, start=[1,1,1], count=[1,1,nk]), "reading "//trim(vname(q)))
+    endif
+    do k=1,nk
+      inc_exp = merge(0.1, 0.01, q==1) * real(k)
+      call check_real(error, val(k), inc_exp, thr=1.0e-12, &
+                      more=trim(vname(q))//" written to the increments file matches the increment of layer "// &
+                           to_string(k))
+    enddo
+  enddo
+  call nc_check(nf90_close(ncid), "closing "//fname)
+  call remove_file(fname)
   call teardown(fx, st)
 end subroutine test_output
 

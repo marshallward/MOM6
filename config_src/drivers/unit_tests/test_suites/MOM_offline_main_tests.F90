@@ -34,6 +34,7 @@ use MOM_offline_main, only : register_diags_offline_transport
 use MOM_offline_test_utils, only : write_offline_files, flux_pattern
 use MOM_tracer_advect, only : tracer_advect_CS, tracer_advect_init, tracer_advect_end
 use MOM_testdrive_utils, only : check, check_real, check_real_array
+use MOM_test_fixture, only : shared_grid_copy, save_shared_grid, restore_shared_grid
 use MOM_time_manager, only : time_type, set_time, set_date, set_calendar_type, GREGORIAN, operator(==)
 use MOM_tracer_pkg_utils, only : pkg_type, pkg_setup, pkg_end, pkg_get
 use MOM_tracer_registry, only : register_tracer
@@ -387,7 +388,7 @@ subroutine test_update(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
   type(off_case), target :: o ! The case
   real, pointer :: uhtr(:,:,:), vhtr(:,:,:), eatr(:,:,:), ebtr(:,:,:), h_end(:,:,:) ! The arrays of the structure
-  real :: mask_save, maskU_save ! The saved values of the masks at a tracer point and a zonal face [nondim]
+  type(shared_grid_copy) :: saved ! The copy of the shared grids, from before the masks are changed
   integer :: n, isum, isnap, i, j, k, verb
 
   call begin(o, "offline_update", [character(len=100) :: 'FIELDS_ARE_OFFSET = True', 'READ_SW = True', &
@@ -398,8 +399,8 @@ subroutine test_update(error)
     call extract_offline_main(o%off, uhtr, vhtr, eatr, ebtr, h_end)
     verb = MOM_get_verbosity()
     call MOM_set_verbosity(5, may_reset=.true.)
-    mask_save = G%mask2dT(G%isc+1,G%jsc+1) ; G%mask2dT(G%isc+1,G%jsc+1) = 0.0
-    maskU_save = G%mask2dCu(G%isc+2,G%jsc+1) ; G%mask2dCu(G%isc+2,G%jsc+1) = 0.0
+    call save_shared_grid(o%p%fx, saved)
+    G%mask2dT(G%isc+1,G%jsc+1) = 0.0 ; G%mask2dCu(G%isc+2,G%jsc+1) = 0.0
     do n=1,3
       isum = 1 + modulo(n-1, 2) ; isnap = 1 + modulo(n, 2) ! The time levels that are read: 1, 2, 1 and 2, 1, 2
       call update_offline_fields(o%off, G, GV, US, o%h, o%p%fluxes, .false.)
@@ -435,7 +436,7 @@ subroutine test_update(error)
                       more="the radiation is read from the mean file at the summed level [W m-2]")
       call check_real(error, o%p%fluxes%sw(G%isc+1,G%jsc+1), 0.0, thr=0.0, more="no radiation at a land point")
     enddo
-    G%mask2dT(G%isc+1,G%jsc+1) = mask_save ; G%mask2dCu(G%isc+2,G%jsc+1) = maskU_save
+    call restore_shared_grid(o%p%fx, saved)
     call MOM_set_verbosity(verb, may_reset=.true.)
   end associate
   call finish(o)

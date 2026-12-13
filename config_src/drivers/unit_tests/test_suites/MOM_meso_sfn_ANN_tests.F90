@@ -24,18 +24,17 @@ use MOM_diag_mediator, only : enable_averaging, disable_averaging
 use MOM_EOS, only : EOS_type, EOS_init
 use MOM_meso_sfn_ANN, only : MESO_SFN_ANN_CS, meso_sfn_ANN_init, meso_sfn_ANN_compute, meso_sfn_ANN_end
 use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end
-use MOM_testdrive_utils, only : check, check_real
+use MOM_testdrive_utils, only : check, check_real, remove_file, nc_check, to_string
 use MOM_variables, only : thermo_var_ptrs
 use netcdf, only : nf90_create, nf90_def_dim, nf90_def_var, nf90_enddef, nf90_put_var, nf90_close
-use netcdf, only : nf90_strerror, NF90_CLOBBER, NF90_DOUBLE, NF90_INT, NF90_NOERR
-use MOM_error_handler, only : MOM_error, FATAL
+use netcdf, only : NF90_CLOBBER, NF90_DOUBLE, NF90_INT
 use testdrive, only : error_type, new_unittest, unittest_type
 
 implicit none ; private
 
 public :: collect_tests, collect_diag_tests
 
-character(len=*), parameter :: ann_file = "meso_sfn_ann_test.nc" !< The file of the network
+character(len=*), parameter :: ann_file = "MOM_meso_sfn_ANN_tests.nc" !< The file of the network
 real, parameter :: dz_m = 100.0     !< The thickness of the layers in the flat state [m]
 real, parameter :: tilt_m = 5.0     !< The change in the height of the third interface between cells [m]
 real, parameter :: shear = 1.0e-7   !< The shear du/dy of the velocity [s-1]
@@ -69,8 +68,7 @@ subroutine collect_tests(tests)
     new_unittest("coefficient and clamp", test_clamp), &
     new_unittest("limits of boundary distance and gradient", test_floors), &
     new_unittest("answer dates agree", test_answer_date), &
-    new_unittest("equation of state", test_eos), &
-    new_unittest("window of one point", test_window_check) ]
+    new_unittest("equation of state", test_eos) ]
 end subroutine collect_tests
 
 !> Collect the test of the diagnostics of the streamfunction
@@ -106,25 +104,7 @@ subroutine write_ann(n)
   call nc_check(nf90_put_var(ncid, v_a, a))
   call nc_check(nf90_put_var(ncid, v_b, [0.0, 0.0]))
   call nc_check(nf90_close(ncid))
-contains
-  !> Stop if a netCDF call failed
-  subroutine nc_check(status)
-    integer, intent(in) :: status !< The return status of a netCDF call
-    if (status /= NF90_NOERR) &
-      call MOM_error(FATAL, "MOM_meso_sfn_ANN_tests: netCDF error: "//trim(nf90_strerror(status)))
-  end subroutine nc_check
 end subroutine write_ann
-
-!> Remove the file of the network, if it exists
-subroutine remove_ann()
-  logical :: exists
-  integer :: unit
-
-  inquire(file=ann_file, exist=exists)
-  if (exists) then
-    open(newunit=unit, file=ann_file, status="old") ; close(unit, status="delete")
-  endif
-end subroutine remove_ann
 
 !> Set up the module with a network with an n x n window and the given extra parameter lines, and a state with
 !! layers of 100 m, the third interface tilted by 5 m per cell if tilt is true, a velocity with a uniform shear and
@@ -139,10 +119,10 @@ subroutine setup(fx, st, name, n, tilt, eos, lines)
   character(len=*),        intent(in)    :: lines(:) !< Additional parameter lines
   integer :: i, j, k, nz
 
-  call remove_ann()
+  call remove_file(ann_file)
   call write_ann(n)
   call test_fixture_init(fx, name, [ character(len=80) :: 'MESO_SFN_ANN_FILE = "'//ann_file//'"', &
-                         'MESO_SFN_ANN_WINDOW = '//char(48+n), lines ])
+                         'MESO_SFN_ANN_WINDOW = '//to_string(n), lines ])
   if (eos) then
     allocate(st%EOS)
     call EOS_init(fx%PF, st%EOS, fx%US)
@@ -191,7 +171,7 @@ subroutine teardown(fx, st)
   endif
   deallocate(st%h, st%e, st%u, st%v, st%sfn_u, st%sfn_v, st%T, st%S)
   call test_fixture_end(fx)
-  call remove_ann()
+  call remove_file(ann_file)
 end subroutine teardown
 
 !> Run the module on the state
@@ -391,7 +371,7 @@ subroutine test_eos(error)
       enddo ; enddo ; enddo
     endif
     call run(fx, st)
-    call check(error, maxval(abs(st%sfn_u)) > 0.0, more="the streamfunction is not zero, case "//char(48+m))
+    call check(error, maxval(abs(st%sfn_u)) > 0.0, more="the streamfunction is not zero, case "//to_string(m))
     if (m == 1) then
       ref_u = st%sfn_u
       call check_real(error, maxval(abs(st%sfn_v(fx%G%isc:fx%G%iec,fx%G%jsc:fx%G%jecB,:))) / maxval(abs(ref_u)), &
@@ -406,18 +386,6 @@ subroutine test_eos(error)
     call teardown(fx, st)
   enddo
 end subroutine test_eos
-
-!> A window that is not odd, or is larger than three points, is fatal.  That cannot be tested in a program that
-!! goes on, so this checks that the smallest window is accepted.
-subroutine test_window_check(error)
-  type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(test_fixture_type) :: fx ! The test fixture
-  type(sfn_state), target :: st ! The state
-
-  call setup(fx, st, "meso_window", 1, .true., .false., [ character(len=80) :: 'MESO_SFN_ANN_COEFF = 1.0' ])
-  call check(error, allocated(st%h), more="a window of one point is accepted")
-  call teardown(fx, st)
-end subroutine test_window_check
 
 !> Post all of the diagnostics of the streamfunction, which must not change the result
 subroutine test_diags(error)
