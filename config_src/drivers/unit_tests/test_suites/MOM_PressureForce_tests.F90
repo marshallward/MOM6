@@ -389,6 +389,8 @@ subroutine test_p_atm(error)
     ! PressureForce_Mont_init), so its atmospheric pressure term is wrong with dimensional rescaling of density.
     ! This case is skipped when the density is rescaled, until that is fixed.
     if ((n == 2) .and. fx%GV%Boussinesq .and. (fx%US%R_to_kg_m3 /= 1.0)) then
+      print '(a)', "test_p_atm: skipping the Montgomery potential form, which has a production bug with a "// &
+                   "rescaled density (MOM_PressureForce_Montgomery.F90, PressureForce_Mont_init)"
       call finish_pf(fx, st)
       cycle
     endif

@@ -114,7 +114,9 @@ subroutine test_wright_reduced(error)
                              rho_check=1027.54303596346, avg_Sv_check=.true.)
 end subroutine test_wright_reduced
 
-!> Check the original (buggy) Wright equation of state.
+!> Check the original Wright equation of state, which MOM6 keeps as buggy_Wright_EOS: it is a poor implementation of the
+!! reduced range Wright 1997 expressions, with a missing parenthesis and other errors (see MOM_EOS_Wright.F90), so it
+!! gives the same density as WRIGHT_REDUCED here but is kept for the answers of old configurations.
 subroutine test_wright(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
   type(EOS_type) :: EOS ! The equation of state structure
@@ -158,7 +160,8 @@ end subroutine test_jackett06
 !! pkg/GSW-Fortan/toolbox/gsw_specvol_second_derivatives.f90.  This bug has been highlighted in an
 !! issue posted to the TEOS-10/GSW-Fortran page at github.com/TEOS-10/GSW-Fortran/issues/26, and
 !! it will be corrected by github.com/mom-ocean/GSW-Fortran/pull/1 , so the second derivatives
-!! are not checked here.
+!! are not checked here.  (The property tests of the equations of state skip only the derivative with respect to
+!! salinity and pressure for TEOS10, and check its other second derivatives.)
 subroutine test_teos10(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
   type(EOS_type) :: EOS ! The equation of state structure

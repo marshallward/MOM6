@@ -637,15 +637,16 @@ subroutine test_stanley(error)
   type(pf_state), target :: st ! The state
   type(scn_type) :: sc ! The scenario
   type(opt_type) :: o ! The options
-  real :: a_ref(-1:7,5), a_var(-1:7,5), scale ! The accelerations without the variance and with it, and the
-                           ! largest acceleration [m s-2]
+  real :: a_ref(-1:7,5), a_var(-1:7,5), a_var1(-1:7,5), scale ! The accelerations without the variance and with it,
+                           ! with the first of the variances, and the largest acceleration [m s-2]
   integer :: n, m
   logical :: bous
 
   o = get_opt(1) ; o%recon = 1
   sc%dT_s = 0.3 ; sc%dS_s = 0.2 ; sc%dT_k = -0.6 ; sc%dS_k = 0.1 ; sc%dh1 = 0.05
-  do m=1,2 ; do n=1,3
-    ! Case 1: no Stanley correction, 2: Stanley with zero variance, 3: Stanley with variance
+  do m=1,2 ; do n=1,4
+    ! Case 1: no Stanley correction, 2: Stanley with zero variance, 3: Stanley with variance of 0.5 degC2, and
+    ! 4: Stanley with twice that variance
     if (m == 1) then
       call open_opt(fx, st, "pf_ext_stanley", o, [ character(len=60) :: wright_lines, &
                     'STOCH_EOS = True', merge('USE_STANLEY_PGF = False', 'USE_STANLEY_PGF = True ', n==1)], .false.)
@@ -661,15 +662,23 @@ subroutine test_stanley(error)
     endif
     allocate(st%tv%varT(fx%G%isd:fx%G%ied,fx%G%jsd:fx%G%jed,fx%GV%ke), source=0.0)
     if (n == 3) st%tv%varT(:,:,:) = 0.5 * fx%US%degC_to_C**2
+    if (n == 4) st%tv%varT(:,:,:) = 1.0 * fx%US%degC_to_C**2
     call apply_scn(fx, st, sc, 1, .false.) ; call run_pf(fx, st)
     if (n == 1) then
       a_ref = u_faces(fx, st)
     else
       a_var = u_faces(fx, st)
       scale = maxval(abs(a_ref))
-      if ((m == 1) .and. (n == 3)) then
+      if ((m == 1) .and. (n >= 3)) then
         call check(error, maxval(abs(a_var - a_ref)) > 1.0e-6*scale, &
                    more="the temperature variance changes the force with a nonlinear equation of state")
+        if (n == 3) a_var1 = a_var
+        ! The correction adds 0.5*varT*d2rho/dT2 to the density, and the integrals of the density are linear, so
+        ! twice the variance gives twice the change of the force, to within the small nonlinearity of the force in
+        ! the variance (the observed departure is 2e-8 of the change, and the tolerance is 1e-6 of it).
+        if (n == 4) call check_real(error, maxval(abs((a_var - a_ref) - 2.0*(a_var1 - a_ref))) / &
+                                    maxval(abs(a_var - a_ref)), 0.0, thr=1.0e-6, &
+                                    more="the change of the force by the variance is linear in the variance")
       else
         call check_real(error, maxval(abs(a_var - a_ref)) / scale, 0.0, thr=1.0e-9, &
                         more="the Stanley correction makes no difference, equation of state "//to_string(m)// &

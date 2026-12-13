@@ -29,8 +29,9 @@ use MOM_bulk_mixed_layer, only : convective_adjustment, sort_ML, EF4
 use MOM_entrain_diffusive_tests, only : ed_state, set_up_bulk_state, clean_up_state, set_bulk, restore_bulk
 use MOM_forcing_type, only : allocate_forcing_type, deallocate_forcing_type
 use MOM_opacity, only : opacity_init, opacity_end, opacity_CS, optics_type
-use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end
-use MOM_testdrive_utils, only : check, check_real, check_real_array, check_int_array
+use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end, shared_grid_copy
+use MOM_test_fixture, only : save_shared_grid, restore_shared_grid, set_test_fplane
+use MOM_testdrive_utils, only : check, check_real, check_real_array, check_int_array, to_string
 use testdrive, only : error_type, new_unittest, unittest_type
 
 implicit none ; private
@@ -358,13 +359,15 @@ subroutine test_init_defaults(error)
   call check_real(error, bc%CS%mstar, 1.2, more="default MSTAR")
   call check_real(error, bc%CS%nstar, 0.15, more="default NSTAR")
   call check_real(error, bc%CS%nstar2, 0.15, more="NSTAR2 is NSTAR by default")
-  call check_real(error, bc%CS%bulk_Ri_ML * fx%US%Z_to_L**2, 0.05, rel=.true., thr=1.0e-12, more="BULK_RI_ML is read")
+  call check_real(error, bc%CS%bulk_Ri_ML * fx%US%Z_to_L**2, 0.05, rel=.true., thr=1.0e-12, &
+                  more="BULK_RI_ML is the 0.05 that the test parameters give")
   call check_real(error, bc%CS%bulk_Ri_convective * fx%US%Z_to_L**2, 0.05, rel=.true., thr=1.0e-12, &
                   more="BULK_RI_CONVECTIVE is BULK_RI_ML by default")
   call check_real(error, bc%CS%TKE_decay, 2.5, more="default TKE_DECAY")
   call check_real(error, bc%CS%vonKar, 0.41, more="default VON_KARMAN_CONST")
   call check_real(error, bc%CS%Hmix_min, 0.0, more="default HMIX_MIN")
-  call check_real(error, bc%CS%H_limit_fluxes, 0.0, more="DEPTH_LIMIT_FLUXES is a tenth of HMIX_MIN by default")
+  call check_real(error, bc%CS%H_limit_fluxes, 0.0, &
+                  more="default DEPTH_LIMIT_FLUXES, which is a tenth of the HMIX_MIN of 0 [m]")
   call check_real(error, bc%CS%Allowed_T_chg * fx%US%C_to_degC, 0.5, rel=.true., thr=1.0e-12, &
                   more="default ALLOWED_DETRAIN_TEMP_CHG [degC]")
   call check_real(error, bc%CS%Allowed_S_chg * fx%US%S_to_ppt, 0.1, rel=.true., thr=1.0e-12, &
@@ -397,11 +400,13 @@ subroutine test_init_defaults(error)
   call test_fixture_end(fx)
 
   ! One buffer layer has a different default for the detrainment time and the minimum thickness.
-  call test_fixture_init(fx, "bml_defaults1", [ character(len=60) :: base_lines ])
+  call test_fixture_init(fx, "bml_defaults1", [ character(len=60) :: base_lines, 'HMIX_MIN = 8.0' ])
   call set_up_case(fx, bc, 1, 1)
   call check_real(error, bc%CS%BL_detrain_time * fx%US%T_to_s, 30.0*86400.0, rel=.true., thr=1.0e-12, &
                   more="default BUFFER_LAY_DETRAIN_TIME with one buffer layer [s]")
   call check_real(error, bc%CS%Hbuffer_rel_min, 0.1, thr=1.0e-15, more="default BUFFER_LAYER_HMIN_REL with one layer")
+  call check_real(error, bc%CS%H_limit_fluxes * fx%GV%H_to_m, 0.8, rel=.true., thr=1.0e-12, &
+                  more="default DEPTH_LIMIT_FLUXES, which is a tenth of the HMIX_MIN of 8 m [m]")
   call tear_down_case(fx, bc)
   call test_fixture_end(fx)
 end subroutine test_init_defaults
@@ -521,7 +526,7 @@ subroutine test_no_forcing(error)
 
   do nkml=1,2 ; do nkbl=1,2
     write(lab, '("nkml=",i1,", nkbl=",i1)') nkml, nkbl
-    call test_fixture_init(fx, "bml_noforce_"//char(48+nkml)//char(48+nkbl), [ character(len=60) :: base_lines ])
+    call test_fixture_init(fx, "bml_noforce_"//to_string(nkml)//to_string(nkbl), [ character(len=60) :: base_lines ])
     call set_up_case(fx, bc, nkml, nkbl)
     is = fx%G%isc ; js = fx%G%jsc
     call run_bml(fx, bc)
@@ -777,7 +782,7 @@ subroutine test_buffer_layers(error)
       write(lab, '("nkml=",i1,", nkbl=",i1,", cap ",i1)') nkml, nkbl, pass
       hmin_thick = 5.0 ; cap_line(1) = 'BUFFER_LAYER_HMIN_THICK = 5.0'
       if (pass == 2) then ; hmin_thick = 2.0 ; cap_line(1) = 'BUFFER_LAYER_HMIN_THICK = 2.0' ; endif
-      call test_fixture_init(fx, "bml_buffer_"//char(48+nkml)//char(48+nkbl)//char(48+pass), &
+      call test_fixture_init(fx, "bml_buffer_"//to_string(nkml)//to_string(nkbl)//to_string(pass), &
                              [ character(len=60) :: base_lines, cap_line ])
       call set_up_case(fx, bc, nkml, nkbl)
       is = fx%G%isc ; js = fx%G%jsc
@@ -839,7 +844,7 @@ subroutine test_budgets(error)
     aggregate = (agg == 1)
     do nkml=1,2 ; do nkbl=1,2
       write(lab, '("nkml=",i1,", nkbl=",i1,", aggregate ",i1)') nkml, nkbl, agg
-      call test_fixture_init(fx, "bml_budget_"//char(48+nkml)//char(48+nkbl)//char(48+agg), &
+      call test_fixture_init(fx, "bml_budget_"//to_string(nkml)//to_string(nkbl)//to_string(agg), &
                              [ character(len=60) :: base_lines ])
       call set_up_case(fx, bc, nkml, nkbl)
       do i=1,4
@@ -880,7 +885,7 @@ subroutine test_pen_sw(error)
     lines(1) = 'ABSORB_ALL_SW = True' ; if (mod(pass,2) == 0) lines(1) = 'ABSORB_ALL_SW = False'
     lines(2) = 'CORRECT_ABSORPTION_DEPTH = False'
     write(lab, '("shortwave pass ",i1)') pass
-    call test_fixture_init(fx, "bml_pensw_"//char(48+pass), [ character(len=60) :: base_lines, lines ])
+    call test_fixture_init(fx, "bml_pensw_"//to_string(pass), [ character(len=60) :: base_lines, lines ])
     call set_up_case(fx, bc, nkml, nkbl)
     is = fx%G%isc ; js = fx%G%jsc
     bc%st%fluxes%sw(:,:) = sw * fx%US%W_m2_to_QRZ_T
@@ -956,7 +961,7 @@ subroutine test_ekman(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
   type(test_fixture_type), target :: fx ! The model setup
   type(bml_case), target :: bc ! The case
-  real, allocatable :: f_save(:,:) ! The Coriolis parameter of the grid to restore [T-1 ~> s-1]
+  type(shared_grid_copy) :: gcopy ! A copy of the shared grid, to restore after the Coriolis parameter is set
   real :: f0, ustar(4), absf_H, kU, H_ml, h1_exp, TKE_nodecay ! The Coriolis parameter [s-1], the friction velocity
                    ! [m s-1], the nondimensional |f| H, the von Karman constant times ustar [m s-1], the thickness of
                    ! the mixed layer [m], the expected thickness of the top mixed layer [m] and the thickness of
@@ -966,13 +971,12 @@ subroutine test_ekman(error)
   f0 = 1.0e-4
   ustar = [0.005, 0.01, 0.02, 0.04]
   do pass=1,2
-    call test_fixture_init(fx, "bml_ekman"//char(48+pass), [ character(len=60) :: base_lines, &
+    call test_fixture_init(fx, "bml_ekman"//to_string(pass), [ character(len=60) :: base_lines, &
         'RESOLVE_EKMAN = True', 'ML_OMEGA_FRAC = 0.5' ])
     call set_up_case(fx, bc, 2, 1)
     is = fx%G%isc ; js = fx%G%jsc
-    allocate(f_save(fx%G%IsdB:fx%G%IedB,fx%G%JsdB:fx%G%JedB), &
-             source=fx%G%CoriolisBu(fx%G%IsdB:fx%G%IedB,fx%G%JsdB:fx%G%JedB))
-    fx%G%CoriolisBu(:,:) = f0 * fx%US%T_to_s
+    call save_shared_grid(fx, gcopy)
+    call set_test_fplane(fx, f0 * fx%US%T_to_s)
     do i=1,4 ; call set_ustar(fx, bc, i, ustar(i)) ; enddo
     call set_heating(fx, bc, 3, -80.0)
     if (pass == 2) then
@@ -999,8 +1003,7 @@ subroutine test_ekman(error)
       call check(error, (bc%Hml(is,js) * fx%GV%H_to_m) - layer_m <= TKE_nodecay * (1.0 + 1.0e-9), .true., &
                  more="the decay of TKE with depth does not increase the entrainment of the weakly forced column")
     endif
-    fx%G%CoriolisBu(fx%G%IsdB:fx%G%IedB,fx%G%JsdB:fx%G%JedB) = f_save(:,:)
-    deallocate(f_save)
+    call restore_shared_grid(fx, gcopy)
     call tear_down_case(fx, bc)
     call test_fixture_end(fx)
   enddo
@@ -1124,7 +1127,7 @@ subroutine test_resort(error)
     lines(1) = 'ML_RESORT = True'
     lines(2) = 'ML_PRESORT_NK_CONV_ADJ = 0' ; if (mod(pass,2) == 0) lines(2) = 'ML_PRESORT_NK_CONV_ADJ = 3'
     write(lab, '("resort, pass ",i1)') pass
-    call test_fixture_init(fx, "bml_resort"//char(48+pass), [ character(len=60) :: base_lines, lines ])
+    call test_fixture_init(fx, "bml_resort"//to_string(pass), [ character(len=60) :: base_lines, lines ])
     call set_up_case(fx, bc, nkml, nkbl)
     is = fx%G%isc ; js = fx%G%jsc
     ! Column 1 is stable with wind, column 2 is cooled, column 3 has an inversion between the first two layers, and
@@ -1153,7 +1156,7 @@ subroutine test_resort(error)
     call tear_down_case(fx, bc)
     call test_fixture_end(fx)
     ! The stable column and the cooled column have the same mixed layers without resorting.
-    call test_fixture_init(fx, "bml_noresort"//char(48+pass), [ character(len=60) :: base_lines ])
+    call test_fixture_init(fx, "bml_noresort"//to_string(pass), [ character(len=60) :: base_lines ])
     call set_up_case(fx, bc_ref, nkml, nkbl)
     call set_ustar(fx, bc_ref, 1, 0.02) ; call set_ustar(fx, bc_ref, 2, 0.01)
     call set_heating(fx, bc_ref, 2, -100.0)
@@ -1179,7 +1182,7 @@ subroutine test_limit_det(error)
   do pass=1,2
     nkml = 1 ; nkbl = pass
     write(lab, '("limit, nkbl=",i1)') nkbl
-    call test_fixture_init(fx, "bml_limit"//char(48+pass), [ character(len=60) :: base_lines, &
+    call test_fixture_init(fx, "bml_limit"//to_string(pass), [ character(len=60) :: base_lines, &
         'LIMIT_BUFFER_DETRAIN = True' ])
     call set_up_case(fx, bc, nkml, nkbl)
     is = fx%G%isc ; js = fx%G%jsc
@@ -1258,7 +1261,7 @@ subroutine test_sweep(error)
     lines(3) = 'LIMIT_BUFFER_DETRAIN = False' ; if (btest(opt,2)) lines(3) = 'LIMIT_BUFFER_DETRAIN = True'
     do nkml=1,2 ; do nkbl=1,2
       write(lab, '("sweep ",i1,", nkml=",i1,", nkbl=",i1)') opt, nkml, nkbl
-      call test_fixture_init(fx, "bml_sweep_"//char(48+opt)//char(48+nkml)//char(48+nkbl), &
+      call test_fixture_init(fx, "bml_sweep_"//to_string(opt)//to_string(nkml)//to_string(nkbl), &
                              [ character(len=60) :: base_lines, lines, 'ABSORB_ALL_SW = True', &
                                'ML_PRESORT_NK_CONV_ADJ = 1' ])
       call set_up_case(fx, bc, nkml, nkbl)
@@ -1274,7 +1277,7 @@ subroutine test_sweep(error)
         enddo
         call run_bml(fx, bc)
         dheat(:) = X(:,pass) + sw(:,pass) * dt_s / (Rho0_mks * Cp_mks)
-        call check_result(error, fx, bc, trim(lab)//", pass "//char(48+pass), dmass=[0.0, 0.0, 0.0, 0.0], &
+        call check_result(error, fx, bc, trim(lab)//", pass "//to_string(pass), dmass=[0.0, 0.0, 0.0, 0.0], &
                           dheat=dheat, dsalt=[0.0, 0.0, 0.0, 0.0])
         do i=1,4 ; n_neg = n_neg + count_inversions(fx, bc, is+i-1, js) ; enddo
       enddo
@@ -1323,7 +1326,7 @@ subroutine test_random(error)
     lines(3) = 'LIMIT_BUFFER_DETRAIN = False' ; if (btest(opt,2)) lines(3) = 'LIMIT_BUFFER_DETRAIN = True'
     do nkml=1,2 ; do nkbl=1,2
       write(lab, '("random ",i1,", nkml=",i1,", nkbl=",i1)') opt, nkml, nkbl
-      call test_fixture_init(fx, "bml_random_"//char(48+opt)//char(48+nkml)//char(48+nkbl), &
+      call test_fixture_init(fx, "bml_random_"//to_string(opt)//to_string(nkml)//to_string(nkbl), &
                              [ character(len=60) :: base_lines, lines, 'ABSORB_ALL_SW = True', &
                                'ML_PRESORT_NK_CONV_ADJ = 1' ])
       call set_up_case(fx, bc, nkml, nkbl)

@@ -42,7 +42,8 @@ use MOM_grid, only : ocean_grid_type
 use MOM_open_boundary, only : ocean_OBC_type, OBC_DIRECTION_E, OBC_DIRECTION_W, OBC_DIRECTION_N, OBC_DIRECTION_S
 use MOM_restart, only : MOM_restart_CS, restart_init, restart_end, set_initialized
 use MOM_time_manager, only : set_calendar_type, GREGORIAN
-use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end
+use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end, shared_grid_copy
+use MOM_test_fixture, only : save_shared_grid, restore_shared_grid, set_test_fplane
 use MOM_testdrive_utils, only : check, check_real
 use MOM_self_attr_load, only : SAL_CS, SAL_init, SAL_end
 use MOM_variables, only : BT_cont_type, accel_diag_ptrs, dealloc_BT_cont_type, thermo_var_ptrs
@@ -65,6 +66,7 @@ real, parameter :: f_s1 = 1.0e-4      !< The Coriolis parameter of the tests on 
 
 !> The model state and control structure that a test of the barotropic solver uses
 type :: bt_state
+  type(shared_grid_copy) :: gcopy       !< A copy of the shared grid, which is restored when the test ends
   type(barotropic_CS) :: CS                 !< The barotropic control structure
   type(MOM_restart_CS), pointer :: restart_CS => NULL() !< The restart control structure
   type(BT_cont_type), pointer :: BT_cont => NULL()      !< The barotropic continuity information
@@ -202,15 +204,6 @@ real function eta_ref(fx)
   if (.not.fx%GV%Boussinesq) eta_ref = fx%G%bathyT(fx%G%isc,fx%G%jsc) * fx%GV%Z_to_H
 end function eta_ref
 
-!> Set the Coriolis parameter on the grid to a constant [T-1 ~> s-1]
-subroutine set_coriolis(G, f)
-  type(ocean_grid_type), intent(inout) :: G !< The grid
-  real,                  intent(in)    :: f !< The Coriolis parameter [T-1 ~> s-1]
-
-  G%CoriolisBu(:,:) = f
-  G%Coriolis2Bu(:,:) = f**2
-end subroutine set_coriolis
-
 !> Set up the model with the parameters of a test, register and initialize the barotropic solver, and allocate the
 !! state, which is a fluid at rest with a flat sea surface, uniform layers that fill the depth and a pressure
 !! anomaly coefficient of the gravitational acceleration in every layer.
@@ -227,7 +220,8 @@ subroutine init_bt(fx, st, name, lines, f_mks)
   call test_fixture_init(fx, name, lines)
   isd = fx%G%isd ; ied = fx%G%ied ; jsd = fx%G%jsd ; jed = fx%G%jed
   IsdB = fx%G%IsdB ; IedB = fx%G%IedB ; JsdB = fx%G%JsdB ; JedB = fx%G%JedB ; nz = fx%GV%ke
-  if (present(f_mks)) call set_coriolis(fx%G, f_mks * fx%US%T_to_s)
+  call save_shared_grid(fx, st%gcopy) ! The Coriolis parameter is set, and the grid is restored by end_bt
+  if (present(f_mks)) call set_test_fplane(fx, f_mks * fx%US%T_to_s)
   allocate(st%u(IsdB:IedB,jsd:jed,nz), source=0.0)
   allocate(st%v(isd:ied,JsdB:JedB,nz), source=0.0)
   allocate(st%h(isd:ied,jsd:jed,nz))
@@ -309,7 +303,7 @@ subroutine end_bt(fx, st)
   type(test_fixture_type), intent(inout) :: fx !< The model setup
   type(bt_state),          intent(inout) :: st !< The state
 
-  call set_coriolis(fx%G, 0.0) ! The shared grid has no rotation
+  if (allocated(st%gcopy%G)) call restore_shared_grid(fx, st%gcopy)
   if (st%ready) call barotropic_end(st%CS)
   if (st%use_sal) call SAL_end(st%SAL)
   call dealloc_BT_cont_type(st%BT_cont)

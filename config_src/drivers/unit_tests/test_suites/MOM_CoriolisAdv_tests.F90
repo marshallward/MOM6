@@ -38,7 +38,8 @@ use MOM_open_boundary, only : ocean_OBC_type, OBC_segment_type
 use MOM_open_boundary, only : OBC_DIRECTION_E, OBC_DIRECTION_W, OBC_DIRECTION_N, OBC_DIRECTION_S
 use MOM_open_boundary, only : OBC_VORTICITY_ZERO, OBC_VORTICITY_FREESLIP, OBC_VORTICITY_COMPUTED
 use MOM_open_boundary, only : OBC_VORTICITY_SPECIFIED
-use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end
+use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end, shared_grid_copy
+use MOM_test_fixture, only : save_shared_grid, restore_shared_grid, set_test_fplane
 use MOM_testdrive_utils, only : check, check_real, check_int_array, to_string
 use MOM_variables, only : accel_diag_ptrs, porous_barrier_type
 use MOM_wave_interface, only : wave_parameters_CS
@@ -48,7 +49,7 @@ implicit none ; private
 
 #include <MOM_memory.h>
 
-public :: collect_tests, collect_weno_tests, cor_state, init_cor, fill_fields, run_cor, set_fplane, restore_f
+public :: collect_tests, collect_weno_tests, cor_state, init_cor, fill_fields, run_cor
 public :: scheme_names, n_scheme
 
 integer, parameter :: n_scheme = 9  !< The number of Coriolis schemes
@@ -125,25 +126,6 @@ integer function iwf(G, ii)
 
   iwf = (G%isc-1) + modulo(ii - (G%isc-1), G%iec - G%isc + 1)
 end function iwf
-
-!> Set the Coriolis parameter of the grid to a constant, keeping its previous values in f_save
-subroutine set_fplane(fx, f_mks, f_save)
-  type(test_fixture_type), intent(inout) :: fx !< The model setup
-  real,                    intent(in)    :: f_mks !< The Coriolis parameter [s-1]
-  real, allocatable,       intent(out)   :: f_save(:,:) !< The previous values [T-1 ~> s-1]
-
-  allocate(f_save(fx%G%IsdB:fx%G%IedB,fx%G%JsdB:fx%G%JedB), &
-           source=fx%G%CoriolisBu(fx%G%IsdB:fx%G%IedB,fx%G%JsdB:fx%G%JedB))
-  fx%G%CoriolisBu(:,:) = f_mks * fx%US%T_to_s
-end subroutine set_fplane
-
-!> Restore the Coriolis parameter of the grid from the values that set_fplane saved
-subroutine restore_f(fx, f_save)
-  type(test_fixture_type), intent(inout) :: fx !< The model setup
-  real,                    intent(in)    :: f_save(:,:) !< The values to restore [T-1 ~> s-1]
-
-  fx%G%CoriolisBu(fx%G%IsdB:fx%G%IedB,fx%G%JsdB:fx%G%JedB) = f_save(:,:)
-end subroutine restore_f
 
 !> The thickness of the test profiles at a point [H ~> m or kg m-2]
 !!
@@ -393,9 +375,9 @@ subroutine test_stencil(error)
     call init_cor(fx, st, "cor_stencil_"//to_string(n), &
                   [character(len=60) :: 'CORIOLIS_SCHEME = '//trim(scheme_names(n))])
     select case (n)
-      case (8) ; call check(error, CoriolisAdv_stencil(st%CS), 3, "stencil of 5th order WENO")
-      case (9) ; call check(error, CoriolisAdv_stencil(st%CS), 4, "stencil of 7th order WENO")
-      case default ; call check(error, CoriolisAdv_stencil(st%CS), 2, "stencil of "//trim(scheme_names(n)))
+      case (8) ; call check(error, CoriolisAdv_stencil(st%CS), 3, more="stencil of 5th order WENO")
+      case (9) ; call check(error, CoriolisAdv_stencil(st%CS), 4, more="stencil of 7th order WENO")
+      case default ; call check(error, CoriolisAdv_stencil(st%CS), 2, more="stencil of "//trim(scheme_names(n)))
     end select
     call CoriolisAdv_end(st%CS)
     call test_fixture_end(fx)
@@ -430,7 +412,7 @@ subroutine test_uniform_fplane(error)
   ! Local variables
   type(test_fixture_type), target :: fx ! The model setup
   type(cor_state), target :: st ! The state
-  real, allocatable :: f_save(:,:) ! The Coriolis parameter of the grid [T-1 ~> s-1]
+  type(shared_grid_copy) :: gcopy ! A copy of the shared grid, to restore after the Coriolis parameter is set
   real, allocatable :: eu(:,:,:), ev(:,:,:) ! The expected accelerations [L T-2 ~> m s-2]
   real :: f ! The Coriolis parameter [T-1 ~> s-1]
   real :: tol ! The relative tolerance [nondim]
@@ -447,7 +429,8 @@ subroutine test_uniform_fplane(error)
     call init_cor(fx, st, "cor_uniform_"//to_string(m)//"_"//to_string(n), [character(len=60) :: &
         'CORIOLIS_SCHEME = '//trim(scheme_names(n)), 'KE_SCHEME = '//trim(ke_list(m)), &
         'PV_ADV_SCHEME = '//trim(pv_list(m))])
-    call set_fplane(fx, 1.0e-4, f_save)
+    call save_shared_grid(fx, gcopy)
+    call set_test_fplane(fx, 1.0e-4 * fx%US%T_to_s)
     f = 1.0e-4 * fx%US%T_to_s
     ke = fx%GV%ke
     allocate(eu, mold=st%CAu) ; allocate(ev, mold=st%CAv)
@@ -492,8 +475,7 @@ subroutine test_uniform_fplane(error)
                       " variant "//to_string(m))
     endif
     deallocate(eu, ev)
-    call restore_f(fx, f_save)
-    deallocate(f_save)
+    call restore_shared_grid(fx, gcopy)
     call CoriolisAdv_end(st%CS)
     call test_fixture_end(fx)
   enddo ; enddo
@@ -560,7 +542,7 @@ subroutine test_ke_x(error)
   type(test_fixture_type), target :: fx ! The model setup
   type(cor_state), target :: st ! The state
   real, allocatable :: eu(:,:,:) ! The expected zonal acceleration [L T-2 ~> m s-2]
-  real, allocatable :: f_save(:,:) ! The Coriolis parameter of the grid [T-1 ~> s-1]
+  type(shared_grid_copy) :: gcopy ! A copy of the shared grid, to restore after the Coriolis parameter is set
   real :: slope ! The zonal gradient of the zonal velocity [T-1 ~> s-1]
   real :: sgn ! The sign of the zonal velocity [nondim]
   integer :: n, m, i, j, k
@@ -570,7 +552,8 @@ subroutine test_ke_x(error)
   do m=1,2 ; do n=1,5
     call init_cor(fx, st, "cor_kex_"//to_string(m)//"_"//to_string(n), [character(len=60) :: &
         'KE_SCHEME = '//trim(ke_names(n)), 'KE_USE_LIMITER = '//merge('True ', 'False', n == 4)])
-    call set_fplane(fx, 0.0, f_save)
+    call save_shared_grid(fx, gcopy)
+    call set_test_fplane(fx, 0.0 * fx%US%T_to_s)
     call alloc_gradKE(fx, st)
     ! u = u0 + slope * x grows from 0.2 m/s at the western edge by 0.1 m/s per cell, and is positive for m=1 and
     ! negative (-u) for m=2.
@@ -602,8 +585,7 @@ subroutine test_ke_x(error)
     call check_real(error, maxval(abs(st%CAv(fx%G%isc:fx%G%iec,fx%G%JscB:fx%G%JecB,:))), 0.0, thr=1.0e-30, &
                     more="no meridional acceleration from zonal gradient of u, "//trim(ke_names(n)))
     deallocate(eu)
-    call restore_f(fx, f_save)
-    deallocate(f_save)
+    call restore_shared_grid(fx, gcopy)
     call CoriolisAdv_end(st%CS)
     call test_fixture_end(fx)
   enddo ; enddo
@@ -617,7 +599,7 @@ subroutine test_ke_y(error)
   type(test_fixture_type), target :: fx ! The model setup
   type(cor_state), target :: st ! The state
   real, allocatable :: ev(:,:,:) ! The expected meridional acceleration [L T-2 ~> m s-2]
-  real, allocatable :: f_save(:,:) ! The Coriolis parameter of the grid [T-1 ~> s-1]
+  type(shared_grid_copy) :: gcopy ! A copy of the shared grid, to restore after the Coriolis parameter is set
   real :: slope ! The meridional gradient of the meridional velocity [T-1 ~> s-1]
   real :: sgn ! The sign of the meridional velocity [nondim]
   integer :: n, m, i, j, k, j0, j1
@@ -627,7 +609,8 @@ subroutine test_ke_y(error)
   do m=1,2 ; do n=1,5
     call init_cor(fx, st, "cor_key_"//to_string(m)//"_"//to_string(n), [character(len=60) :: &
         'KE_SCHEME = '//trim(ke_names(n)), 'KE_USE_LIMITER = '//merge('True ', 'False', n == 4)])
-    call set_fplane(fx, 0.0, f_save)
+    call save_shared_grid(fx, gcopy)
+    call set_test_fplane(fx, 0.0 * fx%US%T_to_s)
     call alloc_gradKE(fx, st)
     sgn = 1.0 ; if (m == 2) sgn = -1.0
     slope = sgn * (0.1 * fx%US%m_s_to_L_T) / fx%G%dyCv(fx%G%isc,fx%G%jsc)
@@ -665,8 +648,7 @@ subroutine test_ke_y(error)
     call check_real(error, maxval(abs(st%CAu(fx%G%IscB:fx%G%IecB,fx%G%jsc:fx%G%jec,:))), 0.0, thr=1.0e-30, &
                     more="no zonal acceleration from meridional gradient of v, "//trim(ke_names(n)))
     deallocate(ev)
-    call restore_f(fx, f_save)
-    deallocate(f_save)
+    call restore_shared_grid(fx, gcopy)
     call CoriolisAdv_end(st%CS)
     call test_fixture_end(fx)
   enddo ; enddo
@@ -694,12 +676,17 @@ subroutine test_energy(error)
     call work_done(fx, st, W, W_abs)
     if (n == 4) then
       ! Sadourny's enstrophy conserving scheme does not conserve energy, and this checks that the sum is sensitive.
-      call check(error, abs(W) > 1.0e-6*W_abs, "energy is not conserved by "//trim(scheme_names(n)))
+      call check(error, abs(W) > 1.0e-6*W_abs, &
+                 more="Sadourny's enstrophy conserving scheme does net work, so the sum is sensitive; it was "// &
+                 trim(scheme_names(n)))
     elseif (n /= 3) then
       call check_real(error, W / W_abs, 0.0, thr=1.0e-12, &
                       more="net work of "//trim(scheme_names(n))//" relative to the sum of terms, thicknesses "//&
                       to_string(hk))
     endif
+    ! The robust enstrophy scheme (n = 3) is not checked, as it is only meant to conserve enstrophy and it is
+    ! not expected to conserve energy.  Only the presence of net work is checked for Sadourny's enstrophy scheme,
+    ! not its sign, as it is not designed to dissipate energy.
     call CoriolisAdv_end(st%CS)
     call test_fixture_end(fx)
   enddo ; enddo
@@ -785,7 +772,7 @@ subroutine test_blend(error)
   do k=1,fx%GV%ke ; do j=fx%G%jsc,fx%G%jec ; do i=fx%G%IscB,fx%G%IecB
     if (modulo(iw(fx%G, i) - fx%G%isc, 4) == 2) err = max(err, abs(st%CAu(i,j,k) - st_ref%CAu(i,j,k)))
   enddo ; enddo ; enddo
-  call check(error, err > 1.0e-6*scale, "blend differs from Sadourny energy between thick columns")
+  call check(error, err > 1.0e-6*scale, more="blend differs from Sadourny energy between thick columns")
   call CoriolisAdv_end(st%CS)
   call test_fixture_end(fx)
 
@@ -841,7 +828,7 @@ subroutine test_en_dis(error)
       st%uh(:,:,:) = fac(n) * st%uh(:,:,:) ; st%vh(:,:,:) = fac(n) * st%vh(:,:,:)
       call run_cor(fx, st)
       call work_done(fx, st, W, W_abs)
-      call check(error, W <= 1.0e-12 * W_abs, "energy dissipating scheme does no net positive work, case "// &
+      call check(error, W <= 1.0e-12 * W_abs, more="energy dissipating scheme does no net positive work, case "// &
           to_string(n))
     endif
     call CoriolisAdv_end(st%CS)
@@ -858,14 +845,15 @@ subroutine test_bound(error)
   type(test_fixture_type), target :: fx ! The model setup
   type(cor_state), target :: st ! The state
   real, allocatable :: eu(:,:,:), ev(:,:,:) ! The expected accelerations [L T-2 ~> m s-2]
-  real, allocatable :: f_save(:,:) ! The Coriolis parameter of the grid [T-1 ~> s-1]
+  type(shared_grid_copy) :: gcopy ! A copy of the shared grid, to restore after the Coriolis parameter is set
   real :: f ! The Coriolis parameter [T-1 ~> s-1]
   integer :: n, k
 
   do n=1,3
     call init_cor(fx, st, "cor_bound_"//to_string(n), [character(len=60) :: 'BOUND_CORIOLIS = True', &
                   'CORIOLIS_SCHEME = '//trim(scheme_names(merge(1, 2, n < 3)))])
-    call set_fplane(fx, 1.0e-4, f_save)
+    call save_shared_grid(fx, gcopy)
+    call set_test_fplane(fx, 1.0e-4 * fx%US%T_to_s)
     f = 1.0e-4 * fx%US%T_to_s
     allocate(eu, mold=st%CAu) ; allocate(ev, mold=st%CAv)
     eu(:,:,:) = 0.0 ; ev(:,:,:) = 0.0
@@ -886,8 +874,7 @@ subroutine test_bound(error)
     call check_real(error, max_rel_v(fx, st%CAv, ev, fx%GV%ke, fx%G%jsc, fx%G%jec-1), 0.0, thr=1.0e-12, &
                     more="meridional acceleration limited to -f u, case "//to_string(n))
     deallocate(eu, ev)
-    call restore_f(fx, f_save)
-    deallocate(f_save)
+    call restore_shared_grid(fx, gcopy)
     call CoriolisAdv_end(st%CS)
     call test_fixture_end(fx)
   enddo
@@ -901,7 +888,7 @@ subroutine test_shear(error)
   type(test_fixture_type), target :: fx ! The model setup
   type(cor_state), target :: st ! The state
   real, allocatable :: ev(:,:,:) ! The expected meridional acceleration [L T-2 ~> m s-2]
-  real, allocatable :: f_save(:,:) ! The Coriolis parameter of the grid [T-1 ~> s-1]
+  type(shared_grid_copy) :: gcopy ! A copy of the shared grid, to restore after the Coriolis parameter is set
   real :: shear ! The shear, S [T-1 ~> s-1]
   real :: wall_factor ! The factor on the vorticity on the walls [nondim]
   integer :: n, i, j, k
@@ -910,7 +897,8 @@ subroutine test_shear(error)
     call init_cor(fx, st, "cor_shear_"//to_string(n), &
                   [character(len=60) :: 'NOSLIP = '//merge('True ', 'False', n == 2), &
                   'CORIOLIS_SCHEME = SADOURNY75_ENERGY'])
-    call set_fplane(fx, 0.0, f_save)
+    call save_shared_grid(fx, gcopy)
+    call set_test_fplane(fx, 0.0 * fx%US%T_to_s)
     call alloc_gradKE(fx, st)
     ! u = -S y, with S = 1e-6 s-1 and y the distance from the southern wall
     shear = 1.0e-6 * fx%US%T_to_s
@@ -941,8 +929,7 @@ subroutine test_shear(error)
     call check_real(error, max_rel_v(fx, st%CAv, ev, fx%GV%ke, fx%G%JscB, fx%G%JecB), 0.0, thr=1.0e-10, &
                     more="CAv = -(vorticity) u of a shear flow, no-slip is "//merge('true ', 'false', n == 2))
     deallocate(ev)
-    call restore_f(fx, f_save)
-    deallocate(f_save)
+    call restore_shared_grid(fx, gcopy)
     call CoriolisAdv_end(st%CS)
     call test_fixture_end(fx)
   enddo
@@ -1056,7 +1043,7 @@ subroutine test_obc(error)
   ! Local variables
   type(test_fixture_type), target :: fx ! The model setup
   type(cor_state), target :: st ! The state
-  real, allocatable :: f_save(:,:) ! The Coriolis parameter of the grid [T-1 ~> s-1]
+  type(shared_grid_copy) :: gcopy ! A copy of the shared grid, to restore after the Coriolis parameter is set
   real :: f ! The Coriolis parameter [T-1 ~> s-1]
   real :: vel ! The uniform velocity along the boundary [L T-1 ~> m s-1]
   real :: dv ! The difference between the tangential velocity and the velocity inside [L T-1 ~> m s-1]
@@ -1072,7 +1059,8 @@ subroutine test_obc(error)
   do ed=1,2 ; do dir=1,4 ; do config=1,4
     call init_cor(fx, st, "cor_obc_"//to_string(ed)//to_string(dir)//to_string(config), [character(len=60) :: &
         'CORIOLIS_SCHEME = SADOURNY75_ENERGY', 'CORIOLIS_EN_DIS = '//merge('True ', 'False', ed == 2)])
-    call set_fplane(fx, 1.0e-4, f_save)
+    call save_shared_grid(fx, gcopy)
+    call set_test_fplane(fx, 1.0e-4 * fx%US%T_to_s)
     call alloc_gradKE(fx, st)
     f = 1.0e-4 * fx%US%T_to_s
     dv = 0.05 * fx%US%m_s_to_L_T ; tg = 2.0e-6 * fx%US%T_to_s
@@ -1122,8 +1110,7 @@ subroutine test_obc(error)
                     to_string(config)//", energy dissipating = "//to_string(ed-1))
     deallocate(st%OBC%segment(1)%tangential_vel, st%OBC%segment(1)%tangential_grad)
     deallocate(st%OBC%segment) ; deallocate(st%OBC) ; nullify(st%OBC)
-    call restore_f(fx, f_save)
-    deallocate(f_save)
+    call restore_shared_grid(fx, gcopy)
     call CoriolisAdv_end(st%CS)
     call test_fixture_end(fx)
   enddo ; enddo ; enddo

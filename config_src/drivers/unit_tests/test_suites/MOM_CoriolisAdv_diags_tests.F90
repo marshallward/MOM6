@@ -14,9 +14,10 @@
 module MOM_CoriolisAdv_diags_tests
 
 use MOM_CoriolisAdv, only : CoriolisAdv_end
-use MOM_CoriolisAdv_tests, only : cor_state, init_cor, fill_fields, run_cor, set_fplane, restore_f
+use MOM_CoriolisAdv_tests, only : cor_state, init_cor, fill_fields, run_cor
 use MOM_diag_mediator, only : enable_averaging, disable_averaging
-use MOM_test_fixture, only : test_fixture_type, test_fixture_end
+use MOM_test_fixture, only : test_fixture_type, test_fixture_end, shared_grid_copy
+use MOM_test_fixture, only : save_shared_grid, restore_shared_grid, set_test_fplane
 use MOM_testdrive_utils, only : check, check_real
 use MOM_wave_interface, only : wave_parameters_CS
 use testdrive, only : error_type, new_unittest, unittest_type
@@ -44,7 +45,7 @@ subroutine test_diags(error)
   ! Local variables
   type(test_fixture_type), target :: fx ! The model setup
   type(cor_state), target :: st ! The state
-  real, allocatable :: f_save(:,:) ! The Coriolis parameter of the grid [T-1 ~> s-1]
+  type(shared_grid_copy) :: gcopy ! A copy of the shared grid, to restore after the Coriolis parameter is set
   real :: err, scale ! The largest error and the scale of the accelerations [L T-2 ~> m s-2]
   integer :: i, j, k
 
@@ -57,7 +58,8 @@ subroutine test_diags(error)
              more="the thickness diagnostics are allocated")
   call check(error, associated(st%AD%diag_hfrac_u) .and. associated(st%AD%diag_hfrac_v), &
              more="the thickness fraction diagnostics are allocated")
-  call set_fplane(fx, 0.0, f_save)
+  call save_shared_grid(fx, gcopy)
+  call set_test_fplane(fx, 0.0 * fx%US%T_to_s)
   call fill_fields(fx, st, 2, 2, 2)
   st%AD%diag_hu(:,:,:) = 20.0 * fx%GV%m_to_H ; st%AD%diag_hv(:,:,:) = 20.0 * fx%GV%m_to_H
   st%AD%diag_hfrac_u(:,:,:) = 0.5 ; st%AD%diag_hfrac_v(:,:,:) = 0.5
@@ -87,7 +89,7 @@ subroutine test_diags(error)
   call check(error, maxval(abs(st%AD%gradKEu)) > 0.0, more="the zonal kinetic energy gradient is not zero")
 
   deallocate(st%Waves)
-  call restore_f(fx, f_save)
+  call restore_shared_grid(fx, gcopy)
   call CoriolisAdv_end(st%CS)
   call test_fixture_end(fx)
 end subroutine test_diags

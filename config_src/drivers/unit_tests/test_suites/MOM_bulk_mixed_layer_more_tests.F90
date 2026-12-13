@@ -16,8 +16,9 @@ module MOM_bulk_mixed_layer_more_tests
 use MOM_bulk_mixed_layer_tests, only : bml_case, set_up_case, tear_down_case, reset_case, set_ustar, set_heating
 use MOM_bulk_mixed_layer_tests, only : base_lines, dt_s, Rho0_mks, mstar, run_bml, check_result, count_inversions
 use MOM_bulk_mixed_layer_tests, only : set_water, g_mks, sal_of_rho, col_rho0
-use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end
-use MOM_testdrive_utils, only : check, check_real
+use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end, shared_grid_copy
+use MOM_test_fixture, only : save_shared_grid, restore_shared_grid, set_test_fplane
+use MOM_testdrive_utils, only : check, check_real, to_string
 use testdrive, only : error_type, new_unittest, unittest_type
 
 implicit none ; private
@@ -75,7 +76,7 @@ subroutine test_detrain_options(error)
   do opt=1,6
     do nkml=1,2 ; do nkbl=1,2
       write(lab, '("options ",i1,", nkml=",i1,", nkbl=",i1)') opt, nkml, nkbl
-      call test_fixture_init(fx, "bml_more_sweep_"//char(48+opt)//char(48+nkml)//char(48+nkbl), &
+      call test_fixture_init(fx, "bml_more_sweep_"//to_string(opt)//to_string(nkml)//to_string(nkbl), &
                              [ character(len=60) :: base_lines, lines(:,opt), 'ABSORB_ALL_SW = True', &
                                'ML_PRESORT_NK_CONV_ADJ = 1' ])
       call set_up_case(fx, bc, nkml, nkbl)
@@ -91,7 +92,7 @@ subroutine test_detrain_options(error)
         enddo
         call run_bml(fx, bc)
         dheat(:) = X(:,pass) + sw(:,pass) * dt_s / (Rho0_mks * 3992.0)
-        call check_result(error, fx, bc, trim(lab)//", pass "//char(48+pass), dmass=[0.0, 0.0, 0.0, 0.0], &
+        call check_result(error, fx, bc, trim(lab)//", pass "//to_string(pass), dmass=[0.0, 0.0, 0.0, 0.0], &
                           dheat=dheat, dsalt=[0.0, 0.0, 0.0, 0.0])
         do i=1,4 ; n_neg = n_neg + count_inversions(fx, bc, is+i-1, js) ; enddo
       enddo
@@ -134,7 +135,7 @@ subroutine test_random_options(error)
   do opt=1,5
     do nkml=1,2 ; do nkbl=2,2
       write(lab, '("random options ",i1,", nkml=",i1,", nkbl=",i1)') opt, nkml, nkbl
-      call test_fixture_init(fx, "bml_more_rand_"//char(48+opt)//char(48+nkml)//char(48+nkbl), &
+      call test_fixture_init(fx, "bml_more_rand_"//to_string(opt)//to_string(nkml)//to_string(nkbl), &
                              [ character(len=60) :: base_lines, lines(:,opt), 'ABSORB_ALL_SW = True', &
                                'ML_PRESORT_NK_CONV_ADJ = 1' ])
       call set_up_case(fx, bc, nkml, nkbl)
@@ -242,7 +243,9 @@ subroutine test_rivermix_nonbous(error)
   tke_river = 0.5 * 10.0 * g * 0.8 / R1**2 * runoff * S1 * dt_s
   call check(error, Hml_with > Hml_without, .true., more="river mixing deepens the mixed layer with runoff")
   dRL = 0.5 * g * Rho0_mks * H1 * (1.0/Rmix - 1.0/R2)
-  call check_real(error, Hml_with - Hml_without, tke_river / dRL, rel=.true., thr=2.0e-2, &
+  ! The difference is that of two depths of about 20 m, each with a relative rounding of about 1e-9, so it agrees
+  ! with the closed form to about 1e-7 of its value (0.137 m); the tolerance is 1e-6 of it.
+  call check_real(error, Hml_with - Hml_without, tke_river / dRL, rel=.true., thr=1.0e-6, &
                   more="the deepening by river mixing is the river TKE over the work per unit of entrainment [m]")
 contains
   !> The thickness of the mixed layer of the column without runoff with the same wind [m]
@@ -266,7 +269,7 @@ subroutine test_ekman_shelf(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
   type(test_fixture_type), target :: fx ! The model setup
   type(bml_case), target :: bc ! The case
-  real, allocatable :: f_save(:,:) ! The Coriolis parameter of the grid to restore [T-1 ~> s-1]
+  type(shared_grid_copy) :: gcopy ! A copy of the shared grid, to restore after the Coriolis parameter is set
   real :: f0, frac(4), u_ocn, u_shelf, kU, H_ml, absf_H, h1_exp ! The Coriolis parameter [s-1], the shelf fraction
                    ! [nondim], the two friction velocities [m s-1], the von Karman constant times the friction velocity
                    ! [m s-1], the thickness of the mixed layer [m], the nondimensional |f| H and the expected
@@ -275,16 +278,15 @@ subroutine test_ekman_shelf(error)
 
   f0 = 1.0e-4 ; frac = [0.0, 0.5, 1.0, 0.25] ; u_ocn = 0.01 ; u_shelf = 0.03
   do pass=1,2
-    call test_fixture_init(fx, "bml_ekman_shelf"//char(48+pass), [ character(len=60) :: base_lines, &
+    call test_fixture_init(fx, "bml_ekman_shelf"//to_string(pass), [ character(len=60) :: base_lines, &
         'RESOLVE_EKMAN = True', 'ML_OMEGA_FRAC = 0.5' ])
     call set_up_case(fx, bc, 2, 1, shelf=.true.)
     is = fx%G%isc ; js = fx%G%jsc
     if (pass == 2) then
       allocate(bc%st%tv%SpV_avg(fx%G%isd:fx%G%ied, fx%G%jsd:fx%G%jed, fx%GV%ke), source=1.0/(Rho0_mks*fx%US%kg_m3_to_R))
     endif
-    allocate(f_save(fx%G%IsdB:fx%G%IedB,fx%G%JsdB:fx%G%JedB), &
-             source=fx%G%CoriolisBu(fx%G%IsdB:fx%G%IedB,fx%G%JsdB:fx%G%JedB))
-    fx%G%CoriolisBu(:,:) = f0 * fx%US%T_to_s
+    call save_shared_grid(fx, gcopy)
+    call set_test_fplane(fx, f0 * fx%US%T_to_s)
     do i=1,4
       call set_ustar(fx, bc, i, u_ocn)
       bc%st%fluxes%ustar_shelf(is+i-1,:) = u_shelf * fx%US%m_to_Z * fx%US%T_to_s
@@ -300,8 +302,7 @@ subroutine test_ekman_shelf(error)
       call check_real(error, bc%st%h(is+i-1,js,1) * fx%GV%H_to_m, h1_exp, rel=.true., thr=1.0e-9, &
                       more="the top mixed layer thickness resolves the Ekman layer with the shelf friction [m]")
     enddo
-    fx%G%CoriolisBu(fx%G%IsdB:fx%G%IedB,fx%G%JsdB:fx%G%JedB) = f_save(:,:)
-    deallocate(f_save)
+    call restore_shared_grid(fx, gcopy)
     call tear_down_case(fx, bc)
     call test_fixture_end(fx)
   enddo

@@ -135,7 +135,7 @@ end subroutine make_state
 
 !> Calculate the shear mixing of a column of the given gradient Richardson number, and return the diffusivity and
 !! viscosity in MKS units.
-subroutine run_shear(fx, name, lines, CS, st, Ri, kd, kv, h_m)
+subroutine run_shear(fx, name, lines, CS, st, Ri, kd, kv, h_m, T_col)
   type(test_fixture_type), intent(inout) :: fx !< The model setup
   character(len=*),        intent(in)    :: name !< A name for the test
   character(len=*),        intent(in)    :: lines(:) !< The lines of the parameter file of the test
@@ -145,6 +145,8 @@ subroutine run_shear(fx, name, lines, CS, st, Ri, kd, kv, h_m)
   real, allocatable,       intent(out)   :: kd(:,:,:) !< The diffusivity [m2 s-1]
   real, allocatable,       intent(out)   :: kv(:,:,:) !< The viscosity [m2 s-1]
   real,          optional, intent(in)    :: h_m(nz) !< The thickness of each layer, by default 10 m [m]
+  real,          optional, intent(in)    :: T_col(nz) !< The temperature of each layer, which replaces the profile
+                                                      !! that gives the uniform Richardson number Ri [degC]
   ! Local variables
   real :: T(nz), S(nz), u(nz) ! The column [degC], [ppt], [m s-1]
   real, allocatable :: kd_h(:,:,:), kv_h(:,:,:) ! The results in the units of the model [H Z T-1 ~> m2 s-1]
@@ -155,6 +157,7 @@ subroutine run_shear(fx, name, lines, CS, st, Ri, kd, kv, h_m)
     T(k) = 20.0 - ri_to_dTdk(Ri) * real(k-1)
     u(k) = du_mks * real(k-1)
   enddo
+  if (present(T_col)) T(:) = T_col(:)
   S(:) = 35.0
   call make_state(fx, name, lines, st, T, S, h_m=h_m, u=u)
   nullify(CS)
@@ -349,6 +352,7 @@ subroutine test_shear_smoothing(error)
   type(CVMix_shear_cs), pointer :: CS => NULL() ! The shear control structure
   real, allocatable :: kd0(:,:,:), kv0(:,:,:), kd1(:,:,:), kv1(:,:,:) ! The results [m2 s-1]
   real :: hcol(nz) ! The thickness of the layers [m]
+  real :: Tspike(nz) ! The temperature of the layers of a column with a spike in the Richardson number [degC]
   integer :: n, i, j
 
   call run_shear(fx, "shear_nosmooth", [character(len=80) :: 'USE_LMD94 = True'], CS, st, 0.3, kd0, kv0)
@@ -380,6 +384,29 @@ subroutine test_shear_smoothing(error)
   call check(error, kd1(i,j,3) < kd0(i,j,3), .true., more="the filled and smoothed Richardson number is larger")
   call check(error, all(kd1(i,j,:) >= 0.0) .and. all(kd1(i,j,:) <= 5.0e-3), .true., &
              more="the smoothed diffusivity stays between zero and the maximum")
+  call CVMix_shear_end(CS)
+  call test_fixture_end(fx)
+
+  ! A spike of the Richardson number at interface 3, where the other interfaces have Ri = 0, is not changed by a
+  ! uniform column, so it shows the stencil of the filter: the new value at interface 3 is 0.25*0 + 0.5*0.4 + 0.25*0.
+  Tspike(:) = 20.0 ; Tspike(3:nz) = 20.0 - ri_to_dTdk(0.4)
+  call run_shear(fx, "shear_spike0", [character(len=80) :: 'USE_LMD94 = True'], CS, st, 0.0, kd0, kv0, T_col=Tspike)
+  call check_real(error, kd0(i,j,3), lmd_kd(0.4, 5.0e-3, 0.8, 3.0), thr=1.0e-9 * 5.0e-3, &
+                  more="the unsmoothed diffusivity at the spike of the Richardson number [m2 s-1]")
+  call check_real(error, kd0(i,j,2), 5.0e-3, thr=1.0e-9 * 5.0e-3, &
+                  more="the unsmoothed diffusivity beside the spike of the Richardson number [m2 s-1]")
+  call CVMix_shear_end(CS)
+  call test_fixture_end(fx)
+  call run_shear(fx, "shear_spike1", [character(len=80) :: 'USE_LMD94 = True', 'N_SMOOTH_RI = 1'], CS, st, 0.0, &
+                 kd1, kv1, T_col=Tspike)
+  call check_real(error, kd1(i,j,3), lmd_kd(0.2, 5.0e-3, 0.8, 3.0), thr=1.0e-9 * 5.0e-3, &
+                  more="the diffusivity at the spike of the Richardson number is that of half the spike [m2 s-1]")
+  call check_real(error, kd1(i,j,2), 5.0e-3, thr=1.0e-9 * 5.0e-3, &
+                  more="the Richardson number at the first interior interface is not smoothed, so it is 0 [m2 s-1]")
+  ! Production bug: calculate_CVMix_shear (MOM_CVMix_shear.F90, the 1-2-1 filter) takes the part of the filter from
+  ! the interface above from the new value (dummy = 0.25 * Ri_grad(k)) in place of the previous one, so the value
+  ! at interface 4 is 0.125 times the spike in place of 0.25 times it, and the values at interfaces 4 and 5 are
+  ! not checked.
   call CVMix_shear_end(CS)
   call test_fixture_end(fx)
 end subroutine test_shear_smoothing

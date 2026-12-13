@@ -23,6 +23,7 @@ use MOM_diag_mediator, only : register_diag_field
 use MOM_EOS, only : EOS_type, EOS_init
 use MOM_restart, only : MOM_restart_CS
 use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end
+use, intrinsic :: ieee_arithmetic, only : ieee_is_finite
 use MOM_testdrive_utils, only : check, check_real, check_real_array, to_string
 use MOM_tracer_types, only : tracer_type
 use MOM_variables, only : thermo_var_ptrs
@@ -656,7 +657,7 @@ subroutine test_no_forcing(error)
   type(column_state), target :: st ! The thermodynamic state
   type(KPP_CS), pointer :: CS => NULL() ! The KPP control structure
   type(calc_result) :: res ! The diffusivities
-  real, allocatable :: ustar(:,:), bf(:,:,:), BLD(:,:)
+  real, allocatable :: ustar(:,:), bf(:,:,:), BLD(:,:) ! ustar [m s-1], buoyancy flux [m2 s-3], depth [m]
   integer :: i, j
 
   call setup(fx, "kpp_noforce", [character(len=60) :: 'INTERP_TYPE = "linear"'], CS, st, 0.01)
@@ -680,7 +681,7 @@ subroutine test_bld_closed_form(error)
   type(test_fixture_type) :: fx ! The model setup
   type(column_state), target :: st ! The thermodynamic state
   type(KPP_CS), pointer :: CS => NULL() ! The KPP control structure
-  real, allocatable :: ustar(:,:), bf(:,:,:), BLD(:,:)
+  real, allocatable :: ustar(:,:), bf(:,:,:), BLD(:,:) ! ustar [m s-1], buoyancy flux [m2 s-3], depth [m]
   real :: us(3), gr, N, Cv, Vtc, A, bld_hand
   integer :: n_us
 
@@ -715,7 +716,7 @@ subroutine test_bld_monotonic(error)
   type(test_fixture_type) :: fx ! The model setup
   type(column_state), target :: st ! The thermodynamic state
   type(KPP_CS), pointer :: CS => NULL() ! The KPP control structure
-  real, allocatable :: ustar(:,:), bf(:,:,:), BLD(:,:)
+  real, allocatable :: ustar(:,:), bf(:,:,:), BLD(:,:) ! ustar [m s-1], buoyancy flux [m2 s-3], depth [m]
   real :: us(3), Bs(5), b_prev, b_now, bld_e
   integer :: n
 
@@ -755,7 +756,7 @@ subroutine test_bld_shear(error)
   type(test_fixture_type) :: fx ! The model setup
   type(column_state), target :: st ! The thermodynamic state
   type(KPP_CS), pointer :: CS => NULL() ! The KPP control structure
-  real, allocatable :: ustar(:,:), bf(:,:,:), BLD(:,:)
+  real, allocatable :: ustar(:,:), bf(:,:,:), BLD(:,:) ! ustar [m s-1], buoyancy flux [m2 s-3], depth [m]
   real :: uvel(nz), bld_0, bld_s
   integer :: k
 
@@ -793,7 +794,7 @@ subroutine test_bld_interp(error)
   type(test_fixture_type) :: fx ! The model setup
   type(column_state), target :: st ! The thermodynamic state
   type(KPP_CS), pointer :: CS => NULL() ! The KPP control structure
-  real, allocatable :: ustar(:,:), bf(:,:,:), BLD(:,:)
+  real, allocatable :: ustar(:,:), bf(:,:,:), BLD(:,:) ! ustar [m s-1], buoyancy flux [m2 s-3], depth [m]
   real :: b_lin, b_int
   character(len=10) :: types(3)
   integer :: n, kc
@@ -822,7 +823,7 @@ subroutine test_bld_limits(error)
   type(test_fixture_type) :: fx ! The model setup
   type(column_state), target :: st ! The thermodynamic state
   type(KPP_CS), pointer :: CS => NULL() ! The KPP control structure
-  real, allocatable :: ustar(:,:), bf(:,:,:), BLD(:,:)
+  real, allocatable :: ustar(:,:), bf(:,:,:), BLD(:,:) ! ustar [m s-1], buoyancy flux [m2 s-3], depth [m]
   real :: f, b_free, b_lim
 
   f = 0.0
@@ -876,7 +877,7 @@ subroutine test_bld_mixed(error)
   type(test_fixture_type) :: fx ! The model setup
   type(column_state), target :: st ! The thermodynamic state
   type(KPP_CS), pointer :: CS => NULL() ! The KPP control structure
-  real, allocatable :: ustar(:,:), bf(:,:,:), BLD(:,:)
+  real, allocatable :: ustar(:,:), bf(:,:,:), BLD(:,:) ! ustar [m s-1], buoyancy flux [m2 s-3], depth [m]
 
   call setup(fx, "kpp_mixed", [character(len=60) :: 'INTERP_TYPE = "linear"'], CS, st, 0.0)
   call uniform_forcing(fx, 0.02, 0.0, ustar, bf)
@@ -911,7 +912,7 @@ subroutine test_bld_fixed(error)
   type(test_fixture_type) :: fx ! The model setup
   type(column_state), target :: st ! The thermodynamic state
   type(KPP_CS), pointer :: CS => NULL() ! The KPP control structure
-  real, allocatable :: ustar(:,:), bf(:,:,:), BLD(:,:)
+  real, allocatable :: ustar(:,:), bf(:,:,:), BLD(:,:) ! ustar [m s-1], buoyancy flux [m2 s-3], depth [m]
 
   call setup(fx, "kpp_fixed", [character(len=60) :: 'FIXED_OBLDEPTH = True', 'FIXED_OBLDEPTH_VALUE = 23.5'], CS, st, &
       0.01)
@@ -937,7 +938,7 @@ subroutine test_profile(error)
   type(column_state), target :: st ! The thermodynamic state
   type(KPP_CS), pointer :: CS => NULL() ! The KPP control structure
   type(calc_result) :: res ! The diffusivities
-  real, allocatable :: ustar(:,:), bf(:,:,:), BLD(:,:)
+  real, allocatable :: ustar(:,:), bf(:,:,:), BLD(:,:) ! ustar [m s-1], buoyancy flux [m2 s-3], depth [m]
   real :: depths(3), K1(nz+1), us
   integer :: n, i, j
 
@@ -990,7 +991,7 @@ subroutine test_profile_buoyancy(error)
   type(column_state), target :: st ! The thermodynamic state
   type(KPP_CS), pointer :: CS => NULL() ! The KPP control structure
   type(calc_result) :: res ! The diffusivities
-  real, allocatable :: ustar(:,:), bf(:,:,:), BLD(:,:)
+  real, allocatable :: ustar(:,:), bf(:,:,:), BLD(:,:) ! ustar [m s-1], buoyancy flux [m2 s-3], depth [m]
   real :: Bs(5), K_t(nz+1), K_v(nz+1), nlt(nz+1), us
   integer :: n, i, j
 
@@ -1032,7 +1033,7 @@ subroutine test_profile_base(error)
   type(column_state), target :: st ! The thermodynamic state
   type(KPP_CS), pointer :: CS => NULL() ! The KPP control structure
   type(calc_result) :: res ! The diffusivities
-  real, allocatable :: ustar(:,:), bf(:,:,:), BLD(:,:)
+  real, allocatable :: ustar(:,:), bf(:,:,:), BLD(:,:) ! ustar [m s-1], buoyancy flux [m2 s-3], depth [m]
   integer :: i, j
 
   call setup(fx, "kpp_base", [character(len=60) :: 'FIXED_OBLDEPTH = True', 'FIXED_OBLDEPTH_VALUE = 30.0', &
@@ -1060,7 +1061,7 @@ subroutine test_nlt_shapes(error)
   type(column_state), target :: st ! The thermodynamic state
   type(KPP_CS), pointer :: CS => NULL() ! The KPP control structure
   type(calc_result) :: res ! The diffusivities
-  real, allocatable :: ustar(:,:), bf(:,:,:), BLD(:,:)
+  real, allocatable :: ustar(:,:), bf(:,:,:), BLD(:,:) ! ustar [m s-1], buoyancy flux [m2 s-3], depth [m]
   character(len=10) :: shapes(4)
   real :: expect(nz+1), sig, cs2
   integer :: n, k, i, j
@@ -1105,8 +1106,8 @@ subroutine test_nlt_parabolic(error)
   type(column_state), target :: st ! The thermodynamic state
   type(KPP_CS), pointer :: CS => NULL() ! The KPP control structure
   type(calc_result) :: res ! The diffusivities
-  real, allocatable :: ustar(:,:), bf(:,:,:), BLD(:,:)
-  real :: expect(nz+1)
+  real, allocatable :: ustar(:,:), bf(:,:,:), BLD(:,:) ! ustar [m s-1], buoyancy flux [m2 s-3], depth [m]
+  real :: expect(nz+1) ! The expected diffusivities at interfaces [m2 s-1]
   integer :: k, i, j
 
   call setup(fx, "kpp_nlt_parab", [character(len=60) :: 'FIXED_OBLDEPTH = True', 'FIXED_OBLDEPTH_VALUE = 29.8', &
@@ -1158,7 +1159,7 @@ subroutine test_sw_methods(error)
   type(column_state), target :: st ! The thermodynamic state
   type(KPP_CS), pointer :: CS => NULL() ! The KPP control structure
   type(calc_result) :: res ! The diffusivities
-  real, allocatable :: ustar(:,:), bf(:,:,:), BLD(:,:)
+  real, allocatable :: ustar(:,:), bf(:,:,:), BLD(:,:) ! ustar [m s-1], buoyancy flux [m2 s-3], depth [m]
   character(len=8) :: methods(3)
   real :: B_use(3), K_t(nz+1)
   integer :: n, i, j
@@ -1189,7 +1190,7 @@ subroutine test_matching(error)
   type(column_state), target :: st ! The thermodynamic state
   type(KPP_CS), pointer :: CS => NULL() ! The KPP control structure
   type(calc_result) :: res ! The diffusivities
-  real, allocatable :: ustar(:,:), bf(:,:,:), BLD(:,:)
+  real, allocatable :: ustar(:,:), bf(:,:,:), BLD(:,:) ! ustar [m s-1], buoyancy flux [m2 s-3], depth [m]
   real :: K0, G1, w, sig, K_e(nz+1)
   integer :: i, j, kw
 
@@ -1235,8 +1236,8 @@ subroutine test_modes(error)
   type(column_state), target :: st ! The thermodynamic state
   type(KPP_CS), pointer :: CS => NULL() ! The KPP control structure
   type(calc_result) :: res ! The diffusivities
-  real, allocatable :: ustar(:,:), bf(:,:,:), BLD(:,:)
-  real :: K0, K_e(nz+1), K_in(nz+1)
+  real, allocatable :: ustar(:,:), bf(:,:,:), BLD(:,:) ! ustar [m s-1], buoyancy flux [m2 s-3], depth [m]
+  real :: K0, K_e(nz+1), K_in(nz+1) ! The input and expected diffusivities [m2 s-1]
   integer :: i, j
   character(len=60) :: fixed(2)
 
@@ -1294,7 +1295,7 @@ subroutine test_nlt_tracer(error)
   type(calc_result) :: res ! The diffusivities
   type(tracer_type), pointer :: tr => NULL() ! A tracer with no diagnostics
   real, allocatable :: ustar(:,:), bf(:,:,:), BLD(:,:), h3(:,:,:), nlt(:,:,:), flux(:,:), scalar(:,:,:), s0(:,:,:)
-  real :: expect, tot, tend(nz)
+  real :: expect, tot, tend(nz) ! The expected and total tracer change and the tracer change in each layer [ppt]
   integer :: i, j, k, isd, ied, jsd, jed
 
   call setup(fx, "kpp_nlt_tracer", [character(len=60) :: 'FIXED_OBLDEPTH = True', 'FIXED_OBLDEPTH_VALUE = 29.8'], &
@@ -1468,8 +1469,8 @@ subroutine test_uniform_and_land(error)
   type(column_state), target :: st ! The thermodynamic state
   type(KPP_CS), pointer :: CS => NULL() ! The KPP control structure
   type(calc_result) :: res ! The diffusivities
-  real, allocatable :: ustar(:,:), bf(:,:,:), BLD(:,:)
-  real :: mask_save
+  real, allocatable :: ustar(:,:), bf(:,:,:), BLD(:,:) ! ustar [m s-1], buoyancy flux [m2 s-3], depth [m]
+  real :: mask_save ! The saved mask of a point that is made land [nondim]
   integer :: i, j, il, jl
 
   call setup(fx, "kpp_uniform", [character(len=60) :: 'INTERP_TYPE = "linear"'], CS, st, 0.01)
@@ -1509,8 +1510,10 @@ subroutine test_vanished_layer(error)
   type(column_state), target :: st ! The thermodynamic state
   type(KPP_CS), pointer :: CS => NULL() ! The KPP control structure
   type(calc_result) :: res ! The diffusivities
-  real, allocatable :: ustar(:,:), bf(:,:,:), BLD(:,:)
-  real :: hcol(nz)
+  real, allocatable :: ustar(:,:), bf(:,:,:), BLD(:,:) ! ustar [m s-1], buoyancy flux [m2 s-3], depth [m]
+  type(calc_result) :: res2 ! The diffusivities of the case with the work-around
+  real :: hcol(nz), hcol2(nz) ! The layer thicknesses of the column with a vanished layer, and of the column that the
+                             ! work-around is equivalent to [m]
   integer :: i, j, n
 
   hcol = [10.0, 10.0, 0.0, 10.0, 10.0]
@@ -1526,8 +1529,23 @@ subroutine test_vanished_layer(error)
     call check(error, all(res%Kv(i,j,:) >= 0.0) .and. all(res%Kv(i,j,:) < 1.0), &
                more="finite non-negative viscosity with a vanished layer, case "//to_string(n))
     call check(error, res%Kt(i,j,3) > 0.0, more="diffusivity inside the boundary layer with a vanished layer")
+    if (n == 2) res2 = res
     call KPP_end(CS) ; call test_fixture_end(fx)
   enddo
+
+  ! With a work-around of 0.5 m, the vanished layer is inflated to 0.5 m and the extra is taken from the layer below,
+  ! so the result is that of the column with the layers 10, 10, 0.5, 9.5 and 10 m, with no work-around.
+  hcol2 = [10.0, 10.0, 0.5, 9.5, 10.0]
+  call setup(fx, "kpp_vanish_ref", [character(len=60) :: 'FIXED_OBLDEPTH = True', &
+      'FIXED_OBLDEPTH_VALUE = 25.0'], CS, st, 0.01)
+  call uniform_forcing(fx, 0.05, -1.0e-5, ustar, bf)
+  call run_bld(fx, CS, st, ustar, bf, BLD)
+  call run_calc(fx, CS, st, ustar, bf, res, h_in=hcol2)
+  call check_real_array(error, res2%Kt(i,j,:), res%Kt(i,j,:), thr=1.0e-12 * maxval(abs(res%Kt(i,j,:))), &
+                        more="the work-around gives the heat diffusivity of the inflated column [m2 s-1]")
+  call check_real_array(error, res2%Kv(i,j,:), res%Kv(i,j,:), thr=1.0e-12 * maxval(abs(res%Kv(i,j,:))), &
+                        more="the work-around gives the viscosity of the inflated column [m2 s-1]")
+  call KPP_end(CS) ; call test_fixture_end(fx)
 end subroutine test_vanished_layer
 
 !> KPP_get_BLD returns the depth the module found, in the units of Z or in the units asked for, and KPP_end deallocates
@@ -1614,9 +1632,24 @@ subroutine test_diagnostics(error)
       more="posted viscosity, without the input [m2 s-1]", &
                   thr=1.0e-9 * res%Kv(i,j,2))
   do k=1,nz
-    call check(error, CS%BulkRi(i,j,k) == CS%BulkRi(i,j,k), more="the bulk Richardson number is finite")
-    call check(error, CS%Vt2(i,j,k) >= 0.0, more="unresolved shear is not negative")
-    call check(error, CS%Ws(i,j,k) >= 0.0, more="the scalar velocity scale is not negative")
+    call check(error, ieee_is_finite(CS%BulkRi(i,j,k)), more="the bulk Richardson number is finite, layer "// &
+               to_string(k))
+    call check(error, ieee_is_finite(CS%Vt2(i,j,k)) .and. (CS%Vt2(i,j,k) > 0.0), &
+               more="unresolved shear is finite and positive in the stratified column, layer "//to_string(k))
+    call check(error, ieee_is_finite(CS%Ws(i,j,k)) .and. (CS%Ws(i,j,k) > 0.0), &
+               more="the scalar velocity scale is finite and positive, layer "//to_string(k))
+  enddo
+  ! Inside the boundary layer (layers 1 to 4), the velocity scale of the scalar is that of a uniform friction velocity
+  ! and buoyancy flux, the unresolved shear Vt2 is proportional to the depth of the middle of the layer (1, 3, 5
+  ! and 7 times the value of the top layer, for layers of 10 m), and the density difference from the surface is also
+  ! proportional to depth, so the bulk Richardson number is uniform.
+  do k=2,4
+    call check_real(error, CS%Ws(i,j,k), CS%Ws(i,j,1), rel=.true., thr=1.0e-9, &
+                    more="the scalar velocity scale is uniform in the boundary layer, layer "//to_string(k))
+    call check_real(error, CS%Vt2(i,j,k), real(2*k-1) * CS%Vt2(i,j,1), rel=.true., thr=1.0e-9, &
+                    more="unresolved shear is proportional to depth in the boundary layer, layer "//to_string(k))
+    call check_real(error, CS%BulkRi(i,j,k), CS%BulkRi(i,j,1), rel=.true., thr=1.0e-9, &
+                    more="the bulk Richardson number is uniform in the boundary layer, layer "//to_string(k))
   enddo
 
   ! Tracer diagnostics are posted with the non-local transport

@@ -32,11 +32,11 @@ public :: collect_tests
 integer, parameter :: n_test_pts = 3 !< The number of (T, S, p) points used to test the equations of state [nondim]
 !> Potential or conservative temperatures of the test points, all inside the fit range of every
 !! equation of state [degC]
-real, parameter :: T_pts(n_test_pts) = (/ 3.0, 15.0, 25.0 /)
+real, parameter :: T_pts(n_test_pts) = (/ 3.0, 15.0, 25.0 /) ! [degC]
 !> Salinities or absolute salinities of the test points [ppt]
-real, parameter :: S_pts(n_test_pts) = (/ 35.0, 34.0, 36.0 /)
+real, parameter :: S_pts(n_test_pts) = (/ 35.0, 34.0, 36.0 /) ! [ppt]
 !> Pressures of the test points [Pa]
-real, parameter :: p_pts(n_test_pts) = (/ 2.0e7, 5.0e6, 4.0e7 /)
+real, parameter :: p_pts(n_test_pts) = (/ 2.0e7, 5.0e6, 4.0e7 /) ! [Pa]
 
 real, parameter :: rho_ref0 = 1000.0 !< The reference density used in anomaly calculations [kg m-3]
 real, parameter :: dT_fd = 0.1       !< The temperature spacing of finite difference stencils [degC]
@@ -49,14 +49,14 @@ real, parameter :: dp_fd = 1.0e6     !< The pressure spacing of finite differenc
 !! 0.25/35 (salinity) and 1e6/4e9 (pressure) it is at most ~1e-9 of the derivative being estimated
 !! (the largest observed values, for the salinity curvature, are ~1e-9), so this tolerance has a
 !! margin of about two orders of magnitude.
-real, parameter :: fd_trunc = 1.0e-7
+real, parameter :: fd_trunc = 1.0e-7 ! The relative truncation tolerance [nondim]
 !> The roundoff error of an evaluation of a density anomaly relative to rho_ref0 [kg m-3];
 !! 16 ulp of 1000 kg m-3, which allows for the evaluation of the polynomials and the
 !! cancellation against the reference density.
-real, parameter :: rho_round = 16.0 * epsilon(1.0) * rho_ref0
+real, parameter :: rho_round = 16.0 * epsilon(1.0) * rho_ref0 ! The density roundoff [kg m-3]
 !> The relative roundoff error of an evaluation of an analytic first derivative [nondim]; this is
 !! 1000 ulp, which allows for the cancellations in the many-term fits.
-real, parameter :: deriv_round = 1000.0 * epsilon(1.0)
+real, parameter :: deriv_round = 1000.0 * epsilon(1.0) ! The relative derivative roundoff [nondim]
 
 contains
 
@@ -182,7 +182,7 @@ end subroutine test_first_derivs_fd
 subroutine test_second_derivs_fd(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
   type(EOS_type) :: EOS ! The equation of state structure
-  real :: vT(4,-2:2), vS(4,-2:2), vP(4,-2:2) ! The density anomaly and its derivatives on stencils
+  real :: vT(4,-2:2), vS(4,-2:2), vP(4,-2:2) ! The density anomaly [kg m-3] and its derivatives on stencils
                       ! in T, S and p [various]
   real :: d_SS, d_ST, d_TT, d_SP, d_TP ! The second derivatives of density [various]
   real :: T, S, p ! The test point [degC], [ppt], [Pa]
@@ -355,48 +355,50 @@ subroutine test_interfaces(error)
     call calculate_density_second_derivs(T, S, p, d2D(1,:), d2D(2,:), d2D(3,:), d2D(4,:), d2D(5,:), EOS, dom=dom)
     call calculate_compress(T, S, p, crD, cdpD, EOS, dom=dom)
 
+    ! The scalar, array and domain interfaces evaluate the same expressions, so they agree to the default relative
+    ! tolerance of a few ulp, which allows a compiler to evaluate a vector loop in another order.
     do k=1,np
       call calculate_density(T(k), S(k), p(k), r1, EOS)
       call calculate_spec_vol(T(k), S(k), p(k), s1, EOS)
       call calculate_density_derivs(T(k), S(k), p(k), a1, b1, EOS)
       call calculate_compress(T(k), S(k), p(k), c1, d1, EOS)
       write(lab, '(a," scalar vs array, point ",i0)') trim(get_EOS_name(list_of_EOS(n))), k
-      call check_real(error, rho(k), r1, thr=0.0, more=trim(lab)//" density")
-      call check_real(error, spv(k), s1, thr=0.0, more=trim(lab)//" spec_vol")
-      call check_real(error, drdT(k), a1, thr=0.0, more=trim(lab)//" drho_dT")
-      call check_real(error, drdS(k), b1, thr=0.0, more=trim(lab)//" drho_dS")
-      call check_real(error, cr(k), c1, thr=0.0, more=trim(lab)//" compress rho")
-      call check_real(error, cdp(k), d1, thr=0.0, more=trim(lab)//" compress drho_dp")
+      call check_real(error, rho(k), r1, more=trim(lab)//" density")
+      call check_real(error, spv(k), s1, more=trim(lab)//" spec_vol")
+      call check_real(error, drdT(k), a1, more=trim(lab)//" drho_dT")
+      call check_real(error, drdS(k), b1, more=trim(lab)//" drho_dS")
+      call check_real(error, cr(k), c1, more=trim(lab)//" compress rho")
+      call check_real(error, cdp(k), d1, more=trim(lab)//" compress drho_dp")
       call calculate_density_second_derivs(T(k), S(k), p(k), a1, b1, c1, e1, f1, EOS)
-      call check_real(error, d2(1,k), a1, thr=0.0, more=trim(lab)//" drho_dS_dS")
-      call check_real(error, d2(2,k), b1, thr=0.0, more=trim(lab)//" drho_dS_dT")
-      call check_real(error, d2(3,k), c1, thr=0.0, more=trim(lab)//" drho_dT_dT")
-      call check_real(error, d2(4,k), e1, thr=0.0, more=trim(lab)//" drho_dS_dP")
-      call check_real(error, d2(5,k), f1, thr=0.0, more=trim(lab)//" drho_dT_dP")
+      call check_real(error, d2(1,k), a1, more=trim(lab)//" drho_dS_dS")
+      call check_real(error, d2(2,k), b1, more=trim(lab)//" drho_dS_dT")
+      call check_real(error, d2(3,k), c1, more=trim(lab)//" drho_dT_dT")
+      call check_real(error, d2(4,k), e1, more=trim(lab)//" drho_dS_dP")
+      call check_real(error, d2(5,k), f1, more=trim(lab)//" drho_dT_dP")
       ! The elemental density function must also match
-      call check_real(error, calculate_density_elem(EOS, T(k), S(k), p(k)), r1, thr=0.0, &
+      call check_real(error, calculate_density_elem(EOS, T(k), S(k), p(k)), r1, &
                       more=trim(lab)//" elemental density")
 
       ! With dom, points inside the range are identical to the full-array values and points outside
       ! the range are untouched.
       write(lab, '(a," dom=[2,4] vs full array, point ",i0)') trim(get_EOS_name(list_of_EOS(n))), k
       if ((k >= dom(1)) .and. (k <= dom(2))) then
-        call check_real(error, rhoD(k), rho(k), thr=0.0, more=trim(lab)//" density")
-        call check_real(error, spvD(k), spv(k), thr=0.0, more=trim(lab)//" spec_vol")
-        call check_real(error, drdTD(k), drdT(k), thr=0.0, more=trim(lab)//" drho_dT")
-        call check_real(error, drdSD(k), drdS(k), thr=0.0, more=trim(lab)//" drho_dS")
-        call check_real(error, dsTD(k), dsT(k), thr=0.0, more=trim(lab)//" dSV_dT")
-        call check_real(error, dsSD(k), dsS(k), thr=0.0, more=trim(lab)//" dSV_dS")
-        call check_real(error, crD(k), cr(k), thr=0.0, more=trim(lab)//" compress rho")
-        call check_real(error, cdpD(k), cdp(k), thr=0.0, more=trim(lab)//" compress drho_dp")
-        call check_real(error, d2D(1,k), d2(1,k), thr=0.0, more=trim(lab)//" drho_dS_dS")
-        call check_real(error, d2D(5,k), d2(5,k), thr=0.0, more=trim(lab)//" drho_dT_dP")
+        call check_real(error, rhoD(k), rho(k), more=trim(lab)//" density")
+        call check_real(error, spvD(k), spv(k), more=trim(lab)//" spec_vol")
+        call check_real(error, drdTD(k), drdT(k), more=trim(lab)//" drho_dT")
+        call check_real(error, drdSD(k), drdS(k), more=trim(lab)//" drho_dS")
+        call check_real(error, dsTD(k), dsT(k), more=trim(lab)//" dSV_dT")
+        call check_real(error, dsSD(k), dsS(k), more=trim(lab)//" dSV_dS")
+        call check_real(error, crD(k), cr(k), more=trim(lab)//" compress rho")
+        call check_real(error, cdpD(k), cdp(k), more=trim(lab)//" compress drho_dp")
+        call check_real(error, d2D(1,k), d2(1,k), more=trim(lab)//" drho_dS_dS")
+        call check_real(error, d2D(5,k), d2(5,k), more=trim(lab)//" drho_dT_dP")
       else
-        call check_real(error, rhoD(k), sentinel, thr=0.0, more=trim(lab)//" density untouched")
-        call check_real(error, spvD(k), sentinel, thr=0.0, more=trim(lab)//" spec_vol untouched")
-        call check_real(error, drdTD(k), sentinel, thr=0.0, more=trim(lab)//" drho_dT untouched")
-        call check_real(error, cdpD(k), sentinel, thr=0.0, more=trim(lab)//" compress drho_dp untouched")
-        call check_real(error, d2D(3,k), sentinel, thr=0.0, more=trim(lab)//" drho_dT_dT untouched")
+        call check_real(error, rhoD(k), sentinel, more=trim(lab)//" density untouched")
+        call check_real(error, spvD(k), sentinel, more=trim(lab)//" spec_vol untouched")
+        call check_real(error, drdTD(k), sentinel, more=trim(lab)//" drho_dT untouched")
+        call check_real(error, cdpD(k), sentinel, more=trim(lab)//" compress drho_dp untouched")
+        call check_real(error, d2D(3,k), sentinel, more=trim(lab)//" drho_dT_dT untouched")
       endif
     enddo
   enddo

@@ -9,7 +9,7 @@ use MOM_ANN, only : ANN_CS, ANN_allocate, ANN_apply, ANN_apply_vector_orig
 use MOM_ANN, only : ANN_apply_vector_oi, ANN_apply_array_sio, ANN_end, ANN_random
 use MOM_ANN, only : set_layer, set_input_normalization, set_output_normalization
 use testdrive, only : error_type, new_unittest, unittest_type
-use MOM_testdrive_utils, only : check
+use MOM_testdrive_utils, only : check, to_string
 
 implicit none ; private
 
@@ -41,7 +41,7 @@ subroutine test_scalar_identity(error)
   call set_layer(ann, 1, reshape([1.], [1, 1]), [0.], .false.)
   call ANN_apply([1.], result, ann)
   call ANN_end(ann)
-  call check(error, result(1) == 1., "Scalar identity")
+  call check(error, result(1) == 1., more="Scalar identity")
 end subroutine test_scalar_identity
 
 !> Check a network that sums its inputs.
@@ -54,7 +54,7 @@ subroutine test_summation(error)
   call set_layer(ann, 1, reshape([1., 1., 1., 1.], [1, 4]), [0.], .false.)
   call ANN_apply([-1., 0., 1., 2.], result, ann)
   call ANN_end(ann)
-  call check(error, result(1) == 2., "Summation")
+  call check(error, result(1) == 2., more="Summation")
 end subroutine test_summation
 
 !> Check a vector identity network.
@@ -67,7 +67,7 @@ subroutine test_vector_identity(error)
   call set_layer(ann, 1, reshape([1., 0., 0., 0., 1., 0., 0., 0., 1.], [3, 3]), [0., 0., 0.], .false.)
   call ANN_apply([-1., 0., 1.], result, ann)
   call ANN_end(ann)
-  call check(error, all(result(:) == [-1., 0., 1.]), "Vector identity")
+  call check(error, all(result(:) == [-1., 0., 1.]), more="Vector identity")
 end subroutine test_vector_identity
 
 !> Check the rectifier activation.
@@ -80,7 +80,7 @@ subroutine test_rectifier(error)
   call set_layer(ann, 1, reshape([1., 0., 0., 0., 1., 0., 0., 0., 1.], [3, 3]), [0., 0., 0.], .true.)
   call ANN_apply([-1., 0., 1.], result, ann)
   call ANN_end(ann)
-  call check(error, all(result(:) == [0., 0., 1.]), "Rectifier")
+  call check(error, all(result(:) == [0., 0., 1.]), more="Rectifier")
 end subroutine test_rectifier
 
 !> Set the rectifying hidden layer and its summation layer.
@@ -113,9 +113,9 @@ subroutine test_hidden_layer(error)
   normalized = result(1)
   call ANN_end(ann)
 
-  call check(error, without_bias == 3., "Rectifier and summation")
-  call check(error, with_bias == 6., "Rectifier, summation and bias")
-  call check(error, normalized == 2., "Rectifier, summation, bias and normalization")
+  call check(error, without_bias == 3., more="Rectifier and summation")
+  call check(error, with_bias == 6., more="Rectifier, summation and bias")
+  call check(error, normalized == 2., more="Rectifier, summation, bias and normalization")
 end subroutine test_hidden_layer
 
 !> Check four-layer inference using the vector and array implementations.
@@ -134,9 +134,9 @@ subroutine test_four_layers(error)
   call ANN_apply_array_sio(2, reshape([0., 1., 2., 3., 4., 5., 6., 7.], [2, 4]), array_result, ann)
   call ANN_end(ann)
 
-  call check(error, original(1) == 2., "Original vector inference")
-  call check(error, optimized(1) == 2., "Optimized vector inference")
-  call check(error, all(array_result(:,1) == [2., 5.]), "Array inference")
+  call check(error, original(1) == 2., more="Original vector inference")
+  call check(error, optimized(1) == 2., more="Optimized vector inference")
+  call check(error, all(array_result(:,1) == [2., 5.]), more="Array inference")
 end subroutine test_four_layers
 
 !> Compare inference implementations for seeded random networks and inputs.
@@ -148,8 +148,11 @@ subroutine test_random_inference(error)
   integer :: seed_size, widths(max_layers), num_layers, iter, i
   real :: draws(max_layers+1) ! Random network dimensions [nondim]
   real, allocatable :: input(:), original(:), optimized(:), inputs(:,:), outputs(:,:) ! Inputs and outputs [A]
-  logical :: equal_results ! Whether all implementations agree
-  character(len=100) :: message ! Failure context
+  real :: dev ! The largest relative difference between implementations for one network [nondim]
+  real :: max_dev ! The largest difference between implementations, relative to the larger of 1 and the output [nondim]
+  real, parameter :: tol = 1.0e-12 ! The tolerance for the difference between implementations, which sum up to 8
+                                   ! terms in each of up to 9 layers in a different order [nondim]
+  integer :: n_bad, first_bad ! The number of networks with a difference above the tolerance and the first of them
 
   call random_seed(size=seed_size)
   allocate(saved_seed(seed_size), seed(seed_size))
@@ -159,8 +162,7 @@ subroutine test_random_inference(error)
   enddo
   call random_seed(put=seed)
 
-  equal_results = .true.
-  message = ""
+  n_bad = 0 ; first_bad = 0 ; max_dev = 0.0
   do iter = 1, num_samples
     call random_number(draws)
     num_layers = 2 + floor(draws(max_layers+1) * (max_layers - 1))
@@ -176,19 +178,21 @@ subroutine test_random_inference(error)
     call ANN_apply_vector_orig(input, original, ann)
     call ANN_apply_vector_oi(input, optimized, ann)
     call ANN_apply_array_sio(num_points, inputs, outputs, ann)
-    equal_results = all(optimized(:) == original(:))
+    dev = maxval(abs(optimized(:) - original(:)) / max(1.0, abs(original(:))))
     do i = 1, num_points
-      equal_results = equal_results .and. all(outputs(i,:) == original(:))
+      dev = max(dev, maxval(abs(outputs(i,:) - original(:)) / max(1.0, abs(original(:)))))
     enddo
+    max_dev = max(max_dev, dev)
+    if (.not.(dev <= tol)) then ! This is also true for a NaN
+      n_bad = n_bad + 1
+      if (first_bad == 0) first_bad = iter
+    endif
     call ANN_end(ann)
     deallocate(input, original, optimized, inputs, outputs)
-    if (.not. equal_results) then
-      write(message, '("Inference variants differ for random network ",i0)') iter
-      exit
-    endif
   enddo
   call random_seed(put=saved_seed)
-  call check(error, equal_results, trim(message))
+  call check(error, n_bad, 0, more="networks whose inference variants differ, the first being network "// &
+             to_string(first_bad)//" and the largest relative difference "//to_string(max_dev))
 end subroutine test_random_inference
 
 end module MOM_ANN_tests

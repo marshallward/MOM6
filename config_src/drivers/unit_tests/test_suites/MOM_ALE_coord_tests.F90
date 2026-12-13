@@ -56,9 +56,10 @@ end subroutine collect_tests
 !> Check that the zlike control structure can be initialized and deallocated.
 subroutine test_zlike_lifecycle(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(zlike_CS), pointer :: CS => null() ! The z-like coordinate control structure
+  type(zlike_CS), pointer :: CS ! The z-like coordinate control structure
   real :: zi(3) ! Interface positions [m]
 
+  nullify(CS)
   call init_coord_zlike(CS, 2, [10., 20.])
   call check(error, associated(CS), .true., more="associated after init")
   call set_zlike_params(CS, min_thickness=0.5)
@@ -72,9 +73,10 @@ end subroutine test_zlike_lifecycle
 !> With a flat free surface (eta=0) a z* column reproduces the target resolution exactly.
 subroutine test_zstar_flat(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(zlike_CS), pointer :: CS => null() ! The z-like coordinate control structure
+  type(zlike_CS), pointer :: CS ! The z-like coordinate control structure
   real :: zi(5) ! Interface positions [m]
 
+  nullify(CS)
   call init_coord_zlike(CS, 4, [10., 20., 30., 40.])
   call set_zlike_params(CS, min_thickness=0.1)
   ! The depth equals the total thickness, so eta=0 and the stretching is exactly 1.
@@ -87,10 +89,11 @@ end subroutine test_zstar_flat
 !> A column with the surface raised by eta is stretched by (H+eta)/H.
 subroutine test_zstar_stretch_up(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(zlike_CS), pointer :: CS => null() ! The z-like coordinate control structure
+  type(zlike_CS), pointer :: CS ! The z-like coordinate control structure
   real :: zi(5) ! Interface positions [m]
   real :: s     ! The stretching factor [nondim]
 
+  nullify(CS)
   call init_coord_zlike(CS, 4, [10., 20., 30., 40.])
   call set_zlike_params(CS, min_thickness=0.1)
   s = 110. / 100.
@@ -107,10 +110,11 @@ end subroutine test_zstar_stretch_up
 !> A column with the surface lowered by eta is compressed by (H+eta)/H.
 subroutine test_zstar_stretch_down(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(zlike_CS), pointer :: CS => null() ! The z-like coordinate control structure
+  type(zlike_CS), pointer :: CS ! The z-like coordinate control structure
   real :: zi(5) ! Interface positions [m]
   real :: s     ! The stretching factor [nondim]
 
+  nullify(CS)
   call init_coord_zlike(CS, 4, [10., 20., 30., 40.])
   call set_zlike_params(CS, min_thickness=0.1)
   s = 80. / 100.
@@ -123,12 +127,13 @@ end subroutine test_zstar_stretch_down
 !> The interfaces span exactly [-depth, eta] and are monotonic for a range of free surface heights.
 subroutine test_zstar_conserved(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(zlike_CS), pointer :: CS => null() ! The z-like coordinate control structure
+  type(zlike_CS), pointer :: CS ! The z-like coordinate control structure
   real :: zi(6)     ! Interface positions [m]
   real :: eta(4)    ! Free surface heights [m]
   real :: h_min     ! The smallest layer thickness [m]
   integer :: n, k
 
+  nullify(CS)
   call init_coord_zlike(CS, 5, [5., 10., 15., 20., 25.])
   call set_zlike_params(CS, min_thickness=0.01)
   eta = [-30., -1., 0., 40.]
@@ -147,9 +152,10 @@ end subroutine test_zstar_conserved
 !! the minimum thickness and the layers above are not disturbed.
 subroutine test_zstar_shallow(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(zlike_CS), pointer :: CS => null() ! The z-like coordinate control structure
+  type(zlike_CS), pointer :: CS ! The z-like coordinate control structure
   real :: zi(5) ! Interface positions [m]
 
+  nullify(CS)
   call init_coord_zlike(CS, 4, [10., 20., 30., 40.])
   call set_zlike_params(CS, min_thickness=0.5)
   ! The notional bottom of layer 4 is at -100 but the sea floor is at -50, so layer 4 is squeezed to
@@ -162,9 +168,10 @@ end subroutine test_zstar_shallow
 !> The minimum thickness is limited to the mean layer thickness, so that all layers can fit.
 subroutine test_zstar_min_cap(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(zlike_CS), pointer :: CS => null() ! The z-like coordinate control structure
+  type(zlike_CS), pointer :: CS ! The z-like coordinate control structure
   real :: zi(5) ! Interface positions [m]
 
+  nullify(CS)
   call init_coord_zlike(CS, 4, [10., 20., 30., 40.])
   call set_zlike_params(CS, min_thickness=100.)
   ! With a 40 m column the effective minimum thickness is 40/4 = 10 m, giving uniform layers.
@@ -177,9 +184,10 @@ end subroutine test_zstar_min_cap
 !! the position of the top interface.
 subroutine test_zstar_zscale_eta(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(zlike_CS), pointer :: CS => null() ! The z-like coordinate control structure
+  type(zlike_CS), pointer :: CS ! The z-like coordinate control structure
   real :: zi(3) ! Interface positions [m]
 
+  nullify(CS)
   call init_coord_zlike(CS, 2, [5., 5.])
   call set_zlike_params(CS, min_thickness=0.1)
   ! The resolution is scaled by 2, giving 10 m layers in a 20 m column.
@@ -194,11 +202,12 @@ end subroutine test_zstar_zscale_eta
 !> With a rigid top at z=0 the new z* definition gives the same column as the default.
 subroutine test_zstar_rigid_zero(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(zlike_CS), pointer :: CS => null() ! The z-like coordinate control structure
+  type(zlike_CS), pointer :: CS ! The z-like coordinate control structure
   real :: zi(5), zi_rigid(5) ! Interface positions [m]
   real :: eta(3) ! Free surface heights [m]
   integer :: n
 
+  nullify(CS)
   call init_coord_zlike(CS, 4, [10., 20., 30., 40.])
   call set_zlike_params(CS, min_thickness=0.1)
   ! A positive eta would be clamped to the rigid top at z=0, so only non-positive values are used.
@@ -216,9 +225,10 @@ end subroutine test_zstar_rigid_zero
 !! the minimum thickness and the notional z* levels are measured from the rigid top.
 subroutine test_zstar_rigid_below(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(zlike_CS), pointer :: CS => null() ! The z-like coordinate control structure
+  type(zlike_CS), pointer :: CS ! The z-like coordinate control structure
   real :: zi(5) ! Interface positions [m]
 
+  nullify(CS)
   call init_coord_zlike(CS, 4, [10., 10., 10., 10.])
   call set_zlike_params(CS, min_thickness=0.1)
   ! The rigid top is at -10 m and the total thickness is 90 m in 100 m of water, so eta=-10 and the

@@ -885,6 +885,7 @@ subroutine test_remap_scalar(error)
   real, allocatable :: h_src(:,:,:), s_src(:,:,:), h_dst(:,:,:), s_dst(:,:,:), s_old(:,:,:) ! Fields
   real, allocatable :: h5(:,:,:), s5(:,:,:), s_dst5(:,:,:) ! Fields on a five-layer source grid
   real :: zc_src(3), zi_src(4), zc_dst(5), zi_dst(6), zc5(5), zi5(6) ! Depths [m]
+  real :: mask_save ! The saved mask of a point that is made land [nondim]
   character(len=12) :: schemes(2) ! The remapping schemes
   integer :: n, i, j, k ! Scheme and grid indices
 
@@ -916,11 +917,12 @@ subroutine test_remap_scalar(error)
                         more=trim(schemes(n))//": the integral is conserved", thr=1.0e-11, rel=.true.)
       enddo ; enddo
       ! A land point inside the domain is set to zero, and the others are not affected
+      mask_save = G%mask2dT(G%isc+1,G%jsc)
       G%mask2dT(G%isc+1,G%jsc) = 0.0
       s_old = s_dst
       s_dst(:,:,:) = 7.0
       call ALE_remap_scalar(remapCS, G, GV, 3, h_src, s_src, h_dst, s_dst)
-      G%mask2dT(G%isc+1,G%jsc) = 1.0
+      G%mask2dT(G%isc+1,G%jsc) = mask_save
       call check_real_array(error, s_dst(G%isc+1,G%jsc,:), [0., 0., 0., 0., 0.], thr=0.0, &
                             more=trim(schemes(n))//": a land point is set to zero")
       call check_real_array(error, s_dst(G%isc,G%jsc,:), s_old(G%isc,G%jsc,:), thr=0.0, &

@@ -59,7 +59,7 @@ subroutine test_sum_accuracy(error)
     tol = (2.0 * abs_sum) * epsilon(abs_sum)
     write(message,'(i0," x ",i0," symmetric vs naive sum, sum=",es13.5," diff=",es13.5)') &
         n, m, actual, naive - actual
-    call check(error, abs(actual - naive) <= tol, trim(message))
+    call check(error, abs(actual - naive) <= tol, more=trim(message))
   enddo ; enddo
 end subroutine test_sum_accuracy
 
@@ -112,7 +112,7 @@ subroutine check_rotation(error, turns)
     end select
     write(message,'(i0," x ",i0," with ",i0," degree rotation, sum=",es13.5," diff=",es13.5)') &
         n, m, 90*turns, actual, rotated_sum - actual
-    call check(error, actual == rotated_sum, trim(message))
+    call check(error, actual == rotated_sum, more=trim(message))
   enddo ; enddo
 end subroutine check_rotation
 

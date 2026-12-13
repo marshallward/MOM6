@@ -154,7 +154,7 @@ subroutine test_linear_exact(error)
   real :: Ts           ! The scalar freezing point [degC]
   ! The coefficients are exactly representable in decimal to a few ulp, so the sum of the three terms
   ! (each of magnitude up to ~10 degC) is exact to a few ulp of 10 degC.
-  real, parameter :: tol = 8.0 * 10.0 * epsilon(1.0)
+  real, parameter :: tol = 8.0 * 10.0 * epsilon(1.0) ! The tolerance [degC]
   integer :: n
 
   call fill_grid(S, p)
@@ -179,7 +179,7 @@ subroutine test_linear_increments(error)
 
   real :: T0, T1 ! Freezing points [degC]
   ! The differences of values of magnitude up to ~5 degC are exact to a few ulp of 5 degC.
-  real, parameter :: tol = 8.0 * 5.0 * epsilon(1.0)
+  real, parameter :: tol = 8.0 * 5.0 * epsilon(1.0) ! The tolerance [degC]
   integer :: i
 
   do i=1,nS-1
@@ -208,8 +208,8 @@ subroutine test_millero_published(error)
   ! The published values are given to 1e-6 degC (the UNESCO value) and to 1e-3 degC (-1.922), and the
   ! UNESCO value was computed from the same coefficients, so the first has an uncertainty of 1e-5
   ! (it is ~5e-6 different from the sum of the terms evaluated here) and the second a rounding of 5e-4.
-  real, parameter :: tol_unesco = 1.0e-5
-  real, parameter :: tol_round3 = 5.0e-4
+  real, parameter :: tol_unesco = 1.0e-5 ! The tolerance for the UNESCO check value [degC]
+  real, parameter :: tol_round3 = 5.0e-4 ! The tolerance for the 3 digit check value [degC]
 
   call calculate_TFreeze_Millero(40.0, 5.0e6, T)
   call check_real(error, T, -2.588567 + (7.53e-8 - 7.75e-8)*5.0e6, thr=tol_unesco, &
@@ -230,7 +230,7 @@ subroutine test_millero_terms(error)
   real :: expected ! The expected freezing point [degC]
   ! The terms have magnitude up to ~10 degC, and the two evaluations differ in order of operations, so the
   ! difference is bounded by a few tens of ulp of 10 degC.
-  real, parameter :: tol = 64.0 * 10.0 * epsilon(1.0)
+  real, parameter :: tol = 64.0 * 10.0 * epsilon(1.0) ! The tolerance [degC]
   integer :: n
 
   call fill_grid(S, p)
@@ -266,7 +266,7 @@ subroutine test_millero_potential_vs_gsw(error)
   ! temperature differs from the in-situ temperature by ~0.07 degC at 500 dbar, so agreement within
   ! 3 mK confirms the potential temperature coefficient, whereas the in-situ coefficient 7.53e-8 would
   ! be 1.1 mK different and the omission of the correction altogether ~70 mK different.
-  real, parameter :: tol = 3.0e-3
+  real, parameter :: tol = 3.0e-3 ! The tolerance [degC]
 
   SA = gsw_sr_from_sp(35.0)
   t_fr = gsw_t_freezing_exact(SA, 500.0, 0.0)
@@ -284,11 +284,11 @@ subroutine test_teos10_vs_gsw(error)
   real :: Ts ! The scalar freezing point [degC]
   real :: t_fr ! The in-situ freezing temperature [degC]
   ! The routine and the direct GSW call evaluate the same function of the same arguments.
-  real, parameter :: tol_same = 1.0e-13
+  real, parameter :: tol_same = 1.0e-13 ! The tolerance for the same function [degC]
   ! The exact GSW freezing point is the solution of an iterative (Newton-Raphson) problem that is converged
   ! to ~1e-12 K, and the conversion of the in-situ freezing temperature to conservative temperature adds
   ! a similar error.
-  real, parameter :: tol_iter = 1.0e-9
+  real, parameter :: tol_iter = 1.0e-9 ! The tolerance for the iterative solution [degC]
   integer :: n
 
   call fill_grid(S, p)
@@ -332,7 +332,7 @@ subroutine test_poly_vs_gsw_poly(error)
   real :: T(nG) ! The freezing point [degC]
   ! The polynomials have the same coefficients (to within the rounding of the rescaled constants) but
   ! different groupings, with terms of magnitude up to ~10 degC, so they agree to a few hundred ulp.
-  real, parameter :: tol = 500.0 * 10.0 * epsilon(1.0)
+  real, parameter :: tol = 500.0 * 10.0 * epsilon(1.0) ! The tolerance [degC]
   integer :: n
 
   call fill_grid(S, p)
@@ -357,7 +357,7 @@ subroutine test_poly_fit_accuracy(error)
   real :: Tpoly(nG), Texact(nG) ! The freezing points of the two forms [degC]
   real :: diff ! The polynomial minus the exact freezing point [degC]
   ! The documented range of the fit error [degC] and a margin for the roundoff of both evaluations.
-  real, parameter :: err_lo = -5.0e-4, err_hi = 6.0e-4, margin = 1.0e-9
+  real, parameter :: err_lo = -5.0e-4, err_hi = 6.0e-4, margin = 1.0e-9 ! [degC]
   real, parameter :: err_deep = 1.0e-3 ! The bound on the magnitude of the fit error at 10000 dbar [degC]
   integer :: n
 
