@@ -24,6 +24,7 @@ use MOM_open_boundary, only : rotate_OBC_config, initialize_segment_data, rotate
 use MOM_open_boundary, only : open_boundary_setup_vert
 use MOM_hor_index, only : hor_index_type, rotate_hor_index
 use MOM_restart, only : set_initialized, restart_init
+use MOM_boundary_update, only : update_OBC_CS, call_OBC_register, update_OBC_data, OBC_register_end
 use MOM_open_boundary, only : set_obgc_segments_props, register_obgc_segments, fill_obgc_segments
 use MOM_open_boundary, only : register_temp_salt_segments, open_boundary_register_restarts, OBC_segment_type
 use MOM_tracer_registry, only : tracer_registry_init, register_tracer, tracer_registry_end
@@ -117,6 +118,7 @@ subroutine collect_tests(testsuite)
                  test_remap_neglect), &
     new_unittest("segment data from a file is interpolated in time and remapped", test_file_data), &
     new_unittest("segment data from a file on the supergrid of the brushcutter mode", test_brushcutter_data), &
+    new_unittest("the boundary update reads the data of files and updates the tracers", test_update_file_data), &
     new_unittest("tracers from outside the model are registered and filled on the segments", test_obgc_segments) ]
 end subroutine collect_tests
 
@@ -1613,5 +1615,46 @@ subroutine end_obc_state_obgc(fx, st, dye)
   deallocate(st%T, st%S, st%h, dye)
   call end_case(fx, st%cs)
 end subroutine end_obc_state_obgc
+
+!> The boundary update (update_OBC_data) of a case with data from files, with the old path for the tracers
+!! (OBC_TRACER_DZ_BUG) and the checksums of the debugging, reads the data at the time of the model and updates both
+!! the velocities and the tracers.  Half way (5 days) between the two records the values of the file are the first
+!! record plus 0.25.  The normal velocity and the temperature of the western segment, on source columns of 400 and
+!! 600 m, are the averages over the layers of 200 m as in test_file_data.
+subroutine test_update_file_data(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type), target :: fx
+  type(obc_state), target :: st
+  type(ocean_OBC_type), pointer :: OBC ! The open boundaries
+  type(update_OBC_CS), pointer :: ucs => NULL() ! The control structure of the boundary update
+  character(len=140) :: params(15)
+  real :: dz_dst(5), vals(2) ! The new thicknesses [m] and source values [various]
+  real, parameter :: dzA(2) = [400.0, 600.0] ! The thicknesses of the source column [m]
+  integer :: m, kz, io, jo
+
+  call set_calendar_type(GREGORIAN)
+  call write_obc_file("obc_data.nc")
+  dz_dst(:) = 200.0
+  params(1:11) = file_segments
+  params(12:15) = [character(len=140) :: 'OBC_TRACER_DZ_BUG = True', 'OBC_VALUE_UPDATE_BUG = False', &
+                                         'DEBUG_OBCS = True', 'NK_OBC_DEBUG = 2']
+  call setup_obc_state(fx, st, "obc_update_data", params)
+  OBC => st%cs%OBC
+  io = fx%G%isc - 1 ; jo = fx%G%jsc - 1
+  call call_OBC_register(fx%G, fx%GV, fx%US, fx%PF, ucs, OBC, st%Reg)
+  call update_OBC_data(OBC, fx%G, fx%GV, fx%US, st%tv, st%h, ucs, set_time(5*86400))
+  do m=1,6
+    vals = [(file_value(1.0, m, kz, 0) + 0.25, kz=1,2)]
+    call check_real_array(error, OBC%segment(1)%normal_vel(io,m+jo,:)*fx%US%L_T_to_m_s, &
+                          overlap_average(dzA, vals, dz_dst), thr=1.0e-12, &
+                          more="normal velocity from the file by the boundary update")
+    vals = [(file_value(10.0, m, kz, 0) + 0.25, kz=1,2)]
+    call check_real_array(error, OBC%segment(1)%tr_Reg%Tr(1)%t(io,m+jo,:)*fx%US%C_to_degC, &
+                          overlap_average(dzA, vals, dz_dst), thr=1.0e-12, &
+                          more="temperature from the file by the boundary update")
+  enddo
+  call OBC_register_end(ucs)
+  call end_obc_state(fx, st)
+end subroutine test_update_file_data
 
 end module MOM_open_boundary_more_tests

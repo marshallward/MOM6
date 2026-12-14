@@ -14,6 +14,7 @@
 module MOM_user_OBC_tests
 
 use MOM_open_boundary, only : ocean_OBC_type
+use MOM_boundary_update, only : update_OBC_CS, call_OBC_register, update_OBC_data, OBC_register_end
 use MOM_open_boundary_tests, only : obc_state, setup_obc_state, end_obc_state, obc_case, begin_case, end_case
 use MOM_test_fixture, only : test_fixture_type
 use MOM_time_manager, only : time_type, set_time
@@ -55,6 +56,7 @@ subroutine collect_tests(tests)
     new_unittest("supercritical inflow has the configured velocity", test_supercritical), &
     new_unittest("dyed channel flow oscillates around the mean flow and the dye marks a segment", test_dyed_channel), &
     new_unittest("dyed boundaries mark one segment with each tracer", test_dyed_obcs), &
+    new_unittest("the boundary update calls the user configurations that are switched on", test_update_OBC_data), &
     new_unittest("DOME inflow transport is the documented one and the dense dyed layers enter", test_DOME) ]
 end subroutine collect_tests
 
@@ -703,5 +705,84 @@ subroutine test_DOME(error)
   deallocate(tr)
   call end_case(fx, cs)
 end subroutine test_DOME
+
+!> The user configurations of the open boundaries that are switched on by their USE_..._OBC parameters are
+!! registered by call_OBC_register and called by update_OBC_data, with the values that the configurations give
+!! when they are called directly: the Kelvin wave at a quarter of its period (40 000 s) has zero SSH and the
+!! normal velocity A exp(-f y / c) c / H at the western boundary, with y = 250 km, the shelf wave at time 0 has the
+!! velocity of the western boundary of test_shelfwave, the tidal bay at a quarter of its period of 12 h has the SSH
+!! 0.1 m and the velocity -Q / area at the eastern boundary, and the dyed channel at time 0 has the flow of 2.5 m s-1.
+!! A second registration with the control structure that is set up changes nothing.
+subroutine test_update_OBC_data(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type), target :: fx
+  type(obc_state), target :: st
+  type(ocean_OBC_type), pointer :: OBC
+  type(update_OBC_CS), pointer :: ucs => NULL(), ucs2 => NULL() ! The control structure of the boundary update
+  real :: c, f, y, alpha, kk, ll, omega ! The wave speed [m s-1], Coriolis parameter [s-1], distance from the
+                                        ! coast [m] or [km] and the shelf wave wavenumbers [km-1] and frequency [s-1]
+  integer :: io, jo, n
+
+  do n=1,4
+    select case (n)
+      case (1)
+        call setup_obc_state(fx, st, "user_update_Kelvin", with_data([character(len=100) :: &
+            'OBC_NUMBER_OF_SEGMENTS = 3', 'OBC_SEGMENT_001 = "I=0,J=N:0,SIMPLE"', &
+            'OBC_SEGMENT_002 = "I=N,J=0:N,SIMPLE"', 'OBC_SEGMENT_003 = "J=2,I=0:N,SIMPLE"', &
+            'KELVIN_WAVE_SSH_AMP = 0.8', 'KELVIN_WAVE_PERIOD = 40000.0', 'USE_KELVIN_WAVE_OBC = True']))
+      case (2)
+        call setup_obc_state(fx, st, "user_update_shelfwave", with_data([character(len=100) :: &
+            'OBC_NUMBER_OF_SEGMENTS = 4', 'OBC_SEGMENT_001 = "I=0,J=N:0,FLATHER"', &
+            'OBC_SEGMENT_002 = "I=N,J=0:N,FLATHER"', 'OBC_SEGMENT_003 = "J=4,I=N:0,FLATHER"', &
+            'OBC_SEGMENT_004 = "J=2,I=0:N,FLATHER"', 'SHELFWAVE_AMPLITUDE = 0.2', 'SHELFWAVE_X_WAVELENGTH = 400.0', &
+            'SHELFWAVE_Y_LENGTH_SCALE = 100.0', 'F_0 = 1.0e-4', 'USE_SHELFWAVE_OBC = True']))
+      case (3)
+        call setup_obc_state(fx, st, "user_update_tidal_bay", with_data([character(len=100) :: &
+            'OBC_NUMBER_OF_SEGMENTS = 1', 'OBC_SEGMENT_001 = "I=N,J=0:N,FLATHER"', 'TIDAL_BAY_FLOW = 3.0e6', &
+            'TIDAL_BAY_PERIOD = 43200.0', 'TIDAL_BAY_SSH_ANOM = 0.1', 'USE_TIDAL_BAY_OBC = True']))
+      case default
+        call setup_obc_state(fx, st, "user_update_dyed_channel", with_data([character(len=100) :: &
+            'OBC_NUMBER_OF_SEGMENTS = 4', 'OBC_SEGMENT_001 = "I=0,J=N:0,SIMPLE"', &
+            'OBC_SEGMENT_002 = "I=N,J=0:N,SIMPLE"', 'OBC_SEGMENT_003 = "J=2,I=0:N,SIMPLE"', &
+            'OBC_SEGMENT_004 = "J=4,I=N:0,SIMPLE"', 'CHANNEL_MEAN_FLOW = 2.0', 'CHANNEL_TIDAL_AMP = 0.5', &
+            'CHANNEL_FLOW_FREQUENCY = 2.0e-5', 'NUM_DYE_TRACERS = 2', 'USE_DYED_CHANNEL_OBC = True']))
+    end select
+    OBC => st%cs%OBC
+    io = fx%G%isc - 1 ; jo = fx%G%jsc - 1
+    call call_OBC_register(fx%G, fx%GV, fx%US, fx%PF, ucs, OBC, st%Reg)
+    call check(error, associated(ucs), .true., more="the control structure of the boundary update is allocated")
+    ucs2 => ucs
+    call call_OBC_register(fx%G, fx%GV, fx%US, fx%PF, ucs, OBC, st%Reg)
+    call check(error, associated(ucs, ucs2), .true., more="a second registration keeps the control structure")
+    select case (n)
+      case (1)
+        c = sqrt(g_mks(fx) * 1000.0) ; f = 1.0e-4 ; y = 250.0e3
+        call update_OBC_data(OBC, fx%G, fx%GV, fx%US, st%tv, st%h, ucs, set_time(10000))
+        call check_real(error, OBC%segment(1)%SSH(io,3+jo)*fx%US%Z_to_m, 0.0, thr=1.0e-12, &
+                        more="the Kelvin wave has no SSH at a quarter of its period")
+        call check_real(error, OBC%segment(1)%normal_vel_bt(io,3+jo)*fx%US%L_T_to_m_s, &
+                        0.8*exp(-f*y/c)*c/1000.0, thr=1.0e-12, more="the Kelvin wave velocity from the boundary update")
+      case (2)
+        alpha = 1.0/100.0 ; kk = pi/600.0 ; ll = 2.0*pi/400.0 ; y = 250.0
+        omega = 2.0 * alpha * 1.0e-4 * ll / (kk**2 + alpha**2 + ll**2)
+        call update_OBC_data(OBC, fx%G, fx%GV, fx%US, st%tv, st%h, ucs, set_time(0))
+        call check_real(error, OBC%segment(1)%normal_vel_bt(io,3+jo)*fx%US%L_T_to_m_s, &
+                        0.2 * exp(-alpha*y) * (alpha*sin(kk*y) + kk*cos(kk*y)) / kk, thr=1.0e-9, &
+                        more="the shelf wave velocity from the boundary update")
+      case (3)
+        call update_OBC_data(OBC, fx%G, fx%GV, fx%US, st%tv, st%h, ucs, set_time(10800))
+        call check_real(error, OBC%segment(1)%SSH(8+io,3+jo)*fx%US%Z_to_m, 0.1, thr=1.0e-12, &
+                        more="the tidal bay SSH from the boundary update")
+        call check_real(error, OBC%segment(1)%normal_vel_bt(8+io,3+jo)*fx%US%L_T_to_m_s, -3.0e6/6.0e8, thr=1.0e-12, &
+                        more="the tidal bay velocity from the boundary update")
+      case default
+        call update_OBC_data(OBC, fx%G, fx%GV, fx%US, st%tv, st%h, ucs, set_time(0))
+        call check_real(error, OBC%segment(2)%normal_vel_bt(8+io,3+jo)*fx%US%L_T_to_m_s, 2.5, thr=1.0e-12, &
+                        more="the dyed channel flow from the boundary update")
+    end select
+    call OBC_register_end(ucs)
+    call end_obc_state(fx, st)
+  enddo
+end subroutine test_update_OBC_data
 
 end module MOM_user_OBC_tests
