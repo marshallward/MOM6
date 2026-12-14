@@ -42,7 +42,8 @@ subroutine collect_tests(tests)
     new_unittest("salinity that compensates is stable and that which does not is mixed", test_salinity), &
     new_unittest("smoothing and a surface pressure leave the answers stable and conservative", test_smoothing), &
     new_unittest("a column that is unstable at the bottom mixes upward", test_bottom_unstable), &
-    new_unittest("a land point copies the properties", test_land) ]
+    new_unittest("a land point copies the properties", test_land), &
+    new_unittest("every column of a family of profiles is made stable and conservative", test_sweep) ]
 end subroutine collect_tests
 
 ! ----------------------------------------------------------------------------------------------------------------
@@ -290,5 +291,63 @@ subroutine test_land(error)
   fx%G%mask2dT(is,js) = mask_save
   call test_fixture_end(fx)
 end subroutine test_land
+
+!> Every column of a family of profiles, with three temperatures and two salinities for each of the five layers, is
+!! made statically stable without changing its heat or salt.  The family contains columns in which the upward pass
+!! over the interfaces finds interfaces that are unstable which the downward pass did not.
+subroutine test_sweep(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type), target :: fx ! The model setup
+  type(EOS_type), target :: EOS ! The equation of state
+  type(thermo_var_ptrs) :: tv ! The thermodynamic state
+  real, allocatable :: h(:,:,:), T_adj(:,:,:), S_adj(:,:,:) ! Thicknesses [H], and the adjusted temperature [C]
+                         ! and salinity [S]
+  real, pointer :: p_surf(:,:) => NULL() ! No surface pressure [R L2 T-2 ~> Pa]
+  real :: Tcol(5), Scol(5) ! The temperatures [degC] and salinities [ppt] of a column
+  integer :: n_T, n_S, k, m, d, nbad ! Indices of the profile, the digit of a layer, and the number of failures
+
+  call test_fixture_init(fx, "fc_sweep", eos_lines)
+  nbad = 0
+  do n_T=0,3**5-1 ; do n_S=0,2**5-1
+    m = n_T
+    do k=1,5
+      d = mod(m, 3) ; m = m / 3
+      Tcol(k) = 8.0 + 4.0 * real(d)
+      Scol(k) = 35.0 + 0.5 * real(iand(ishft(n_S, -(k-1)), 1))
+    enddo
+    call set_up(fx, EOS, h, tv, T_adj, S_adj, Tcol, Scol)
+    call full_convection(fx%G, fx%GV, fx%US, h, tv, T_adj, S_adj, p_surf, 0.0, 0)
+    ! Count the columns whose heat, salt or stability is wrong, as there are very many.
+    nbad = nbad + count_bad_columns(fx, h, tv, T_adj, S_adj)
+  enddo ; enddo
+  call check(error, nbad, 0, more="no column of the family is unstable or fails to conserve its heat and salt")
+  call test_fixture_end(fx)
+end subroutine test_sweep
+
+!> The number of columns of the adjusted state that are not statically stable, or whose heat or salt differ from
+!! those of the initial state
+integer function count_bad_columns(fx, h, tv, T_adj, S_adj)
+  type(test_fixture_type), intent(in) :: fx !< The model setup
+  real,                    intent(in) :: h(:,:,:) !< The layer thicknesses [H ~> m or kg m-2]
+  type(thermo_var_ptrs),   intent(in) :: tv !< The initial thermodynamic state
+  real,                    intent(in) :: T_adj(:,:,:) !< The adjusted temperatures [C ~> degC]
+  real,                    intent(in) :: S_adj(:,:,:) !< The adjusted salinities [S ~> ppt]
+  ! Local variables
+  real :: drho ! The density change across an interface [kg m-3]
+  logical :: bad ! True if the column is wrong
+  integer :: i, j, k
+
+  count_bad_columns = 0
+  do j=fx%G%jsc,fx%G%jec ; do i=fx%G%isc,fx%G%iec
+    bad = abs(sum(h(i,j,:) * (T_adj(i,j,:) - tv%T(i,j,:)))) > 1.0e-11 * sum(h(i,j,:) * abs(tv%T(i,j,:)))
+    if (abs(sum(h(i,j,:) * (S_adj(i,j,:) - tv%S(i,j,:)))) > 1.0e-11 * sum(h(i,j,:) * abs(tv%S(i,j,:)))) bad = .true.
+    do k=2,fx%GV%ke
+      drho = -0.2 * (T_adj(i,j,k) - T_adj(i,j,k-1)) * fx%US%C_to_degC + &
+              0.8 * (S_adj(i,j,k) - S_adj(i,j,k-1)) * fx%US%S_to_ppt
+      if (drho < -1.0e-9) bad = .true.
+    enddo
+    if (bad) count_bad_columns = count_bad_columns + 1
+  enddo ; enddo
+end function count_bad_columns
 
 end module MOM_full_convection_tests
