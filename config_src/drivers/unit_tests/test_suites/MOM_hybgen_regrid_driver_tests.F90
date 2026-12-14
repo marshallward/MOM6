@@ -55,6 +55,7 @@ subroutine collect_tests(tests)
     new_unittest("hybgen sigma levels and minimum thickness", test_sigma_min_thickness), &
     new_unittest("hybgen leaves a column that is at its targets alone", test_equilibrium), &
     new_unittest("hybgen driver matches the column routines", test_driver_vs_column), &
+    new_unittest("hybgen driver with more or fewer source layers than target layers", test_layer_counts), &
     new_unittest("hybgen driver skips land points", test_land), &
     new_unittest("hybgen through regridding_main", test_regridding_main), &
     new_unittest("hybgen coordinate file is read", test_coord_file) ]
@@ -304,11 +305,15 @@ subroutine test_driver_vs_column(error)
   real :: h_new(5) ! The new thicknesses of a column [m]
   logical :: PCM_ref(5) ! True where the column routines would use PCM remapping
   integer :: i, j, k, n ! Grid indices and a case index
-  character(len=60) :: sigma_line(3), match(3) ! Parameter lines that distinguish the cases
+  character(len=60) :: sigma_line(5), match(5) ! Parameter lines that distinguish the cases
+  real :: nomd(5) ! The nominal depths of the cases [m]
 
-  sigma_line = [character(len=60) :: 'HYBGEN_N_SIGMA = 0', 'HYBGEN_N_SIGMA = 2', 'HYBGEN_N_SIGMA = 0']
-  match = [character(len=60) :: match_line, match_line, 'HYBGEN_REMAP_DENSITY_MATCH = 2.']
-  do n = 1, 3
+  sigma_line = [character(len=60) :: 'HYBGEN_N_SIGMA = 0', 'HYBGEN_N_SIGMA = 2', 'HYBGEN_N_SIGMA = 0', &
+                'HYBGEN_N_SIGMA = 0', 'HYBGEN_N_SIGMA = 0']
+  match = [character(len=60) :: match_line, match_line, 'HYBGEN_REMAP_DENSITY_MATCH = 2.', match_line, match_line]
+  ! In cases 4 and 5 the nominal depth is so large or small that the target grid is dilated by the minimum or maximum
+  nomd = [depth_m, depth_m, depth_m, 4.0*depth_m, 0.3*depth_m]
+  do n = 1, 5
     call test_fixture_init(fx, "hybgen_driver"//to_string(n), [character(len=60) :: base_params, sigma_line(n), &
                            match(n)])
     call save_shared_grid(fx, gcopy)
@@ -316,7 +321,7 @@ subroutine test_driver_vs_column(error)
     call init_hybgen_regrid(CS, fx%GV, fx%US, fx%PF)
     call set_layers(fx, h, at_rest=.false.)
     call set_state(fx, h, EOS, tv, at_targets=.false.)
-    allocate(nom_depth(fx%G%isd:fx%G%ied, fx%G%jsd:fx%G%jed), source=depth_m*fx%GV%m_to_H)
+    allocate(nom_depth(fx%G%isd:fx%G%ied, fx%G%jsd:fx%G%jed), source=nomd(n)*fx%GV%m_to_H)
     allocate(dzI(fx%G%isd:fx%G%ied, fx%G%jsd:fx%G%jed, 6), source=0.0)
     allocate(PCM_cell(fx%G%isd:fx%G%ied, fx%G%jsd:fx%G%jed, 5), source=.true.)
     call hybgen_regrid(fx%G, fx%GV, fx%US, h, nom_depth, tv, CS, dzI, PCM_cell)
@@ -344,6 +349,95 @@ subroutine test_driver_vs_column(error)
     call test_fixture_end(fx)
   enddo
 end subroutine test_driver_vs_column
+
+!> Regrid a uniform column with the Hybgen driver, for a source grid that has nk layers, which need not be the
+!! number of layers that the control structure was set up for, and return the motion of the interfaces.
+subroutine regrid_uniform(fx, CS, EOS, h_m, S_ppt, dz_m)
+  type(test_fixture_type),     intent(inout) :: fx !< The test fixture
+  type(hybgen_regrid_CS),      intent(in)    :: CS !< The Hybgen control structure
+  type(EOS_type), target,      intent(inout) :: EOS !< The equation of state
+  real,                        intent(in)    :: h_m(:) !< The layer thicknesses [m]
+  real,                        intent(in)    :: S_ppt(:) !< The layer salinities [ppt]
+  real,                        intent(out)   :: dz_m(:) !< The motion of the interfaces of the target grid [m]
+  ! Local variables
+  type(thermo_var_ptrs) :: tv ! The thermodynamic state
+  real, allocatable :: h(:,:,:), dzI(:,:,:), nom_depth(:,:) ! Thicknesses, interface motion and depth [H ~> m or kg m-2]
+  logical, allocatable :: PCM_cell(:,:,:) ! True where PCM remapping is used
+  integer :: nk_save, nk, k ! The number of layers of the grid when this is called, and in the source grid
+
+  nk = size(h_m) ; nk_save = fx%GV%ke
+  fx%GV%ke = nk
+  call EOS_init(fx%PF, EOS, fx%US)
+  tv%eqn_of_state => EOS
+  tv%P_Ref = 2.0e7 * fx%US%Pa_to_RL2_T2
+  allocate(tv%T(fx%G%isd:fx%G%ied, fx%G%jsd:fx%G%jed, nk), source=0.0)
+  allocate(tv%S(fx%G%isd:fx%G%ied, fx%G%jsd:fx%G%jed, nk), source=0.0)
+  allocate(h(fx%G%isd:fx%G%ied, fx%G%jsd:fx%G%jed, nk), source=0.0)
+  do k=1,nk
+    h(:,:,k) = h_m(k) * fx%GV%m_to_H
+    tv%S(:,:,k) = S_ppt(k) * fx%US%ppt_to_S
+  enddo
+  allocate(nom_depth(fx%G%isd:fx%G%ied, fx%G%jsd:fx%G%jed), source=depth_m*fx%GV%m_to_H)
+  allocate(dzI(fx%G%isd:fx%G%ied, fx%G%jsd:fx%G%jed, CS%nk+1), source=0.0)
+  allocate(PCM_cell(fx%G%isd:fx%G%ied, fx%G%jsd:fx%G%jed, nk), source=.true.)
+  call hybgen_regrid(fx%G, fx%GV, fx%US, h, nom_depth, tv, CS, dzI, PCM_cell)
+  dz_m(:) = dzI(fx%G%isc, fx%G%jsc, :) * fx%GV%H_to_m
+  call end_state(tv)
+  fx%GV%ke = nk_save
+end subroutine regrid_uniform
+
+!> When the source column has fewer layers than the target grid, the missing layers are massless layers with the
+!! properties of the bottom layer, and when it has more, excess massless layers at the bottom are dropped, and if
+!! they have thickness, layers are combined in groups, with the thickness-weighted density.  The motion of the
+!! interfaces is then that of the equivalent column with as many layers as the target grid.
+subroutine test_layer_counts(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type) :: fx ! The test fixture
+  type(hybgen_regrid_CS), pointer :: CS => NULL() ! The Hybgen control structure
+  type(EOS_type), target :: EOS ! The equation of state
+  type(shared_grid_copy) :: gcopy ! The copy of the shared grids that is restored at the end
+  real :: dz_ref(6), dz(6) ! The motion of the interfaces of the column with five layers, and of the other [m]
+  real :: h5(5), S5(5) ! The thicknesses [m] and salinities [ppt] of the column with five layers
+  real :: h10(10), S10(10) ! The thicknesses [m] and salinities [ppt] of a column with ten layers
+  integer :: k
+
+  call test_fixture_init(fx, "hybgen_counts", [character(len=60) :: base_params, match_line, &
+                         'HYBGEN_N_SIGMA = 0'])
+  call save_shared_grid(fx, gcopy)
+  call set_Rlay(fx)
+  call init_hybgen_regrid(CS, fx%GV, fx%US, fx%PF)
+  h5 = [100., 300., 200., 250., 150.] ; S5 = [20., 22., 24., 26., 28.]
+  call regrid_uniform(fx, CS, EOS, h5, S5, dz_ref)
+  call check(error, maxval(abs(dz_ref)) > 1.0, .true., more="the column with five layers moves")
+
+  ! Three layers: the bottom two layers of the target grid are massless layers with the properties of the third
+  call regrid_uniform(fx, CS, EOS, [100., 300., 200., 0., 0.], [20., 22., 24., 24., 24.], dz_ref)
+  call regrid_uniform(fx, CS, EOS, [100., 300., 200.], [20., 22., 24.], dz)
+  call check_real_array(error, dz, dz_ref, more="a short column is padded with massless layers", thr=1.0e-9)
+  call check(error, maxval(abs(dz)) > 1.0, .true., more="the short column moves")
+
+  ! Seven layers with massless layers at the bottom are the same as the column with five layers
+  call regrid_uniform(fx, CS, EOS, h5, S5, dz_ref)
+  call regrid_uniform(fx, CS, EOS, [h5, 0., 0.], [S5, 28., 30.], dz)
+  call check_real_array(error, dz, dz_ref, more="massless layers at the bottom are dropped", thr=1.0e-9)
+
+  ! Ten layers that are combined in pairs into the five layers, with the thickness-weighted salinity (and so the
+  ! thickness-weighted density, with the linear equation of state).
+  h10 = [60., 40., 150., 150., 80., 120., 100., 150., 70., 80.]
+  S10 = [19., 22., 21., 23., 25., 23., 24., 27., 27., 29.]
+  do k=1,5
+    h5(k) = h10(2*k-1) + h10(2*k)
+    S5(k) = (h10(2*k-1)*S10(2*k-1) + h10(2*k)*S10(2*k)) / h5(k)
+  enddo
+  call regrid_uniform(fx, CS, EOS, h5, S5, dz_ref)
+  call regrid_uniform(fx, CS, EOS, h10, S10, dz)
+  call check_real_array(error, dz, dz_ref, more="a column with more layers is combined in pairs", thr=1.0e-9)
+  call check(error, maxval(abs(dz)) > 1.0, .true., more="the combined column moves")
+
+  call end_hybgen_regrid(CS)
+  call restore_shared_grid(fx, gcopy)
+  call test_fixture_end(fx)
+end subroutine test_layer_counts
 
 !> Points that are land do not move, and do not use PCM remapping
 subroutine test_land(error)

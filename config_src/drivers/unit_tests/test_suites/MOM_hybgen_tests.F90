@@ -47,6 +47,8 @@ subroutine collect_tests(tests)
     new_unittest("column_regrid entrains into layers that are too light", test_regrid_light), &
     new_unittest("column_regrid conserves thickness and stays non-negative", test_regrid_invariants), &
     new_unittest("column_regrid restores fixed layer thicknesses", test_regrid_fixed_layers), &
+    new_unittest("column_regrid enforces the minimum thickness", test_regrid_min_thickness), &
+    new_unittest("column_regrid moves water past a blocking thin layer", test_regrid_blocking), &
     new_unittest("column_unmix leaves an equilibrium column alone", test_unmix_equilibrium), &
     new_unittest("column_unmix entrains a too-light bottom layer", test_unmix_entrain), &
     new_unittest("column_unmix swaps a too-light bottom layer upward", test_unmix_swap), &
@@ -493,6 +495,79 @@ subroutine test_regrid_fixed_layers(error)
   call check_real_array(error, dp_int, [0., -5., -10., 0., 0.], more="thick fixed layers are thinned", thr=1.e-13)
   call check_regrid_invariants(error, 4, h, dp_int, "fixed thick")
 end subroutine test_regrid_fixed_layers
+
+!> Layers that have vanished below the fixed layers are given the minimum thickness, taking the water from the layer
+!! below, and a vanished bottom layer takes its minimum thickness from the layer above it.  The column is at its
+!! target densities, so these are the only changes.
+subroutine test_regrid_min_thickness(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(hybgen_regrid_CS) :: CS ! The regridding control structure
+  real :: h(4), Rcv(4) ! Layer thicknesses [m] and densities [kg m-3]
+  real :: qhrlx(5), dp0ij(4), dp0cum(5) ! The inputs to the regridding
+  real :: dp_int(5) ! The interface displacements [m]
+
+  call set_regrid_CS(CS, 4, 2.0)
+  Rcv = [1., 2., 3., 4.]
+  qhrlx = 1.0 ; dp0ij = [10., 0., 0., 0.] ; dp0cum = [0., 10., 10., 10., 10.]
+  ! A massless layer 2 below the one fixed layer takes 2 m from the layer below it.
+  h = [10., 0., 20., 20.]
+  call hybgen_column_regrid(CS, 4, 0.0, Rcv, 1, qhrlx, dp0ij, dp0cum, Rcv, h, dp_int)
+  call check_real_array(error, dp_int, [0., 0., 2., 0., 0.], more="a vanished layer takes the minimum thickness", &
+                        thr=1.e-13)
+  call check_regrid_invariants(error, 4, h, dp_int, "vanished")
+
+  ! A massless bottom layer takes the minimum thickness from the layer above it.
+  h = [10., 20., 30., 0.]
+  call hybgen_column_regrid(CS, 4, 0.0, Rcv, 1, qhrlx, dp0ij, dp0cum, Rcv, h, dp_int)
+  call check_real_array(error, dp_int, [0., 0., 0., -2., 0.], more="a vanished bottom layer takes the minimum", &
+                        thr=1.e-13)
+  call check_regrid_invariants(error, 4, h, dp_int, "vanished bottom")
+end subroutine test_regrid_min_thickness
+
+!> A layer that is too dense can not be diluted with a thin layer above it, as that is already thinner than its
+!! minimum thickness, so that water is moved down from the thick layer above that one, and when that layer is also
+!! unable to supply it, from the layer above that.  The interface above the blocking layer moves up by the amount that
+!! lets it reach the cushioned minimum thickness, or the water that the layer above supplies if that is less.
+subroutine test_regrid_blocking(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(hybgen_regrid_CS) :: CS ! The regridding control structure
+  real :: h(6), Rcv(6), tgt(6) ! Layer thicknesses [m], densities and target densities [kg m-3]
+  real :: qhrlx(7), dp0ij(6), dp0cum(7) ! The inputs to the regridding
+  real :: dp_int(7) ! The interface displacements [m]
+  real :: h_hat0 ! The amount that layer k would entrain from the layer above to reach its target [m]
+  real :: h_hat ! The amount that the blocking layer can donate [m]
+  real :: h5(5), Rcv5(5), dp0ij5(5), dp0cum5(6), dp_int5(6) ! The column of five layers [m], [kg m-3], and its outputs
+
+  call set_regrid_CS(CS, 6, 0.0)
+  tgt = [1., 2., 3., 4., 5., 6.]
+  qhrlx = 1.0 ; dp0ij = [10., 5., 5., 5., 5., 5.] ; dp0cum = [0., 10., 15., 20., 25., 30., 35.]
+  ! Layer 6 is too dense, and layer 5 is a thin blocking layer, so that layer 4 supplies water to layer 5.
+  h = [10., 20., 20., 30., 1., 10.]
+  Rcv = [1., 2., 3., 4., 5., 6.5]
+  ! Layer 6 would take half of its own thickness from layer 5 to reach its target, and layer 5 could only donate
+  ! its excess over the cushioned minimum thickness, which is negative.
+  h_hat0 = -0.5 * h(6)
+  h_hat = cushn(h_hat0 + h(5), dp0ij(5)) - h(5)
+  call hybgen_column_regrid(CS, 6, 0.5, tgt, 1, qhrlx, dp0ij, dp0cum, Rcv, h, dp_int)
+  call check(error, h_hat >= 0.0, .true., more="layer 5 is unable to donate water")
+  ! Layer 4 can supply all of layer 5's shortage, and the interface moves up by what layer 5 needs, h_hat plus its
+  ! thickness, which here is cushioned minimum thickness of the layer, cushn(h_hat0 + h(5), dp0).
+  call check_real(error, dp_int(5), -(h_hat + h(5)), more="the interface above a blocking layer moves up", &
+                  thr=1.e-12)
+  call check_regrid_invariants(error, 6, h, dp_int, "blocking")
+
+  ! Layer 5 is too dense and layer 4 is a blocking layer that is thinner than its minimum, and layer 3 is also at its
+  ! minimum thickness and can not give water to layer 4, so layer 2, with 20 m, gives layer 3 the water that it
+  ! needs.  Layer 3 passes on all of its 5 m, so interface 3 moves up by 5 m.
+  call set_regrid_CS(CS, 5, 0.0)
+  h5 = [10., 20., 5., 1., 10.]
+  Rcv5 = [1., 2., 3., 4., 5.5]
+  dp0ij5 = [10., 5., 5., 5., 5.] ; dp0cum5 = [0., 10., 15., 20., 25., 30.]
+  call hybgen_column_regrid(CS, 5, 100.0, tgt(1:5), 1, qhrlx(1:6), dp0ij5, dp0cum5, Rcv5, h5, dp_int5)
+  call check_real(error, dp_int5(3), -5.0, more="the interface above a layer that gives all of its water moves up", &
+                  thr=1.e-12)
+  call check_regrid_invariants(error, 5, h5, dp_int5, "blocking pair")
+end subroutine test_regrid_blocking
 
 !> Set up a linear equation of state, rho = 1000 - 0.2 T + 0.8 S, for the unmixing and HyCOM tests.
 subroutine set_linear_eos(EOS)

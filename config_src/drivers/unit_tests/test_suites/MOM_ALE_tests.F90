@@ -95,6 +95,7 @@ subroutine collect_tests(tests)
     new_unittest("offline inputs are regridded", test_offline_inputs), &
     new_unittest("rho coordinate regridding and convective adjustment", test_rho_adjustment), &
     new_unittest("hybgen unmixing before regridding", test_hybgen_unmix), &
+    new_unittest("hybgen unmixing with sigma layers and a specific volume", test_hybgen_unmix_variants), &
     new_unittest("adjusting the grid for integrity and the thickness of the coordinate", test_integrity_thickness), &
     new_unittest("the coordinate file of the ALE coordinate", test_coordinate_file), &
     new_unittest("regridding initialization from parameters", test_init_regridding), &
@@ -1426,6 +1427,81 @@ subroutine test_hybgen_unmix(error)
   fx%GV%Rlay(:) = Rlay_save(:)
   call stop_ale(fx, CS)
 end subroutine test_hybgen_unmix
+
+!> The unmixing of a too-light bottom layer does not depend on how the target grid is dilated to find the fixed layers,
+!! or on the sigma layers above them.  With a specific volume the dilation is found from the depth of the column in
+!! mass units divided by the specific volume, and for a specific volume of the inverse of the reference density that is
+!! the same as without, and for a much larger or smaller one it is limited to the maximum or minimum dilation.  The
+!! same holds for columns that are much thinner or thicker than the depth of the ocean.
+subroutine test_hybgen_unmix_variants(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type) :: fx ! The test fixture
+  type(ALE_CS), pointer :: CS => NULL() ! The ALE control structure
+  type(ale_state), target :: st ! The model state
+  real, allocatable :: h0(:,:,:), S0(:,:,:), P0(:,:,:) ! The initial fields
+  real :: Rlay_save(5) ! The layer densities of the vertical grid that the test replaces [R ~> kg m-3]
+  real :: spv_fac(7) ! The factors by which the specific volume differs from the inverse of the reference density
+  real :: hfac(7) ! The factors by which the thickness of the column differs from the depth of the ocean [nondim]
+  character(len=100) :: sig_line(7) ! The line that sets the number of sigma layers
+  integer :: n, i, j ! Case and grid indices
+
+  spv_fac = [0.0, 0.0, 1.0, 0.1, 10.0, 0.0, 0.0]
+  hfac = [1.0, 1.0, 1.0, 1.0, 1.0, 0.3, 2.5]
+  sig_line = [character(len=100) :: 'HYBGEN_N_SIGMA = 0', 'HYBGEN_N_SIGMA = 2', 'HYBGEN_N_SIGMA = 0', &
+                                    'HYBGEN_N_SIGMA = 0', 'HYBGEN_N_SIGMA = 0', 'HYBGEN_N_SIGMA = 0', &
+                                    'HYBGEN_N_SIGMA = 0']
+  do n = 1, 7
+    call test_fixture_init(fx, "ale_hybgen_var"//to_string(n), ale_params([character(len=100) :: &
+                           'REGRIDDING_COORDINATE_MODE = "HYBGEN"', 'ALE_COORDINATE_CONFIG = "UNIFORM"', &
+                           'USE_HYBGEN_UNMIX = True', 'HYBGEN_DEEP_DZ_PR0FILE = 100., 150., 200., 250., 300.', &
+                           'HYBGEN_SHALLOW_DZ_PR0FILE = 10., 20., 30., 40., 50.', 'HYBGEN_ISOPYCNAL_DZ_MIN = 20.', &
+                           'HYBGEN_MIN_ISO_DEPTH = 30.', 'HYBGEN_RELAX_PERIOD = 4.', 'HYBGEN_BBL_THICKNESS = 5.', &
+                           sig_line(n)]))
+    Rlay_save(:) = fx%GV%Rlay(:)
+    fx%GV%Rlay(:) = fx%US%kg_m3_to_R * [1012., 1016., 1020., 1024., 1028.]
+    call ALE_init(fx%PF, fx%G, fx%GV, fx%US, fx%G%max_depth, CS)
+    call set_state(fx, st)
+    st%tv%T(:,:,:) = 0.0
+    do j = fx%G%jsd, fx%G%jed ; do i = fx%G%isd, fx%G%ied
+      st%tv%S(i,j,:) = fx%US%ppt_to_S * [15.0, 20.0, 37.5, 35.0, 25.0]
+      st%P(i,j,:) = [1.0, 2.0, 3.0, 4.0, 5.0]
+      st%h(i,j,:) = hfac(n) * column_total_m(fx%G, i, j) * layer_frac(:) * fx%GV%m_to_H
+    enddo ; enddo
+    if (spv_fac(n) > 0.0) then
+      allocate(st%tv%SpV_avg(fx%G%isd:fx%G%ied, fx%G%jsd:fx%G%jed, fx%GV%ke), &
+               source=spv_fac(n) / fx%GV%Rho0)
+      st%tv%valid_SpV_halo = 1
+    endif
+    allocate(h0, source=st%h) ; allocate(S0, source=st%tv%S) ; allocate(P0, source=st%P)
+    call pre_ALE_adjustments(fx%G, fx%GV, fx%US, st%h, st%tv, st%Reg, CS)
+    do j = fx%G%jsc, fx%G%jec ; do i = fx%G%isc, fx%G%iec
+      call check_column_content(error, "unmixing conserves salinity, case "//to_string(n), h0(i,j,:), S0(i,j,:), &
+                                st%h(i,j,:), st%tv%S(i,j,:))
+      call check_column_content(error, "unmixing conserves a tracer, case "//to_string(n), h0(i,j,:), P0(i,j,:), &
+                                st%h(i,j,:), st%P(i,j,:))
+      if (n == 6) then
+        ! A column that is 0.3 of the depth has the minimum dilation of 0.5, so that the fixed targets are at 50, 125,
+        ! 225, 350 and 500 m, below the interfaces of the layers, at 30, 120, 180, 255 and 300 m, so that every layer
+        ! is a fixed layer and is not unmixed.
+        call check_real_array(error, st%h(i,j,:)-h0(i,j,:), [0., 0., 0., 0., 0.], thr=0.0, &
+                              more="no layer is unmixed when all are fixed layers")
+        call check_real_array(error, st%tv%S(i,j,:)-S0(i,j,:), [0., 0., 0., 0., 0.], thr=0.0, &
+                              more="no salinity is unmixed when all are fixed layers")
+      else
+        ! As without the variations, the deepest layer is entrained into the layer above it
+        call check_real_array(error, st%h(i,j,:)/h0(i,j,1)*0.1, [0.1, 0.3, 0.2, 0.4, 0.0], thr=1.0e-12, &
+                              more="the deepest layer is entrained into the layer above, case "//to_string(n))
+        call check_real(error, st%tv%S(i,j,4)*fx%US%S_to_ppt, 31.25, thr=1.0e-10, &
+                        more="salinity of the entrained layer [ppt], case "//to_string(n))
+      endif
+    enddo ; enddo
+    deallocate(h0, S0, P0)
+    if (allocated(st%tv%SpV_avg)) deallocate(st%tv%SpV_avg)
+    call end_state(st)
+    fx%GV%Rlay(:) = Rlay_save(:)
+    call stop_ale(fx, CS)
+  enddo
+end subroutine test_hybgen_unmix_variants
 
 !> Vanished layers are inflated for integrity, and the static thickness of the coordinate sets the thicknesses
 subroutine test_integrity_thickness(error)
