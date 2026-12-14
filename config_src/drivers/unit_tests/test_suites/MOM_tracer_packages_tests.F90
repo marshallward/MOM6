@@ -18,13 +18,14 @@ module MOM_tracer_packages_tests
 
 use MOM_CFC_cap, only : get_solubility, comp_CFC_schmidt
 use MOM_error_handler, only : MOM_error, FATAL
+use MOM_init_test_files, only : write_lonlatz_file
 use MOM_interpolate, only : time_interp_external_init
 use MOM_time_manager, only : set_calendar_type, GREGORIAN
 use netcdf, only : nf90_create, nf90_def_dim, nf90_def_var, nf90_put_att, nf90_enddef, nf90_put_var, nf90_close
 use netcdf, only : nf90_strerror, NF90_CLOBBER, NF90_DOUBLE, NF90_NOERR, NF90_UNLIMITED
 use MOM_sponge, only : apply_sponge
 use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end
-use MOM_testdrive_utils, only : check, check_real, check_real_array
+use MOM_testdrive_utils, only : check, check_real, check_real_array, remove_file
 use MOM_tracer_pkg_utils, only : pkg_type, pkg_setup, pkg_end, pkg_step, pkg_surface, pkg_check, pkg_reinit, pkg_forcing
 use MOM_tracer_pkg_utils, only : pkg_get, pkg_put, pkg_stocks, pkg_inventory
 use MOM_variables, only : thermo_var_ptrs
@@ -762,6 +763,7 @@ subroutine test_CFC_cap(error)
   real :: kw ! The piston velocity [m s-1]
   real :: dinv ! The change in the integral of the concentration over a column [H mol kg-1]
   real :: P_Pa ! The pressure of the atmosphere [Pa]
+  real :: zdata(4,3,4,2) ! The concentrations of the CFCs in a file in depth space [mol kg-1]
   integer :: i0, j0, j, pass
 
   call set_calendar_type(GREGORIAN)
@@ -827,6 +829,23 @@ subroutine test_CFC_cap(error)
   call check_ic(error, p, "CFC_11", 1)
   call check_ic(error, p, "CFC_12", 2)
   call pkg_end(p)
+
+  ! The initial concentrations are read from a file in depth space and regridded to the layers
+  zdata(:,:,:,1) = 2.0e-6 ; zdata(:,:,:,2) = 3.0e-6
+  call remove_file("cfc_zic.nc")
+  call write_lonlatz_file("cfc_zic.nc", [50., 150., 250., 350.], [-100., 0., 100.], [0., 500., 1000., 1500.], &
+                          [character(len=8) :: "CFC_11", "CFC_12"], zdata, -1.0e34)
+  call pkg_setup(p, "pkg_CFC_zic", [character(len=60) :: 'USE_CFC_CAP = True', 'CFC_BC_FILE = "cfc_atm.nc"', &
+                 'CFC_IC_FILE = "cfc_zic.nc"', 'CFC_IC_FILE_IS_Z = True'])
+  tr = pkg_get(p, "CFC_11") ; if (allocated(expected)) deallocate(expected)
+  allocate(expected, mold=tr)
+  expected(:,:,:) = 2.0e-6
+  call pkg_check(error, p, tr, expected, more="CFC_11 is read from a file in depth space", thr=1.0e-18)
+  expected(:,:,:) = 3.0e-6
+  call pkg_check(error, p, pkg_get(p, "CFC_12"), expected, more="CFC_12 is read from a file in depth space", &
+                 thr=1.0e-18)
+  call pkg_end(p)
+  call remove_file("cfc_zic.nc")
 
   ! With debugging the surface fluxes are also written as checksums, and asking for one stock by its index gives none
   ! because this package has no stock to select.  The fluxes and the change of CFC11 in the columns are those of the
