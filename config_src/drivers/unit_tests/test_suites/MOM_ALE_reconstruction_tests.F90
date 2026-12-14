@@ -467,7 +467,7 @@ subroutine test_pqm_random(error)
     call edge_values_implicit_h4(n, h, u, edge, h_neglect, answer_date=99991231)
     call edge_slopes_implicit_h3(n, h, u, slope, h_neglect, answer_date=99991231)
     call PQM_reconstruction(n, h, u, edge, slope, coef, h_neglect, answer_date=99991231)
-    ! The boundary cells, with either extrapolation, also have the mean of the cell 
+    ! The boundary cells, with either extrapolation, also have the mean of the cell
     edge_b = edge ; slope_b = slope ; coef_b = coef
     call PQM_boundary_extrapolation(n, h, u, edge_b, coef_b)
     call check_boundary_means(coef_b)
