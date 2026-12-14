@@ -99,6 +99,7 @@ subroutine collect_tests(tests)
     new_unittest("boundary fluxes: heating of a thin top layer spills into the next", test_fluxes_thin_top), &
     new_unittest("boundary fluxes: precipitation and evaporation", test_fluxes_water), &
     new_unittest("boundary fluxes: evaporation limits and grounding", test_fluxes_cfl), &
+    new_unittest("boundary fluxes: groundings are reported and recorded", test_fluxes_grounding), &
     new_unittest("boundary fluxes: salt fluxes and the extraction limit", test_fluxes_salt), &
     new_unittest("boundary fluxes: runoff and calving with their own heat content", test_fluxes_runoff), &
     new_unittest("boundary fluxes: penetrating shortwave radiation and set_pen_shortwave", test_fluxes_pen_sw), &
@@ -1075,6 +1076,38 @@ subroutine test_fluxes_cfl(error)
   call tear_down_fluxes(fs)
   call test_fixture_end(fx)
 end subroutine test_fluxes_cfl
+
+!> When fluxes over land are not ignored, evaporation that exceeds what the layers can supply in every column is
+!! reported as a number of groundings (more of them than the five that are listed in the warnings).  The layers lose
+!! their CFL limit, and the surplus that was not removed is recorded as the mass created in each column.
+subroutine test_fluxes_grounding(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type), target :: fx ! The model setup
+  type(flux_setup), target :: fs ! The state, fluxes and control structure
+  integer :: i, j, k, is, ie, js, je
+
+  call test_fixture_init(fx, "diaaux_flux_ground", [ eos_lines, optics_lines ])
+  call set_up_fluxes(fx, fs, ePBL=.true.)
+  is = fx%G%isc ; ie = fx%G%iec ; js = fx%G%jsc ; je = fx%G%jec
+  call check(error, (ie-is+1)*(je-js+1) > 5, more="the grid has more columns than the listed groundings")
+  call check(error, .not.fs%CS%ignore_fluxes_over_land, more="fluxes over land are not ignored")
+  fs%fluxes%evap(:,:) = -15.0 * rho0_mks(fx) / dt_s * fx%US%kg_m3_to_R * fx%US%m_to_Z * fx%US%T_to_s
+  call apply_fluxes(fx, fs, 0, .false., 0.1, 0.001)
+  do j=js,je ; do i=is,ie
+    do k=1,5
+      call check_real(error, fs%st%h(i,j,k) * fx%GV%H_to_m, 18.0, thr=1.0e-11, &
+                      more="each layer loses its CFL limit when the layers cannot supply the evaporation [m]")
+    enddo
+  enddo ; enddo
+  if (fs%CS%id_createdH > 0) then
+    call check_real(error, fs%CS%createdH(is,js) * fx%GV%H_to_m * fx%US%s_to_T, 5.0 / dt_s, thr=1.0e-9/dt_s, &
+                    more="the surplus of 5 m is recorded as created mass [m s-1]")
+    call check_real(error, fs%CS%createdH(ie,je) * fx%GV%H_to_m * fx%US%s_to_T, 5.0 / dt_s, thr=1.0e-9/dt_s, &
+                    more="the surplus is recorded in the last column [m s-1]")
+  endif
+  call tear_down_fluxes(fs)
+  call test_fixture_end(fx)
+end subroutine test_fluxes_grounding
 
 !> A salt flux into the ocean raises the salinity of the top layer by the flux over the layer thickness.  A flux
 !! that removes salt cannot remove more than SALT_EXTRACTION_LIMIT of the salt of a layer, and what is left is taken
