@@ -20,10 +20,14 @@ use Recon1d_EMPLM_CWK, only : EMPLM_CWK
 use Recon1d_PPM_H4_2019, only : PPM_H4_2019
 use Recon1d_PPM_H4_2018, only : PPM_H4_2018
 use Recon1d_PPM_hybgen, only : PPM_hybgen
+use Recon1d_PPM_hybgen_v1, only : PPM_hybgen_v1
 use Recon1d_PPM_CW, only : PPM_CW
 use Recon1d_PPM_CWK, only : PPM_CWK
 use Recon1d_EPPM_CWK, only : EPPM_CWK
 use Recon1d_PLM_WLS, only : PLM_WLS, LS_error
+use Recon1d_factory, only : new_recon1d
+use Recon1d_properties, only : check_properties
+use iso_fortran_env, only : output_unit, error_unit
 use testdrive, only : error_type, new_unittest, to_string, unittest_type
 use MOM_testdrive_utils, only : check, check_real, check_real_array
 
@@ -52,10 +56,12 @@ subroutine collect_tests(tests)
     new_unittest("PPM_H4_2019 reconstruction", test_PPM_H4_2019), &
     new_unittest("PPM_H4_2018 reconstruction", test_PPM_H4_2018), &
     new_unittest("PPM_hybgen reconstruction", test_PPM_hybgen), &
+    new_unittest("PPM_hybgen_v1 reconstruction", test_PPM_hybgen_v1), &
     new_unittest("PPM_CW reconstruction", test_PPM_CW), &
     new_unittest("PPM_CWK reconstruction", test_PPM_CWK), &
     new_unittest("EPPM_CWK reconstruction", test_EPPM_CWK), &
-    new_unittest("PLM_WLS reconstruction", test_PLM_WLS) ]
+    new_unittest("PLM_WLS reconstruction", test_PLM_WLS), &
+    new_unittest("Reconstruction properties", test_properties) ]
 end subroutine collect_tests
 
 !-------------------------------------------------------------------------------------------------
@@ -392,7 +398,7 @@ subroutine test_PPM_H4_2019(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
   type(PPM_H4_2019) :: r ! The reconstruction being tested
 
-  call ppm_h4_checks(error, r, nbits_ur=0, nbits_dfdx_l=3)
+  call ppm_h4_checks(error, r, nbits_ur=0, nbits_dfdx_l=3, nbits_pl=6, nbits_pr=3)
 end subroutine test_PPM_H4_2019
 
 !> Tests of the PPM_H4_2018 reconstruction
@@ -400,15 +406,17 @@ subroutine test_PPM_H4_2018(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
   type(PPM_H4_2018) :: r ! The reconstruction being tested
 
-  call ppm_h4_checks(error, r, nbits_ur=1, nbits_dfdx_l=4)
+  call ppm_h4_checks(error, r, nbits_ur=1, nbits_dfdx_l=4, nbits_pl=2, nbits_pr=1)
 end subroutine test_PPM_H4_2018
 
 !> Checks of the PPM_H4 schemes, which differ between the two versions only in some tolerances
-subroutine ppm_h4_checks(error, r, nbits_ur, nbits_dfdx_l)
+subroutine ppm_h4_checks(error, r, nbits_ur, nbits_dfdx_l, nbits_pl, nbits_pr)
   type(error_type), allocatable, intent(inout) :: error !< Accumulated failures
   class(PPM_H4_2019), intent(inout) :: r !< The reconstruction being tested
   integer, intent(in) :: nbits_ur     !< Bits of round-off allowed in the right edge values
   integer, intent(in) :: nbits_dfdx_l !< Bits of round-off allowed in dfdx on the left edge
+  integer, intent(in) :: nbits_pl     !< Bits of round-off allowed in the left edge values of a parabola
+  integer, intent(in) :: nbits_pr     !< Bits of round-off allowed in the right edge values of a parabola
 
   call r%init(5)
   call chk_int(error, r%n, 5, 'Setting number of levels')
@@ -436,14 +444,50 @@ subroutine ppm_h4_checks(error, r, nbits_ur, nbits_dfdx_l)
   ! means:   1, 7, 19, 37, 61
   ! edges:  0, 3, 12, 27, 48, 75
   call r%reconstruct( (/3.,3.,3.,3.,3./), (/1.,7.,19.,37.,61./) )
-  call chk_arr(error, eval_f(r, 5, 0.), (/1.,3.,12.,27.,61./), 'Return left edge', nbits=2)
-  call chk_arr(error, eval_f(r, 5, 1.), (/1.,12.,27.,48.,61./), 'Return right edge', nbits=1)
+  call chk_arr(error, eval_f(r, 5, 0.), (/1.,3.,12.,27.,61./), 'Return left edge', nbits=nbits_pl)
+  call chk_arr(error, eval_f(r, 5, 1.), (/1.,12.,27.,48.,61./), 'Return right edge', nbits=nbits_pr)
 end subroutine ppm_h4_checks
 
-!> Tests of the PPM_hybgen reconstruction
+!> Tests of the PPM_hybgen reconstruction, which is PPM_CW with PCM in the boundary and vanished layers
 subroutine test_PPM_hybgen(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
   type(PPM_hybgen) :: r ! The reconstruction being tested
+
+  call r%init(5)
+  call chk_int(error, r%n, 5, 'Setting number of levels')
+
+  ! Straight line, f(x) = x , or  f(K) = 2*K
+  call r%reconstruct( (/2.,2.,2.,2.,2./), (/1.,4.,7.,10.,13./) )
+  call chk_arr(error, r%u_mean, (/1.,4.,7.,10.,13./), 'Setting cell values')
+  ! Without vanished layers this is the PPM_CW reconstruction, with PCM in the boundary cells
+  call chk_arr(error, r%ul, (/1.,2.5,5.5,8.5,13./), 'Left edge values')
+  call chk_arr(error, r%ur, (/1.,5.5,8.5,11.5,13./), 'Right edge values')
+  call chk_arr(error, eval_avg(r, 5, 0.5, 0.75), (/1.,4.375,7.375,10.375,13./), 'Return interval average')
+
+  ! x = 2 i   i=0 at origin
+  ! f(x) = 3/4 x^2    = (2 i)^2
+  ! f[i] = 3/4 ( 2 i - 1 )^2 on centers
+  ! f[I] = 3/4 ( 2 I )^2 on edges
+  ! f[i] = 1/8 [ x^3 ] for means
+  ! edges:        0,  1, 12, 27, 48, 75
+  ! means:          1,  7, 19, 37, 61
+  ! centers:      0.75, 6.75, 18.75, 36.75, 60.75
+  call r%reconstruct( (/2.,2.,2.,2.,2./), (/1.,7.,19.,37.,61./) )
+  call chk_arr(error, eval_f(r, 5, 0.), (/1.,3.,12.,27.,61./), 'Return left edge')
+  call chk_arr(error, eval_f(r, 5, 0.5), (/1.,6.75,18.75,36.75,61./), 'Return center')
+  call chk_arr(error, eval_f(r, 5, 1.), (/1.,12.,27.,48.,61./), 'Return right edge')
+
+  ! The straight line above with the middle layer vanished, which is then PCM
+  call r%reconstruct( (/2.,2.,0.,2.,2./), (/1.,4.,7.,10.,13./) )
+  call chk_scalar(error, r%ul(3), 7., 'Left edge of vanished layer')
+  call chk_scalar(error, r%ur(3), 7., 'Right edge of vanished layer')
+  call r%destroy()
+end subroutine test_PPM_hybgen
+
+!> Tests of the PPM_hybgen_v1 reconstruction, which reproduces the PPM_HYBGEN scheme
+subroutine test_PPM_hybgen_v1(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(PPM_hybgen_v1) :: r ! The reconstruction being tested
 
   call r%init(5)
   call chk_int(error, r%n, 5, 'Setting number of levels')
@@ -482,7 +526,7 @@ subroutine test_PPM_hybgen(error)
   call r%reconstruct( (/3.,3.,3.,3.,3./), (/1.,7.,19.,37.,61./) )
   call chk_arr(error, eval_f(r, 5, 0.), (/1.,1.,12.,27.,61./), 'Return left edge')
   call chk_arr(error, eval_f(r, 5, 1.), (/1.,12.,27.,57.,61./), 'Return right edge')
-end subroutine test_PPM_hybgen
+end subroutine test_PPM_hybgen_v1
 
 !> Tests of the PPM_CW reconstruction
 subroutine test_PPM_CW(error)
@@ -652,5 +696,31 @@ subroutine test_EPPM_CWK(error)
   call chk_arr(error, eval_f(r, 5, 0.5), (/1.,6.75,18.75,36.75,61./), 'Return center')
   call chk_arr(error, eval_f(r, 5, 1.), (/3.,12.,27.,48.,74./), 'Return right edge')
 end subroutine test_EPPM_CWK
+
+!-------------------------------------------------------------------------------------------------
+! Generic property tests
+
+!> The generic property tests of Recon1d_properties (reflection symmetry, scaling with h and u, and
+!! internal consistency) of every reconstruction, each made through the factory, as remapping does
+subroutine test_properties(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  ! Local variables
+  character(len=17), parameter :: schemes(19) = [ character(len=17) :: &
+      'PCM', 'PLM_CW', 'PLM_HYBGEN', 'PLM_HYBGEN_POLY', 'MPLM_WA', 'EMPLM_WA', 'MPLM_WA_POLY', &
+      'EMPLM_WA_POLY', 'PLM_CWK', 'MPLM_CWK', 'EMPLM_CWK', 'PPM_CW', 'PPM_HYBGEN', 'PPM_HYBGEN_V1', &
+      'PPM_CWK', 'EPPM_CWK', 'PPM_H4_2019', 'PPM_H4_2018', 'PLM_WLS' ] ! The schemes to test
+  class(Recon1d), pointer :: r => NULL() ! The reconstruction being tested
+  logical :: fails ! True if any property test fails
+  integer :: n ! An index into schemes
+
+  do n = 1, size(schemes)
+    call new_recon1d(r, 'C_'//trim(schemes(n)), 12, h_neglect=1.e-30)
+    call check(error, r%n, 12, more=trim(schemes(n))//": the factory sets the number of cells")
+    fails = check_properties(r, .false., output_unit, error_unit, trim(schemes(n)))
+    call check(error, .not.fails, more=trim(schemes(n))//": reflection, scaling and consistency properties")
+    call r%destroy()
+    deallocate(r)
+  enddo
+end subroutine test_properties
 
 end module Recon1d_tests

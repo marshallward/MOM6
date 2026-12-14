@@ -22,7 +22,7 @@ public EMPLM_WA
 !! - average()              -> recon1d_mplm_wa           -> recon1d_plm_cw.average()
 !! - f()                    -> recon1d_mplm_wa           -> recon1d_plm_cw.f()
 !! - dfdx()                 -> recon1d_mplm_wa           -> recon1d_plm_cw.dfdx()
-!! - check_reconstruction() -> recon1d_mplm_wa.check_reconstruction()
+!! - check_reconstruction() -> recon1d_plm.check_reconstruction()
 !! - destroy()              -> recon1d_mplm_wa           -> recon1d_plm_cw.destroy()
 !! - remap_to_sub_grid()    -> recon1d_mplm_wa           -> recon1d_plm_cw        -> recon1d_type.remap_to_sub_grid()
 !! - init_parent()          -> recon1d_mplm_wa           -> recon1d_plm_cw.init()
@@ -32,10 +32,19 @@ type, extends (MPLM_WA) :: EMPLM_WA
 contains
   !> Implementation of the EMPLM_WA reconstruction with boundary extrapolation
   procedure :: reconstruct => reconstruct
+  !> The fewest cells in a column that EMPLM_WA can be used for, which is three
+  procedure, nopass :: min_cells => three_cells
 
 end type EMPLM_WA
 
 contains
+
+!> Returns 3, the fewest cells that EMPLM_WA can be used for
+integer function three_cells()
+
+  three_cells = 3
+
+end function three_cells
 
 !> Calculate a 1D PLM reconstruction based on h(:) and u(:)
 subroutine reconstruct(this, h, u)

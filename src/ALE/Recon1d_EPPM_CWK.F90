@@ -28,7 +28,7 @@ public EPPM_CWK
 !! - average()              -> recon1d_ppm_cwk.average()
 !! - f()                    -> recon1d_ppm_cwk.f()
 !! - dfdx()                 -> recon1d_ppm_cwk.dfdx()
-!! - check_reconstruction() -> recon1d_ppm_cwk.check_reconstruction()
+!! - check_reconstruction() -> recon1d_ppm.check_reconstruction()
 !! - destroy()              -> recon1d_ppm_cwk.destroy()
 !! - remap_to_sub_grid()    -> recon1d_type.remap_to_sub_grid()
 !! - init_parent()          -> recon1d_ppm_cwk.init()
@@ -38,10 +38,19 @@ type, extends (PPM_CWK) :: EPPM_CWK
 contains
   !> Implementation of the EPPM_CWK reconstruction
   procedure :: reconstruct => reconstruct
+  !> The fewest cells in a column that EPPM_CWK can be used for, which is three
+  procedure, nopass :: min_cells => three_cells
 
 end type EPPM_CWK
 
 contains
+
+!> Returns 3, the fewest cells that EPPM_CWK can be used for
+integer function three_cells()
+
+  three_cells = 3
+
+end function three_cells
 
 !> Calculate a 1D EPPM_CWK reconstructions based on h(:) and u(:)
 subroutine reconstruct(this, h, u)

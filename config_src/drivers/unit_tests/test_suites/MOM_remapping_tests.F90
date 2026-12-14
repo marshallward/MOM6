@@ -71,6 +71,7 @@ subroutine collect_tests(tests)
     new_unittest("recon consistency C_PPM_H4_2018", test_consist_C_PPM_H4_2018), &
     new_unittest("recon consistency C_PPM_H4_2019", test_consist_C_PPM_H4_2019), &
     new_unittest("recon consistency C_PPM_HYBGEN", test_consist_C_PPM_HYBGEN), &
+    new_unittest("recon consistency C_PPM_HYBGEN_V1", test_consist_C_PPM_HYBGEN_V1), &
     new_unittest("recon consistency C_PPM_CW", test_consist_C_PPM_CW), &
     new_unittest("recon consistency C_PPM_CWK", test_consist_C_PPM_CWK), &
     new_unittest("recon consistency C_EPPM_CWK", test_consist_C_EPPM_CWK), &
@@ -89,6 +90,7 @@ subroutine collect_tests(tests)
     new_unittest("preserve uniform C_PPM_H4_2019", test_uniform_C_PPM_H4_2019), &
     new_unittest("preserve uniform C_PPM_H4_2018", test_uniform_C_PPM_H4_2018), &
     new_unittest("preserve uniform C_PPM_HYBGEN", test_uniform_C_PPM_HYBGEN), &
+    new_unittest("preserve uniform C_PPM_HYBGEN_V1", test_uniform_C_PPM_HYBGEN_V1), &
     new_unittest("preserve uniform C_PPM_CW", test_uniform_C_PPM_CW), &
     new_unittest("preserve uniform C_PPM_CWK", test_uniform_C_PPM_CWK), &
     new_unittest("preserve uniform C_EPPM_CWK", test_uniform_C_EPPM_CWK), &
@@ -101,10 +103,24 @@ subroutine collect_tests(tests)
     new_unittest("unchanged grid C_MPLM_CWK", test_unchanged_C_MPLM_CWK), &
     new_unittest("unchanged grid C_EMPLM_CWK", test_unchanged_C_EMPLM_CWK), &
     new_unittest("unchanged grid C_PPM_HYBGEN", test_unchanged_C_PPM_HYBGEN), &
+    new_unittest("unchanged grid C_PPM_HYBGEN_V1", test_unchanged_C_PPM_HYBGEN_V1), &
     new_unittest("unchanged grid C_PPM_CW", test_unchanged_C_PPM_CW), &
     new_unittest("unchanged grid C_PPM_CWK", test_unchanged_C_PPM_CWK), &
     new_unittest("unchanged grid C_EPPM_CWK", test_unchanged_C_EPPM_CWK), &
     new_unittest("unchanged grid C_PLM_WLS", test_unchanged_C_PLM_WLS), &
+    new_unittest("reflection C_PCM", test_reflect_C_PCM), &
+    new_unittest("reflection C_PLM_CW", test_reflect_C_PLM_CW), &
+    new_unittest("reflection C_PLM_HYBGEN", test_reflect_C_PLM_HYBGEN), &
+    new_unittest("reflection C_MPLM_WA", test_reflect_C_MPLM_WA), &
+    new_unittest("reflection C_EMPLM_WA", test_reflect_C_EMPLM_WA), &
+    new_unittest("reflection C_PLM_CWK", test_reflect_C_PLM_CWK), &
+    new_unittest("reflection C_MPLM_CWK", test_reflect_C_MPLM_CWK), &
+    new_unittest("reflection C_EMPLM_CWK", test_reflect_C_EMPLM_CWK), &
+    new_unittest("reflection C_PPM_CW", test_reflect_C_PPM_CW), &
+    new_unittest("reflection C_PPM_HYBGEN", test_reflect_C_PPM_HYBGEN), &
+    new_unittest("reflection C_PPM_CWK", test_reflect_C_PPM_CWK), &
+    new_unittest("reflection C_EPPM_CWK", test_reflect_C_EPPM_CWK), &
+    new_unittest("reflection C_PLM_WLS", test_reflect_C_PLM_WLS), &
     new_unittest("compare PPM_CW <-> PPM_HYBGEN", test_compare_1), &
     new_unittest("compare PPM_CW <-> PPM_HYBGEN OM4", test_compare_2), &
     new_unittest("compare PPM_CW <-> PPM_HYBGEN Extrap", test_compare_3), &
@@ -119,7 +135,7 @@ subroutine collect_tests(tests)
     new_unittest("compare PPM_H4 <-> C_PPM_H4_2019", test_compare_12), &
     new_unittest("compare PPM_H4 bounded <-> C_PPM_H4_2019", test_compare_13), &
     new_unittest("compare PLM_HYBGEN bounded <-> C_PLM_hybgen_poly", test_compare_14), &
-    new_unittest("compare PPM_HYBGEN bounded <-> C_PPM_hybgen", test_compare_15) ]
+    new_unittest("compare PPM_HYBGEN bounded <-> C_PPM_hybgen_v1", test_compare_15) ]
 end subroutine collect_tests
 
 !> Check the remapping_core_w function for PPM_H4
@@ -972,6 +988,84 @@ subroutine check_unchanged_grid(error, scheme)
   call end_remapping(remapCS)
 end subroutine check_unchanged_grid
 
+!> Test that remapping a reflected (inverted) column gives the reflected result, bitwise
+subroutine check_reflection(error, scheme)
+  type(error_type), allocatable, intent(inout) :: error !< All failures, if any
+  character(len=*),   intent(in)    :: scheme  !< Name of scheme to use
+  ! Local variables
+  type(remapping_CS) :: remapCS !< Remapping control structure
+  real :: h0(n_rand), h0r(n_rand) ! Source grid and its reflection [H but really nondim]
+  real :: u0(n_rand), u0r(n_rand) ! Source values and their reflection [A]
+  real :: h1(2*n_rand+1), h1r(2*n_rand+1) ! Target grid and its reflection [H but really nondim]
+  real :: u1(2*n_rand+1), u1r(2*n_rand+1) ! Target values, and the values remapped from the
+                                          ! reflected column [A]
+  real :: r ! A random number [nondim]
+  real :: z_top ! Position of the top of a source cell [H but really nondim]
+  real :: z_int, z_prev ! Positions of a target interface and the previous one [H but really nondim]
+  real, parameter :: frac(6) = (/0.125, 0.25, 0.375, 0.625, 0.75, 0.875/) ! Dyadic fractions of a
+                                         ! source cell at which a target interface can lie [nondim]
+  integer :: first_iter ! The first iteration that was not reflection symmetric, or 0 if none
+  integer :: n_bad ! The number of iterations that were not reflection symmetric
+  integer :: iter ! Loop counter
+  integer :: k, n1 ! A source cell index and the number of target cells
+
+  call initialize_remapping(remapCS, scheme, nk=n_rand, h_neglect=h_neglect, &
+                            force_bounds_in_subcell=.false., &
+                            force_bounds_in_target=.false., &
+                            better_force_bounds_in_target=.true., &
+                            offset_tgt_summation=.false., &
+                            om4_remap_via_sub_cells=.false.)
+
+  call seed_random_numbers()
+
+  first_iter = 0 ; n_bad = 0
+  do iter = 1, num_comp_samp
+    ! Source cells are vanished (5%) or have widths of 1, 1/2, 1/4 or 1/8
+    do k = 1, n_rand
+      call random_number( r ) ! In range 0-1
+      if (r < 0.05) then
+        h0(k) = 0.
+      else
+        h0(k) = 2.**(-int(4.*r))
+      endif
+    enddo
+    if (maxval(h0) == 0.) h0(1) = 1.
+    call random_number( u0 ) ! In range 0-1
+
+    ! One target interface within each thick source cell, sometimes with a vanished target cell
+    n1 = 0 ; z_top = 0. ; z_prev = 0.
+    do k = 1, n_rand
+      if (h0(k) > 0.) then
+        call random_number( r ) ! In range 0-1
+        z_int = z_top + frac(1+int(6.*r)) * h0(k)
+        n1 = n1 + 1 ; h1(n1) = z_int - z_prev ; z_prev = z_int
+        call random_number( r ) ! In range 0-1
+        if (r < 0.1) then ; n1 = n1 + 1 ; h1(n1) = 0. ; endif ! A vanished target cell
+      endif
+      z_top = z_top + h0(k)
+    enddo
+    n1 = n1 + 1 ; h1(n1) = z_top - z_prev
+
+    ! The reflected column
+    h0r(:) = h0(n_rand:1:-1)
+    u0r(:) = u0(n_rand:1:-1)
+    h1r(1:n1) = h1(n1:1:-1)
+
+    call remapping_core_h( remapCS, n_rand, h0, u0, n1, h1(1:n1), u1(1:n1) )
+    call remapping_core_h( remapCS, n_rand, h0r, u0r, n1, h1r(1:n1), u1r(1:n1) )
+    if ( any( u1(1:n1) /= u1r(n1:1:-1) ) ) then
+      if (first_iter == 0) first_iter = iter ! Only note the first error
+      n_bad = n_bad + 1
+    endif
+  enddo
+
+  if (n_bad > 0) call fail(error, trim(to_string(num_comp_samp))//' reflection tests of '//scheme, &
+                           to_string(n_bad)//' columns were not reflection symmetric, the first at iteration '// &
+                           to_string(first_iter))
+
+  call end_remapping(remapCS)
+end subroutine check_reflection
+
 !> Test that two remapping schemes give bitwise identical answers.
 !!
 !! The source and target grids are random and, by default, 5% of the layers in each are vanished.
@@ -1504,12 +1598,129 @@ subroutine test_compare_14(error)
        99990101, .false., .false., .true., 7, 4)
 end subroutine test_compare_14
 
-!> Compare PPM_HYBGEN bounded <-> C_PPM_hybgen
+!> Compare PPM_HYBGEN bounded <-> C_PPM_hybgen_v1, which reproduces it
 subroutine test_compare_15(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
 
-  call check_compare_schemes(error, 'PPM_HYBGEN bounded <-> C_PPM_hybgen', 'PPM_HYBGEN', 'C_PPM_HYBGEN', &
+  call check_compare_schemes(error, 'PPM_HYBGEN bounded <-> C_PPM_hybgen_v1', 'PPM_HYBGEN', 'C_PPM_HYBGEN_V1', &
        99990101, .false., .false., .true., 7, 4)
 end subroutine test_compare_15
+
+!> Reconstruction consistency of C_PPM_HYBGEN_V1
+subroutine test_consist_C_PPM_HYBGEN_V1(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+
+  call check_recon_consistency(error, 'C_PPM_HYBGEN_V1')
+end subroutine test_consist_C_PPM_HYBGEN_V1
+
+!> Preserve uniform C_PPM_HYBGEN_V1
+subroutine test_uniform_C_PPM_HYBGEN_V1(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+
+  call check_preserve_uniform(error, 'C_PPM_HYBGEN_V1')
+end subroutine test_uniform_C_PPM_HYBGEN_V1
+
+!> Unchanged grid C_PPM_HYBGEN_V1
+subroutine test_unchanged_C_PPM_HYBGEN_V1(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+
+  call check_unchanged_grid(error, 'C_PPM_HYBGEN_V1')
+end subroutine test_unchanged_C_PPM_HYBGEN_V1
+
+! Remapping is reflection symmetric for these schemes.  It is not for C_PLM_HYBGEN_POLY,
+! C_MPLM_WA_POLY, C_EMPLM_WA_POLY and C_PPM_H4_2018, by design, since they reproduce the OM4-era
+! schemes, nor reliably for C_PPM_HYBGEN_V1 and C_PPM_H4_2019, which can differ with fused
+! multiply-adds.
+
+!> Reflection symmetry of remapping with C_PCM
+subroutine test_reflect_C_PCM(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+
+  call check_reflection(error, 'C_PCM')
+end subroutine test_reflect_C_PCM
+
+!> Reflection symmetry of remapping with C_PLM_CW
+subroutine test_reflect_C_PLM_CW(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+
+  call check_reflection(error, 'C_PLM_CW')
+end subroutine test_reflect_C_PLM_CW
+
+!> Reflection symmetry of remapping with C_PLM_HYBGEN
+subroutine test_reflect_C_PLM_HYBGEN(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+
+  call check_reflection(error, 'C_PLM_HYBGEN')
+end subroutine test_reflect_C_PLM_HYBGEN
+
+!> Reflection symmetry of remapping with C_MPLM_WA
+subroutine test_reflect_C_MPLM_WA(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+
+  call check_reflection(error, 'C_MPLM_WA')
+end subroutine test_reflect_C_MPLM_WA
+
+!> Reflection symmetry of remapping with C_EMPLM_WA
+subroutine test_reflect_C_EMPLM_WA(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+
+  call check_reflection(error, 'C_EMPLM_WA')
+end subroutine test_reflect_C_EMPLM_WA
+
+!> Reflection symmetry of remapping with C_PLM_CWK
+subroutine test_reflect_C_PLM_CWK(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+
+  call check_reflection(error, 'C_PLM_CWK')
+end subroutine test_reflect_C_PLM_CWK
+
+!> Reflection symmetry of remapping with C_MPLM_CWK
+subroutine test_reflect_C_MPLM_CWK(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+
+  call check_reflection(error, 'C_MPLM_CWK')
+end subroutine test_reflect_C_MPLM_CWK
+
+!> Reflection symmetry of remapping with C_EMPLM_CWK
+subroutine test_reflect_C_EMPLM_CWK(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+
+  call check_reflection(error, 'C_EMPLM_CWK')
+end subroutine test_reflect_C_EMPLM_CWK
+
+!> Reflection symmetry of remapping with C_PPM_CW
+subroutine test_reflect_C_PPM_CW(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+
+  call check_reflection(error, 'C_PPM_CW')
+end subroutine test_reflect_C_PPM_CW
+
+!> Reflection symmetry of remapping with C_PPM_HYBGEN
+subroutine test_reflect_C_PPM_HYBGEN(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+
+  call check_reflection(error, 'C_PPM_HYBGEN')
+end subroutine test_reflect_C_PPM_HYBGEN
+
+!> Reflection symmetry of remapping with C_PPM_CWK
+subroutine test_reflect_C_PPM_CWK(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+
+  call check_reflection(error, 'C_PPM_CWK')
+end subroutine test_reflect_C_PPM_CWK
+
+!> Reflection symmetry of remapping with C_EPPM_CWK
+subroutine test_reflect_C_EPPM_CWK(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+
+  call check_reflection(error, 'C_EPPM_CWK')
+end subroutine test_reflect_C_EPPM_CWK
+
+!> Reflection symmetry of remapping with C_PLM_WLS
+subroutine test_reflect_C_PLM_WLS(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+
+  call check_reflection(error, 'C_PLM_WLS')
+end subroutine test_reflect_C_PLM_WLS
 
 end module MOM_remapping_tests

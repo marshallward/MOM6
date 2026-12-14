@@ -27,7 +27,7 @@ public EMPLM_CWK
 !! - average()              -> recon1d_mplm_cwk -> recon1d_plm_cw.average()
 !! - f()                    -> recon1d_mplm_cwk -> recon1d_plm_cw.f()
 !! - dfdx()                 -> recon1d_mplm_cwk -> recon1d_plm_cw.dfdx()
-!! - check_reconstruction() -> recon1d_mplm_cwk.check_reconstruction()
+!! - check_reconstruction() -> recon1d_plm.check_reconstruction()
 !! - destroy()              -> recon1d_mplm_cwk -> recon1d_plm_cw.destroy()
 !! - remap_to_sub_grid()    -> recon1d_type.remap_to_sub_grid()
 !! - init_parent()          -> init()
@@ -37,10 +37,19 @@ type, extends (MPLM_CWK) :: EMPLM_CWK
 contains
   !> Implementation of the EMPLM_CWK reconstruction
   procedure :: reconstruct => reconstruct
+  !> The fewest cells in a column that EMPLM_CWK can be used for, which is three
+  procedure, nopass :: min_cells => three_cells
 
 end type EMPLM_CWK
 
 contains
+
+!> Returns 3, the fewest cells that EMPLM_CWK can be used for
+integer function three_cells()
+
+  three_cells = 3
+
+end function three_cells
 
 !> Calculate a 1D PLM reconstructions based on h(:) and u(:)
 subroutine reconstruct(this, h, u)

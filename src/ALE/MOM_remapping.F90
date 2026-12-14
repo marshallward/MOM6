@@ -20,25 +20,7 @@ use PPM_functions, only : PPM_monotonicity
 use PQM_functions, only : PQM_reconstruction, PQM_boundary_extrapolation_v1
 use MOM_hybgen_remap, only : hybgen_plm_coefs, hybgen_ppm_coefs, hybgen_weno_coefs
 
-use Recon1d_type, only : Recon1d
-use Recon1d_PCM, only : PCM
-use Recon1d_PLM_CW, only : PLM_CW
-use Recon1d_PLM_hybgen, only : PLM_hybgen
-use Recon1d_PLM_hybgen_poly, only : PLM_hybgen_poly
-use Recon1d_PLM_CWK, only : PLM_CWK
-use Recon1d_MPLM_CWK, only : MPLM_CWK
-use Recon1d_EMPLM_CWK, only : EMPLM_CWK
-use Recon1d_MPLM_WA, only : MPLM_WA
-use Recon1d_EMPLM_WA, only : EMPLM_WA
-use Recon1d_MPLM_WA_poly, only : MPLM_WA_poly
-use Recon1d_EMPLM_WA_poly, only : EMPLM_WA_poly
-use Recon1d_PPM_CW, only : PPM_CW
-use Recon1d_PPM_hybgen, only : PPM_hybgen
-use Recon1d_PPM_CWK, only : PPM_CWK
-use Recon1d_EPPM_CWK, only : EPPM_CWK
-use Recon1d_PPM_H4_2019, only : PPM_H4_2019
-use Recon1d_PPM_H4_2018, only : PPM_H4_2018
-use Recon1d_PLM_WLS, only : PLM_WLS
+use Recon1d_factory, only : Recon1d, new_recon1d
 
 implicit none ; private
 
@@ -160,9 +142,9 @@ subroutine remapping_set_param(CS, remapping_scheme, boundary_extrapolation,  &
 
   if (present(remapping_scheme)) then
     call setReconstructionType( remapping_scheme, CS )
-    if (index(trim(remapping_scheme),'C_')>0) then
+    if (index(uppercase(trim(remapping_scheme)),'C_')>0) then
       if (present(nk)) then
-        call CS%reconstruction%init(nk, h_neglect=h_neglect)
+        call new_recon1d(CS%reconstruction, remapping_scheme, nk, h_neglect=h_neglect)
       else
         call MOM_error( FATAL, 'MOM_remapping, remapping_set_param: '//&
            'Using the Recon1d class for remapping requires nk to be passed' )
@@ -300,8 +282,8 @@ subroutine remapping_core_h(CS, n0, h0, u0, n1, h1, u1, net_err, PCM_cell)
     ! Uses: itgt_start, itgt_end, h1, h_sub, uh_sub, u_sub
     ! Sets: u1, uh_err
     call remap_sub_to_tgt_grid(n0, n1, h1, h_sub, u_sub, uh_sub, itgt_start, itgt_end, &
-                               CS%force_bounds_in_target, CS%offset_tgt_summation, &
-                               CS%better_force_bounds_in_target, u1, uh_err)
+                               CS%force_bounds_in_target, CS%better_force_bounds_in_target, &
+                               CS%offset_tgt_summation, u1, uh_err)
 
     ! Include the error remapping from source to sub-cells in the estimate of total remapping error
     uh_err = uh_err + u02_err
@@ -1759,59 +1741,11 @@ subroutine setReconstructionType(string,CS)
     case ("PQM_IH6IH5")
       CS%remapping_scheme = REMAPPING_PQM_IH6IH5
       degree = 4
-    case ("C_PCM")
-      allocate( PCM :: CS%reconstruction )
-      CS%remapping_scheme = REMAPPING_VIA_CLASS
-    case ("C_PLM_CW")
-      allocate( PLM_CW :: CS%reconstruction )
-      CS%remapping_scheme = REMAPPING_VIA_CLASS
-    case ("C_PLM_HYBGEN")
-      allocate( PLM_hybgen :: CS%reconstruction )
-      CS%remapping_scheme = REMAPPING_VIA_CLASS
-    case ("C_PLM_HYBGEN_POLY")
-      allocate( PLM_hybgen_poly :: CS%reconstruction )
-      CS%remapping_scheme = REMAPPING_VIA_CLASS
-    case ("C_MPLM_WA")
-      allocate( MPLM_WA :: CS%reconstruction )
-      CS%remapping_scheme = REMAPPING_VIA_CLASS
-    case ("C_EMPLM_WA")
-      allocate( EMPLM_WA :: CS%reconstruction )
-      CS%remapping_scheme = REMAPPING_VIA_CLASS
-    case ("C_MPLM_WA_POLY")
-      allocate( MPLM_WA_poly :: CS%reconstruction )
-      CS%remapping_scheme = REMAPPING_VIA_CLASS
-    case ("C_EMPLM_WA_POLY")
-      allocate( EMPLM_WA_poly :: CS%reconstruction )
-      CS%remapping_scheme = REMAPPING_VIA_CLASS
-    case ("C_PLM_CWK")
-      allocate( PLM_CWK :: CS%reconstruction )
-      CS%remapping_scheme = REMAPPING_VIA_CLASS
-    case ("C_MPLM_CWK")
-      allocate( MPLM_CWK :: CS%reconstruction )
-      CS%remapping_scheme = REMAPPING_VIA_CLASS
-    case ("C_EMPLM_CWK")
-      allocate( EMPLM_CWK :: CS%reconstruction )
-      CS%remapping_scheme = REMAPPING_VIA_CLASS
-    case ("C_PPM_CW")
-      allocate( PPM_CW :: CS%reconstruction )
-      CS%remapping_scheme = REMAPPING_VIA_CLASS
-    case ("C_PPM_HYBGEN")
-      allocate( PPM_hybgen :: CS%reconstruction )
-      CS%remapping_scheme = REMAPPING_VIA_CLASS
-    case ("C_PPM_CWK")
-      allocate( PPM_CWK :: CS%reconstruction )
-      CS%remapping_scheme = REMAPPING_VIA_CLASS
-    case ("C_EPPM_CWK")
-      allocate( EPPM_CWK :: CS%reconstruction )
-      CS%remapping_scheme = REMAPPING_VIA_CLASS
-    case ("C_PPM_H4_2019")
-      allocate( PPM_H4_2019 :: CS%reconstruction )
-      CS%remapping_scheme = REMAPPING_VIA_CLASS
-    case ("C_PPM_H4_2018")
-      allocate( PPM_H4_2018 :: CS%reconstruction )
-      CS%remapping_scheme = REMAPPING_VIA_CLASS
-    case ("C_PLM_WLS")
-      allocate( PLM_WLS :: CS%reconstruction )
+    case ("C_PCM", "C_PLM_CW", "C_PLM_HYBGEN", "C_PLM_HYBGEN_POLY", "C_MPLM_WA", "C_EMPLM_WA", &
+          "C_MPLM_WA_POLY", "C_EMPLM_WA_POLY", "C_PLM_CWK", "C_MPLM_CWK", "C_EMPLM_CWK", "C_PPM_CW", &
+          "C_PPM_HYBGEN", "C_PPM_HYBGEN_V1", "C_PPM_CWK", "C_EPPM_CWK", "C_PPM_H4_2019", &
+          "C_PPM_H4_2018", "C_PLM_WLS")
+      ! The reconstruction itself is created by new_recon1d(), which also needs the number of cells
       CS%remapping_scheme = REMAPPING_VIA_CLASS
     case default
       call MOM_error(FATAL, "setReconstructionType: "//&
@@ -1826,6 +1760,10 @@ end subroutine setReconstructionType
 subroutine end_remapping(CS)
   type(remapping_CS), intent(inout) :: CS !< Remapping control structure
 
+  if (associated(CS%reconstruction)) then
+    call CS%reconstruction%destroy()
+    deallocate( CS%reconstruction )
+  endif
   CS%degree = 0
 
 end subroutine end_remapping

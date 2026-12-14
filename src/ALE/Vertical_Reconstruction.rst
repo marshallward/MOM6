@@ -57,7 +57,7 @@ The following table summarizes the OM4-era and Hycom-ported methods and routines
      - regrid_edge_values::edge_values_implicit_h6() regrid_edge_values::edge_slopes_implicit_h5() pqm_functions::pqm_reconstruction() (calls pqm_functions::pqm_limiter()) (opt. pqm_functions::pqm_boundary_extrapolation_v1())
 
 
-The following table summarizes the newly refactored methods based on the class recon1d_type::recon1d. These are also controlled by the runtime parameter ``REMAPPING_SCHEME`` but the branch point is in the form of a type allocation during initialization in mom_remapping::setreconstructiontype().
+The following table summarizes the newly refactored methods based on the class recon1d_type::recon1d. These are also controlled by the runtime parameter ``REMAPPING_SCHEME`` but the branch point is in the form of a type allocation in recon1d_factory::new_recon1d().
 
 .. list-table::
    :header-rows: 1
@@ -72,7 +72,7 @@ The following table summarizes the newly refactored methods based on the class r
      - Piecewise Linear Method (faithful to Colella and Woodward :cite:`colella1984`)
      - :api:`recon1d_plm_cw`
    * - C_PLM_HYBGEN
-     - PLM ported from Hycom (equivalent to PLM_HYBGEN except for vanished intervals)
+     - PLM ported from Hycom, with reflection symmetric evaluation
      - :api:`recon1d_plm_hybgen`
    * - C_PLM_HYBGEN_POLY
      - PLM ported from Hycom (equivalent to PLM_HYBGEN)
@@ -81,13 +81,13 @@ The following table summarizes the newly refactored methods based on the class r
      - Monotonized Piecewise Linear Method (faithful to White and Adcroft :cite:`white2008`)
      - :api:`recon1d_mplm_wa`
    * - C_MPLM_WA_POLY
-     - MPLM using polynomial representation (euivalent to PLM)
+     - MPLM using polynomial representation (equivalent to PLM)
      - :api:`recon1d_mplm_wa_poly`
    * - C_EMPLM_WA
      - Boundary extrapolation of MPLM_WA (faithful to White and Adcroft :cite:`white2008`)
      - :api:`recon1d_emplm_wa`
    * - C_EMPLM_WA_POLY
-     - Boundary extrapolation of MPLM using polynomial repesentation (equivalent to PLM)
+     - Boundary extrapolation of MPLM using polynomial representation (equivalent to PLM with boundary extrapolation)
      - :api:`recon1d_emplm_wa_poly`
    * - C_PLM_CWK
      - Piecewise Linear Method in index space (grid independent)
@@ -96,14 +96,17 @@ The following table summarizes the newly refactored methods based on the class r
      - Monotonized Piecewise Linear Method in index space (grid independent)
      - :api:`recon1d_mplm_cwk`
    * - C_EMPLM_CWK
-     - Boundary extrapolatino of Monotonized Piecewise Linear Method in index space (grid independent)
+     - Boundary extrapolation of Monotonized Piecewise Linear Method in index space (grid independent)
      - :api:`recon1d_emplm_cwk`
    * - C_PPM_CW
-     - Piecewise Linear Method (faithful to Colella and Woodward :cite:`colella1984`)
+     - Piecewise Parabolic Method (faithful to Colella and Woodward :cite:`colella1984`)
      - :api:`recon1d_ppm_cw`
    * - C_PPM_HYBGEN
-     - PPM (equivalent to PPM_HYBGEN)
+     - PPM following hybgen, with reflection symmetric evaluation
      - :api:`recon1d_ppm_hybgen`
+   * - C_PPM_HYBGEN_V1
+     - PPM (equivalent to PPM_HYBGEN)
+     - :api:`recon1d_ppm_hybgen_v1` (extends :api:`recon1d_ppm_cw`)
    * - C_PPM_H4_2018
      - (equivalent to PPM_H4 with answers circa 2018)
      - :api:`recon1d_ppm_h4_2018`
@@ -114,11 +117,14 @@ The following table summarizes the newly refactored methods based on the class r
      - Piecewise Parabolic Method in index space (grid independent)
      - :api:`recon1d_ppm_cwk`
    * - C_EPPM_CWK
-     - Piecewise Parabolic Method in index space (grid independent)
+     - Boundary extrapolation of Piecewise Parabolic Method in index space (grid independent)
      - :api:`recon1d_eppm_cwk` (extends :api:`recon1d_ppm_cwk`)
+   * - C_PLM_WLS
+     - Piecewise Linear Method using weighted conservative least squares
+     - :api:`recon1d_plm_wls`
 
 
-The motivation for some of the schemes in the last table was to recover certain numerical of computationsl properties, summarized in the next table.
+The motivation for some of the class-based schemes was to recover certain numerical or computational properties, summarized in the next table.
 
 .. list-table::
    :header-rows: 1
@@ -236,7 +242,7 @@ The motivation for some of the schemes in the last table was to recover certain 
      - No
      -
      - Yes
-     - Pass
+     - Fail
    * - C_PLM_CWK
      - Edge values
      - Yes
@@ -262,6 +268,12 @@ The motivation for some of the schemes in the last table was to recover certain 
      - Yes
      - Pass
    * - C_PPM_HYBGEN
+     - Edge values
+     - - forced
+     - Yes
+     - Yes
+     - Pass
+   * - C_PPM_HYBGEN_V1
      - Edge values
      - - forced
      - Yes

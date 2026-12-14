@@ -16,7 +16,7 @@ module MOM_hybgen_remap_tests
 
 use MOM_hybgen_remap, only : hybgen_plm_coefs, hybgen_ppm_coefs, hybgen_weno_coefs
 use Recon1d_PLM_hybgen, only : PLM_hybgen
-use Recon1d_PPM_hybgen, only : PPM_hybgen
+use Recon1d_PPM_hybgen_v1, only : PPM_hybgen_v1
 use MOM_remapping, only : remapping_CS, initialize_remapping, remapping_core_h, end_remapping
 use testdrive, only : error_type, new_unittest, unittest_type, to_string
 use MOM_testdrive_utils, only : check_real, check_real_array
@@ -67,7 +67,7 @@ subroutine collect_tests(tests)
     new_unittest("WENO PCM_lay and thin layers use PCM", test_weno_pcm_thin), &
     new_unittest("WENO is symmetric under reversing the column", test_weno_reversal), &
     new_unittest("PLM_hybgen reconstruction agrees with hybgen_plm_coefs", test_plm_vs_recon1d), &
-    new_unittest("PPM_hybgen reconstruction agrees with hybgen_ppm_coefs for linear data", test_ppm_vs_recon1d), &
+    new_unittest("PPM_hybgen_v1 reconstruction agrees with hybgen_ppm_coefs for linear data", test_ppm_vs_recon1d), &
     new_unittest("Remapping with the hybgen schemes conserves the column integral", test_remap_conservation) ]
 end subroutine collect_tests
 
@@ -577,11 +577,12 @@ subroutine test_plm_vs_recon1d(error)
   enddo
 end subroutine test_plm_vs_recon1d
 
-!> The PPM_hybgen reconstruction applies a second set of limiters after hybgen_ppm_coefs, so only
-!! cases where the original has no limiting, i.e. cell averages of linear data, are required to agree.
+!> The PPM_hybgen_v1 reconstruction, which reproduces the PPM_HYBGEN scheme, applies a second set of
+!! limiters after hybgen_ppm_coefs, so only cases where the original has no limiting, i.e. cell
+!! averages of linear data, are required to agree.
 subroutine test_ppm_vs_recon1d(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
-  type(PPM_hybgen) :: r ! The reconstruction being compared
+  type(PPM_hybgen_v1) :: r ! The reconstruction being compared
   real :: s(nk,1), edges(nk,2,1) ! Cell averages and PPM edge values [A]
   real :: xi(nk+1) ! Interface positions [H]
   integer :: k
