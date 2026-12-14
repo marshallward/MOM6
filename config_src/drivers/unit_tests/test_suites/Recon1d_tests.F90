@@ -61,7 +61,8 @@ subroutine collect_tests(tests)
     new_unittest("PPM_CWK reconstruction", test_PPM_CWK), &
     new_unittest("EPPM_CWK reconstruction", test_EPPM_CWK), &
     new_unittest("PLM_WLS reconstruction", test_PLM_WLS), &
-    new_unittest("Reconstruction properties", test_properties) ]
+    new_unittest("Reconstruction properties", test_properties), &
+    new_unittest("Properties of a reconstruction that was not initialized", test_properties_uninitialized) ]
 end subroutine collect_tests
 
 !-------------------------------------------------------------------------------------------------
@@ -722,5 +723,17 @@ subroutine test_properties(error)
     deallocate(r)
   enddo
 end subroutine test_properties
+
+!> The generic property tests report a failure, rather than using the reconstruction, when the reconstruction has not
+!! been initialized
+subroutine test_properties_uninitialized(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  ! Local variables
+  type(PLM_CW) :: r ! A reconstruction that is not initialized
+  logical :: fails ! True if the property tests fail
+
+  fails = check_properties(r, .false., output_unit, output_unit, "uninitialized PLM_CW")
+  call check(error, fails, more="an uninitialized reconstruction is reported as failing the property tests")
+end subroutine test_properties_uninitialized
 
 end module Recon1d_tests
