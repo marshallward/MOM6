@@ -86,7 +86,8 @@ subroutine collect_tests(tests)
     new_unittest("a circular velocity has no divergence", test_circular_velocity), &
     new_unittest("a layered sponge from a file", test_sponge_layered), &
     new_unittest("an ALE sponge from a file with velocity sponges", test_sponge_ale), &
-    new_unittest("the user OBC configurations that only set the time dependence", test_user_OBCs) &
+    new_unittest("the user OBC configurations that only set the time dependence", test_user_OBCs), &
+    new_unittest("the idealized thickness configurations fill the water column", test_ideal_thickness) &
     ]
 end subroutine collect_tests
 
@@ -159,6 +160,49 @@ subroutine run_init(fx, st, ALE_CSp, frac_shelf_h, mass_shelf, sponge_CSp, ALE_s
     if (present(ALE_sponge_CSp)) ALE_sponge_CSp => ALE_sp_CSp
   end associate
 end subroutine run_init
+
+!> Each of the idealized thickness configurations that need no more than the default parameters fills the water
+!! column, so that its layer thicknesses add up to the depth of the ocean, and gives positive thicknesses.  The
+!! configurations are called with the temperature and salinity of a linear profile and with zero velocity.
+subroutine test_ideal_thickness(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type) :: fx ! The test fixture
+  type(init_state) :: st ! The state
+  type(ALE_CS), pointer :: ALE_CSp => NULL() ! No ALE
+  character(len=20) :: cfg(3) ! The thickness configurations
+  character(len=40) :: opt(3,2) ! The parameters that each configuration needs
+  real :: htot ! The total thickness of a column [m]
+  real :: eta_m ! The height of the sea surface above the rest height that the configuration gives [m]
+  real :: xn ! The normalized distance from the center of the SSH anomaly [nondim]
+  real, parameter :: pi = 4.0*atan(1.0) ! The ratio of the circumference of a circle to its diameter [nondim]
+  integer :: i, j, k, n
+
+  cfg = [character(len=20) :: "lock_exchange", "external_gwave", "sloshing"]
+  opt(1,:) = [character(len=40) :: 'FRONT_DISPLACEMENT = 20.0', 'THERMOCLINE_THICKNESS = 10.0']
+  opt(2,:) = [character(len=40) :: 'SSH_ANOMALY_HEIGHT = 0.5', 'SSH_ANOMALY_WIDTH = 100.0']
+  opt(3,:) = [character(len=40) :: 'SLOSHING_IC_AMPLITUDE = 10.0', 'S_REF = 35.0']
+  do n=1,size(cfg)
+    call start_test(fx, "state_ideal_"//trim(cfg(n)), [character(len=100) :: &
+        'THICKNESS_CONFIG = "'//trim(cfg(n))//'"', 'TS_CONFIG = "linear"', 'T_TOP = 20.0', 'T_RANGE = 10.0', &
+        'S_TOP = 35.0', 'S_RANGE = 2.0', 'VELOCITY_CONFIG = "zero"', opt(n,1), opt(n,2)])
+    call run_init(fx, st, ALE_CSp)
+    do j=fx%G%jsc,fx%G%jec ; do i=fx%G%isc,fx%G%iec
+      htot = 0.0
+      do k=1,fx%GV%ke ; htot = htot + st%h(i,j,k) * fx%GV%H_to_m ; enddo
+      eta_m = 0.0
+      if (n == 2) then
+        ! The cosine bell of the surface height is 0.5 m high and 100 km wide, around the middle of the domain
+        xn = min(1.0, abs((fx%G%geoLonT(i,j) - fx%G%west_lon - 0.5*fx%G%len_lon) / 100.0))
+        eta_m = 0.5 * 0.5 * (1.0 + cos(pi*xn))
+      endif
+      call check_real(error, htot, (fx%G%bathyT(i,j) * fx%US%Z_to_m) + eta_m, thr=1.0e-9, rel=.true., &
+                      more="the thicknesses fill the column, "//trim(cfg(n)))
+      call check(error, minval(st%h(i,j,:)) >= 0.0, .true., more="no negative thickness, "//trim(cfg(n)))
+    enddo ; enddo
+    call end_init(st)
+    call test_fixture_end(fx)
+  enddo
+end subroutine test_ideal_thickness
 
 !> Release the state
 subroutine end_init(st)
