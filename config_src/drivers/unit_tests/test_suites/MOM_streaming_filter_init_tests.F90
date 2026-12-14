@@ -12,13 +12,13 @@
 !! the filter that is written by hand in MOM_streaming_filter_tests.
 module MOM_streaming_filter_init_tests
 
-use MOM_restart, only : MOM_restart_CS, restart_init, restart_end
+use MOM_restart, only : MOM_restart_CS, restart_init, restart_end, set_initialized
 use MOM_streaming_filter, only : Filt_register, Filt_init, Filt_accum, Filter_CS
 use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end
 use MOM_testdrive_utils, only : check, check_real, check_real_array, check_int_array
 use MOM_time_manager, only : set_time
 use MOM_tidal_forcing, only : tidal_frequency
-use testdrive, only : error_type, new_unittest, unittest_type
+use testdrive, only : error_type, new_unittest, unittest_type, to_string
 
 implicit none ; private
 
@@ -33,7 +33,8 @@ subroutine collect_tests(tests)
   tests = [ &
     new_unittest("registration on each grid", test_register), &
     new_unittest("filter parameters are read and rescaled", test_params), &
-    new_unittest("first step of an initialized filter", test_first_step) ]
+    new_unittest("first step of an initialized filter", test_first_step), &
+    new_unittest("filters with state from a restart keep it", test_restarted_state) ]
 end subroutine collect_tests
 
 !> Collect the test of the frequencies of the filters that are looked up from the names of the tidal constituents.
@@ -157,6 +158,54 @@ subroutine test_first_step(error)
   call restart_end(restart_CS)
   call test_fixture_end(fx)
 end subroutine test_first_step
+
+!> A filter whose state variables are marked as initialized, as when they are found in a restart file, keeps its state
+!! s1 and u1, and the first step follows the filter equations from that state:
+!! s1 = c1 u1 + s1 and u1 = -c1 (s1 - alpha u) + c2 u1 with c1 = w dt and c2 = 1 - alpha c1.
+subroutine test_restarted_state(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type) :: fx ! The model setup
+  type(MOM_restart_CS), pointer :: restart_CS ! The restart registry
+  type(Filter_CS), target :: CS ! The control structure of the filters
+  real, allocatable :: u(:,:) ! The input field [A]
+  real, dimension(:,:,:), pointer :: u1 ! The output of the filters [A]
+  real :: w(2), alpha(2) ! The frequencies [rad s-1] and bandwidths [nondim]
+  real :: s0, u0, c1, c2, s_new, u_new ! The initial state, coefficients and the expected new state [A], [nondim]
+  real :: dt ! The time step [s]
+  integer :: i, j, k
+
+  call test_fixture_init(fx, "filter_restart", [character(len=60) :: 'FILTER_NAMES = "AA BB"', &
+             'FILTER_AA_OMEGA = 1.5e-4', 'FILTER_AA_ALPHA = 0.25', 'FILTER_BB_OMEGA = 7.0e-5', &
+             'FILTER_BB_ALPHA = 0.5'])
+  nullify(restart_CS)
+  call restart_init(fx%PF, restart_CS, restart_root="filter_restart")
+  call Filt_register(2, "ssh", "h", fx%G%HI, CS, restart_CS)
+  do k=1,2 ; do j=CS%js,CS%je ; do i=CS%is,CS%ie
+    CS%s1(i,j,k) = 0.3 + (0.01 * i) + (0.1 * k) ; CS%u1(i,j,k) = 0.7 - (0.02 * j) + (0.05 * k)
+  enddo ; enddo ; enddo
+  call set_initialized("Filter_ssh_s1", restart_CS)
+  call set_initialized("Filter_ssh_u1", restart_CS)
+  call Filt_init(fx%PF, fx%US, CS, restart_CS)
+  allocate(u(CS%is:CS%ie,CS%js:CS%je))
+  do j=CS%js,CS%je ; do i=CS%is,CS%ie ; u(i,j) = 1.0 + (0.5 * i) - (0.25 * j) ; enddo ; enddo
+  dt = 600.0 ; w = [1.5e-4, 7.0e-5] ; alpha = [0.25, 0.5]
+  nullify(u1)
+  call Filt_accum(u, u1, set_time(0), fx%US, CS)
+  call check_real(error, CS%s1(CS%is,CS%js,1), 0.3 + (0.01 * CS%is) + 0.1, thr=0.0, more="s1 kept by Filt_init")
+  call Filt_accum(u, u1, set_time(nint(dt)), fx%US, CS)
+  do k=1,2 ; do j=CS%js,CS%je,2 ; do i=CS%is,CS%ie,2
+    s0 = 0.3 + (0.01 * i) + (0.1 * k) ; u0 = 0.7 - (0.02 * j) + (0.05 * k)
+    c1 = w(k) * dt ; c2 = 1.0 - (alpha(k) * c1)
+    s_new = (c1 * u0) + s0
+    u_new = (-c1 * (s_new - (alpha(k) * u(i,j)))) + (c2 * u0)
+    call check_real(error, CS%s1(i,j,k), s_new, thr=1.0e-13, more="s1 after one step from a restart state, filter "// &
+                    to_string(k))
+    call check_real(error, u1(i,j,k), u_new, thr=1.0e-13, more="u1 after one step from a restart state, filter "// &
+                    to_string(k))
+  enddo ; enddo ; enddo
+  call restart_end(restart_CS)
+  call test_fixture_end(fx)
+end subroutine test_restarted_state
 
 !> If the target frequency is not given, it is that of the tidal constituent with the name of the filter.
 subroutine test_lookup(error)
