@@ -33,7 +33,7 @@ use testdrive, only : error_type, new_unittest, unittest_type
 
 implicit none ; private
 
-public :: collect_tests, collect_diag_tests, collect_shear_tests
+public :: collect_tests, collect_diag_tests, collect_shear_tests, collect_nonbous_tests
 public :: sd_case, begin, finish, set_stratified, run_driver, dt_s, dz_m, N2_ref, KD_ref, omega_s
 
 real, parameter :: dt_s = 900.0 !< The time step used for the tests [s]
@@ -106,6 +106,17 @@ subroutine collect_tests(tests)
     new_unittest("bottom boundary layer TKE is zero without bottom drag mixing", test_bbl_tke_off), &
     new_unittest("bottom boundary layer TKE from a velocity profile", test_bbl_tke) ]
 end subroutine collect_tests
+
+!> Collect the tests for the non-Boussinesq mode, which are all of them except the test of the values that the
+!! parameters are set to (the answer date is raised to the first one with the non-Boussinesq algorithms) and the test
+!! of the limit of the entrainment below the bulk mixed layer, which derives the thicknesses for Boussinesq layers
+subroutine collect_nonbous_tests(tests)
+  type(unittest_type), allocatable, intent(out) :: tests(:) !< Named tests
+  type(unittest_type), allocatable :: all_tests(:) ! All of the tests
+
+  call collect_tests(all_tests)
+  tests = [ all_tests(1:1), all_tests(3:20), all_tests(22:) ]
+end subroutine collect_nonbous_tests
 
 !> Collect the single test of the diffusivity driver with kappa-shear mixing.  The kappa-shear
 !! initialization can only be done once in a program, as the check for several shear-driven mixing schemes
