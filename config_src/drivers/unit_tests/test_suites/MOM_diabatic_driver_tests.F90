@@ -35,7 +35,7 @@ use MOM_tracer_flow_control, only : tracer_flow_control_CS
 use MOM_tracer_types, only : tracer_type
 use MOM_variables, only : thermo_var_ptrs, vertvisc_type, accel_diag_ptrs, cont_diag_ptrs
 use MOM_wave_interface, only : wave_parameters_CS
-use MOM_sponge, only : sponge_CS
+use MOM_sponge, only : sponge_CS, initialize_sponge, set_up_sponge_field, set_up_sponge_ML_density, sponge_end
 use MOM_ALE_sponge, only : ALE_sponge_CS, initialize_ALE_sponge, set_up_ALE_sponge_field, ALE_sponge_end
 use MOM_oda_incupd, only : oda_incupd_CS
 use MOM_internal_tides, only : int_tide_CS
@@ -89,6 +89,8 @@ type :: dia_case
   real, allocatable :: sp_rate(:,:) !< The inverse restoring time of the sponge [T-1 ~> s-1]
   real, allocatable :: sp_h(:,:,:)  !< The thicknesses of the sponge target layers [H ~> m or kg m-2]
   real, allocatable :: sp_T(:,:,:)  !< The temperature target of the sponge [C ~> degC]
+  real, allocatable :: sp_eta(:,:,:) !< The interface heights of the layered sponge target [Z ~> m]
+  real, allocatable :: sp_rho(:,:)  !< The target potential density of the layered sponge mixed layer [R ~> kg m-3]
   integer :: save_nkml = -1        !< The number of mixed layers of the shared grid to restore, if it was changed
   integer :: save_nkmb = -1        !< The number of mixed and buffer layers of the shared grid to restore
 end type dia_case
@@ -169,7 +171,7 @@ end function with_defaults
 
 !> Set up the parameters, the control structure and the arrays of the state for a test, with a uniform salinity
 !! of 35 ppt, no velocity and a stable temperature profile.
-subroutine begin(fx, c, name, params, ALE, lamult, sponge, nkml, nkbl)
+subroutine begin(fx, c, name, params, ALE, lamult, sponge, nkml, nkbl, layer_sponge, ml_dens)
   type(test_fixture_type), target, intent(inout) :: fx !< The model setup, which gets the parameters of the test
   type(dia_case), target,  intent(inout) :: c      !< The state and structures of the test
   character(len=*),        intent(in)    :: name   !< The name of the test
@@ -181,6 +183,11 @@ subroutine begin(fx, c, name, params, ALE, lamult, sponge, nkml, nkbl)
   integer,       optional, intent(in)    :: nkml   !< If present, the number of mixed layers, which the shared grid has
                                                    !! until finish
   integer,       optional, intent(in)    :: nkbl   !< The number of buffer layers, 1 by default
+  logical,       optional, intent(in)    :: layer_sponge !< If true, set up a sponge of the layered mode that restores
+                                                   !! the temperature to 10 degC with a time scale of 3600 s and the
+                                                   !! interface heights to the initial ones
+  real,          optional, intent(in)    :: ml_dens !< If present with layer_sponge, the target potential density of
+                                                   !! the mixed layer of the layered sponge [kg m-3]
   integer :: isd, ied, jsd, jed, nz, k
   logical :: use_ALE
 
@@ -202,6 +209,18 @@ subroutine begin(fx, c, name, params, ALE, lamult, sponge, nkml, nkbl)
     c%T(:,:,k) = (T_top - dT_dk * real(k-1)) * fx%US%degC_to_C
     c%S(:,:,k) = S_ref * fx%US%ppt_to_S
   enddo
+  if (present(layer_sponge)) then ; if (layer_sponge) then
+    allocate(c%sp_rate(isd:ied,jsd:jed), source=1.0 / 3600.0 * fx%US%T_to_s)
+    allocate(c%sp_T(isd:ied,jsd:jed,nz), source=10.0 * fx%US%degC_to_C)
+    allocate(c%sp_eta(isd:ied,jsd:jed,nz+1))
+    do k=1,nz+1 ; c%sp_eta(:,:,k) = -(dz_m * real(k-1)) * fx%US%m_to_Z ; enddo
+    call initialize_sponge(c%sp_rate, c%sp_eta, fx%G, fx%PF, c%sponge, fx%GV)
+    call set_up_sponge_field(c%sp_T, c%T, fx%G, fx%GV, nz, c%sponge)
+    if (present(ml_dens)) then
+      allocate(c%sp_rho(isd:ied,jsd:jed), source=ml_dens * fx%US%kg_m3_to_R)
+      call set_up_sponge_ML_density(c%sp_rho, fx%G, c%sponge)
+    endif
+  endif ; endif
   c%tv%eqn_of_state => c%EOS
   c%tv%T => c%T ; c%tv%S => c%S ; c%tv%tr_T => c%trT ; c%tv%tr_S => c%trS
   c%tv%C_p = Cp_mks * fx%US%J_kg_to_Q * fx%US%C_to_degC
@@ -240,12 +259,16 @@ subroutine finish(fx, c)
   call diabatic_driver_end(c%CS)
   deallocate(c%CS)
   if (associated(c%ALE_sponge)) then ; call ALE_sponge_end(c%ALE_sponge) ; endif
+  if (associated(c%sponge)) then ; call sponge_end(c%sponge) ; endif
   call deallocate_forcing_type(c%fluxes)
   deallocate(c%visc%ustar_BBL, c%visc%BBL_meanKE_loss, c%visc%BBL_meanKE_loss_sqrtCd, c%visc%Kv_slow, &
              c%visc%Kv_shear, c%visc%Kd_shear, c%visc%MLD, c%visc%h_ML, c%visc%sfc_buoy_flx)
   deallocate(c%tv%frazil, c%tv%salt_deficit, c%tv%TempxPmE, c%tv%internal_heat)
   deallocate(c%h, c%u, c%v, c%T, c%S, c%BLD, c%tfc, c%stoch)
-  if (allocated(c%sp_rate)) deallocate(c%sp_rate, c%sp_h, c%sp_T)
+  if (allocated(c%sp_rate)) deallocate(c%sp_rate, c%sp_T)
+  if (allocated(c%sp_h)) deallocate(c%sp_h)
+  if (allocated(c%sp_eta)) deallocate(c%sp_eta)
+  if (allocated(c%sp_rho)) deallocate(c%sp_rho)
   if (c%save_nkml >= 0) then ; fx%GV%nkml = c%save_nkml ; fx%GV%nk_rho_varies = c%save_nkmb ; endif
   call test_fixture_end(fx)
 end subroutine finish

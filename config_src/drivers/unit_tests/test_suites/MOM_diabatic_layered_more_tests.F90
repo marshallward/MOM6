@@ -284,7 +284,7 @@ subroutine test_cvmix_conv(error)
   type(column_result) :: ref, cv
 
   call run_kpp("dia_lay_more_nocv", [character(len=60) :: 'KD = 1.0e-5'], .false., ref)
-  call run_kpp("dia_lay_more_cv", [character(len=60) :: 'USE_CVMIX_CONVECTION = True'], .false., cv)
+  call run_kpp("dia_lay_more_cv", [character(len=60) :: 'USE_CVMix_CONVECTION = True'], .false., cv)
   call check_real(error, cv%heat, 0.0, thr=1.0e-10, more="convection conserves heat (relative)")
   call check_real(error, cv%depth, 0.0, thr=1.0e-10, more="convection conserves depth [m]")
   call check(error, sum(cv%h) > 0.0, .true., more="the layers have thickness")
