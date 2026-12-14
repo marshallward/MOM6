@@ -79,6 +79,7 @@ subroutine test_change_diff(error)
   type(EOS_type), target :: EOS ! The equation of state
   type(thermo_var_ptrs) :: tv ! The thermodynamic state
   type(user_change_diff_CS), pointer :: CS => NULL() ! The control structure
+  type(user_change_diff_CS), pointer :: CS_kept => NULL() ! The control structure before initializing it again
   real, allocatable, target :: T(:,:,:), S(:,:,:) ! Temperature [C ~> degC] and salinity [S ~> ppt]
   real, allocatable :: h(:,:,:) ! Layer thicknesses [H ~> m or kg m-2]
   real, allocatable :: Kd_lay(:,:,:), Kd_int(:,:,:) ! Diffusivities [H Z T-1 ~> m2 s-1 or kg m-1 s-1]
@@ -139,6 +140,10 @@ subroutine test_change_diff(error)
   call user_change_diff(h, tv, fx%G, fx%GV, fx%US, CS, Kd_int=Kd_int)
   call check(error, all(Kd_lay == 0.0) .and. (maxval(Kd_int) > 0.0), &
       more="Kd change: only the interface diffusivity changes")
+  ! Initializing again with the control structure in place only warns and keeps the structure
+  CS_kept => CS
+  call user_change_diff_init(fx%Time, fx%G, fx%GV, fx%US, fx%PF, fx%diag, CS)
+  call check(error, associated(CS, CS_kept), more="Kd change: a second initialization keeps the control structure")
   call user_change_diff_end(CS)
   call check(error, associated(CS), .false., more="Kd change: the control structure is deallocated")
   call test_fixture_end(fx)
