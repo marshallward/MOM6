@@ -229,6 +229,15 @@ subroutine test_wave_variants(error)
                      'DT_BT_FILTER = 0.0', 'BT_PROJECT_VELOCITY = False'], 0.2, .false., .false.)
   call standing_wave(error, "bt_wave_strong", [character(len=60) :: 'BT_STRONG_DRAG = True', &
                      'DT_BT_FILTER = 0.0', 'BT_PROJECT_VELOCITY = False'], 0.2, .false., .false.)
+  ! A velocity underflow limit that is far below the velocities, the mask on the pressure force diagnostics, the
+  ! unnormalized weights of the viscous remnants (which are one in a flow without drag) and the stronger drag with its
+  ! rescaling of the accelerations leave the wave unchanged.
+  call standing_wave(error, "bt_wave_invariant", [character(len=60) :: 'DT_BT_FILTER = 0.0', &
+                     'VEL_UNDERFLOW = 1.0e-30', 'MASK_COASTAL_PRESSURE_FORCE = True', &
+                     'VISC_REM_BT_WEIGHT_BUG = True', 'BT_PROJECT_VELOCITY = False'], 0.2, .false., .false.)
+  call standing_wave(error, "bt_wave_rescale_drag", [character(len=60) :: 'BT_STRONG_DRAG = True', &
+                     'RESCALE_STRONG_DRAG = True', 'DT_BT_FILTER = 0.0', 'BT_PROJECT_VELOCITY = False'], &
+                     0.2, .false., .false.)
 end subroutine test_wave_variants
 
 !> Open boundaries with potential vorticity that is found from the points inside of the boundary.
@@ -252,6 +261,16 @@ subroutine test_obc_variants(error)
                 'BT_THICK_SCHEME = FROM_BT_CONT', 'INTEGRAL_BT_CONTINUITY = True', 'DTBT = 300.0'], 1)
   call obc_rest(error, "bt_obc_flather_v_int", 4, [character(len=60) :: 'USE_BT_CONT_TYPE = True', &
                 'BT_THICK_SCHEME = FROM_BT_CONT', 'INTEGRAL_BT_CONTINUITY = True', 'DTBT = 300.0'], 1)
+  ! Weights of the edge values of the gravitational acceleration at the boundaries do not change what a fluid at rest
+  ! or the transports of specified boundaries do.
+  call obc_rest(error, "bt_obc_gtot_u", 3, [character(len=60) :: 'USE_BT_CONT_TYPE = False', &
+                'BT_THICK_SCHEME = ARITHMETIC', 'DTBT = 300.0', 'OBC_GTOT_EDGE_WEIGHTS = True'], 0)
+  call obc_rest(error, "bt_obc_gtot_v", 4, [character(len=60) :: 'USE_BT_CONT_TYPE = False', &
+                'BT_THICK_SCHEME = ARITHMETIC', 'DTBT = 300.0', 'OBC_GTOT_EDGE_WEIGHTS = True'], 0)
+  call obc_specified(error, "bt_obc_gtot_su", 1, [character(len=60) :: 'USE_BT_CONT_TYPE = False', &
+                     'BT_THICK_SCHEME = ARITHMETIC', 'OBC_GTOT_EDGE_WEIGHTS = True'], 0)
+  call obc_specified(error, "bt_obc_gtot_sv", 2, [character(len=60) :: 'USE_BT_CONT_TYPE = False', &
+                     'BT_THICK_SCHEME = ARITHMETIC', 'OBC_GTOT_EDGE_WEIGHTS = True'], 0)
   ! Flather boundaries on the western and southern sides, with the debugging output of the boundary arrays.
   call obc_rest(error, "bt_obc_flather_w", 5, [character(len=60) :: 'USE_BT_CONT_TYPE = False', &
                 'BT_THICK_SCHEME = ARITHMETIC', 'DTBT = 300.0', 'DEBUG = True', 'DEBUG_BT = True'], 0)

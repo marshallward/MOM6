@@ -1642,21 +1642,42 @@ subroutine test_clip(error)
   ! Local variables
   type(test_fixture_type), target :: fx ! The model setup
   type(bt_state) :: st ! The barotropic solver and its state
-  integer :: is, js, k
+  real :: cfac_u ! The fraction of the limit to which the zonal velocity is clipped [nondim]
+  real :: sgn ! The sign of the velocity [nondim]
+  real :: vlim ! The limit on the meridional velocity [m s-1]
+  integer :: is, js, k, pass
+  character(len=60) :: bug_line
 
-  call init_bt(fx, st, "bt_clip", [character(len=60) :: 'USE_BT_CONT_TYPE = False', &
-               'BT_THICK_SCHEME = ARITHMETIC', 'DTBT = 300.0', 'CLIP_BT_VELOCITY = True', 'CFL_TRUNCATE = 0.5', &
-               'DT_BT_FILTER = 0.0'])
-  call start_bt(fx, st)
-  is = fx%G%isc ; js = fx%G%jsc
-  do k=1,fx%GV%ke ; st%u(:,:,k) = 200.0 / fx%US%L_T_to_m_s ; enddo
-  call step_bt(fx, st)
-  ! The limit on the velocity is 0.5 cells per baroclinic step, because the solver passes its baroclinic time step to
-  ! the truncation of the velocities in every barotropic step.
-  call check_real(error, st%CS%ubtav(is,js+2) * fx%US%L_T_to_m_s, &
-                  0.95 * 0.5 * fx%G%dxCu(is,js+2) * fx%US%L_to_m / dt_s, rel=.true., thr=1.0e-9, &
-                  more="the clipped velocity")
-  call end_bt(fx, st)
+  ! The zonal velocity is clipped to 0.95 of the limit, in either direction, by the bug that ASYMMETRIC_CLIP_BT_BUG
+  ! retains, and to 0.9 of the limit without it, as the meridional velocity always is.
+  do pass=1,4
+    sgn = 1.0 ; if (modulo(pass,2) == 0) sgn = -1.0
+    cfac_u = 0.95 ; bug_line = 'ASYMMETRIC_CLIP_BT_BUG = True'
+    if (pass > 2) then ; cfac_u = 0.9 ; bug_line = 'ASYMMETRIC_CLIP_BT_BUG = False' ; endif
+    call init_bt(fx, st, "bt_clip", [character(len=60) :: 'USE_BT_CONT_TYPE = False', &
+                 'BT_THICK_SCHEME = ARITHMETIC', 'DTBT = 300.0', 'CLIP_BT_VELOCITY = True', 'CFL_TRUNCATE = 0.5', &
+                 'DT_BT_FILTER = 0.0', bug_line])
+    call start_bt(fx, st)
+    is = fx%G%isc ; js = fx%G%jsc
+    do k=1,fx%GV%ke
+      st%u(:,:,k) = sgn * 200.0 / fx%US%L_T_to_m_s
+      st%v(:,:,k) = sgn * 200.0 / fx%US%L_T_to_m_s
+    enddo
+    call step_bt(fx, st)
+    ! The limit on the velocity is 0.5 cells per baroclinic step, because the solver passes its baroclinic time step to
+    ! the truncation of the velocities in every barotropic step.
+    call check_real(error, st%CS%ubtav(is,js+2) * fx%US%L_T_to_m_s, &
+                    sgn * cfac_u * 0.5 * fx%G%dxCu(is,js+2) * fx%US%L_to_m / dt_s, rel=.true., thr=1.0e-9, &
+                    more="the clipped zonal velocity")
+    ! The meridional flow meets the walls, which slow it, so the clipped velocity is a bound for the mean over the step,
+    ! which is reached at the start of the step: it is not exceeded, and is approached in the middle of the domain.
+    vlim = 0.9 * 0.5 * (fx%G%areaT(is+2,js+1) / fx%G%dx_Cv(is+2,js+1)) * fx%US%L_to_m / dt_s
+    call check(error, maxval(sgn * st%CS%vbtav(is:fx%G%iec,js:fx%G%jec-1)) * fx%US%L_T_to_m_s <= vlim*(1.0+1.0e-9), &
+               more="the clipped meridional velocity does not exceed the limit")
+    call check(error, maxval(sgn * st%CS%vbtav(is:fx%G%iec,js:fx%G%jec-1)) * fx%US%L_T_to_m_s >= 0.5*vlim, &
+               more="the clipped meridional velocity is close to the limit")
+    call end_bt(fx, st)
+  enddo
 end subroutine test_clip
 
 end module MOM_barotropic_tests
