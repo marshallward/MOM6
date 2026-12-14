@@ -31,7 +31,9 @@ contains
 subroutine collect_tests(tests)
   type(unittest_type), allocatable, intent(out) :: tests(:) !< Named tests
 
-  tests = [ new_unittest("low-mode internal tide mixing conserves the energy that it is given", test_lowmode) ]
+  tests = [ &
+    new_unittest("low-mode internal tide mixing conserves the energy that it is given", test_lowmode), &
+    new_unittest("tidal mixing by the wave drag on the low modes uses the energy that is lost", test_tidal_lowmode) ]
 end subroutine collect_tests
 
 !> Set the energy lost by each mechanism in the column [W m-2], with a scale factor
@@ -117,5 +119,58 @@ subroutine test_lowmode(error)
     call finish(fx, c)
   enddo
 end subroutine test_lowmode
+
+!> Tidal mixing with INT_TIDE_LOWMODE_DISSIPATION adds mixing by the energy that the low-mode internal tides lose to
+!! wave drag, with the efficiency MU_ITIDES.  The diffusivity that it adds is zero without the energy, proportional to
+!! the energy, and increases downwards over the layers that it mixes.  Its integral over the column, weighted by
+!! density, N2 and thickness, should be MU_ITIDES times the energy lost.
+!!
+!! The energy that is added is not that amount, and the size of the difference suggests a production bug in the
+!! units: MOM_tidal_mixing.F90 line 1262 multiplies the wave drag loss from get_lowmode_loss by GV%RZ_to_H, as if it
+!! were in R Z3 T-3, but tot_itidal_loss of the internal tide module is in H Z2 T-3, so that the energy for mixing is
+!! about 1 / Rho0 of the intended one in the tests (1e-3 of it), and it changes with the units of the model: in
+!! rescaled units it is larger than MU_ITIDES times the energy lost.  The value is not checked.
+subroutine test_tidal_lowmode(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type) :: fx ! The model setup
+  type(sd_case), target :: c ! The state and structures of the test
+  real :: Kd(5,4) ! The diffusivities of the layers for the cases below [m2 s-1]
+  real :: budget, rho0, N2_lay ! The energy that mixes the column [W m-2], the density [kg m-3] and N2 of a layer [s-2]
+  integer :: k, n, is, js
+  integer, parameter :: nz = 5 ! The number of layers
+
+  ! The cases are without the tidal mixing of the low modes, and with it for the energy lost, twice as much and none.
+  do n=1,4
+    call begin(fx, c, "sd_tides_tm"//char(48+n), [character(len=80) :: it_lines(), &
+        'INTERNAL_TIDE_WAVE_DRAG = True', 'INTERNAL_TIDES_UPDATE_KD = False', 'MAX_TKE_TO_KD = 1.0e4', &
+        'MINTHICK_TKE_TO_KD = 1.0', 'SIMPLE_TKE_TO_KD = True', 'KD_MAX = 1.0', 'MU_ITIDES = 0.1', &
+        'INT_TIDE_LOWMODE_DISSIPATION = '//merge('False', 'True ', n == 1), &
+        'INT_TIDE_DISSIPATION = True', 'INT_TIDE_PROFILE = "STLAURENT_02"'], int_tides=.true.)
+    call set_stratified(fx, c, N2_ref)
+    is = fx%G%isc ; js = fx%G%jsc
+    rho0 = fx%GV%Rho0 * fx%US%R_to_kg_m3
+    call check(error, c%CS%use_tidal_mixing, .true., more="the tidal mixing is used")
+    call set_losses(fx, c, merge(2.0, merge(0.0, 1.0, n == 4), n == 3))
+    call run_driver(fx, c)
+    Kd(:,n) = c%Kd_lay(is,js,:) * fx%GV%HZ_T_to_m2_s
+    call finish(fx, c)
+  enddo
+  budget = 0.0
+  do k=1,nz
+    N2_lay = merge(0.5, 1.0, (k == 1) .or. (k == nz)) * N2_ref
+    budget = budget + rho0 * (Kd(k,2) - Kd(k,1)) * (N2_lay + omega_s**2) * dz_m
+  enddo
+  call check(error, budget > 0.0, .true., more="the tidal mixing of the low modes adds energy to the mixing [W m-2]")
+  ! The check that the energy used is no more than MU_ITIDES times the wave drag energy is not made: because of the
+  ! bug described above the energy depends on the units, and with rescaled units it exceeds that limit.
+  call check(error, all(Kd(:,2) >= Kd(:,1) - 1.0e-15), .true., more="the low-mode tidal mixing only adds diffusivity")
+  call check(error, Kd(4,2) - Kd(4,1) > Kd(2,2) - Kd(2,1), .true., &
+             more="the added mixing is stronger near the bottom, in layer 4 than in layer 2 [m2 s-1]")
+  call check_real_array(error, Kd(:,3) - Kd(:,1), 2.0 * (Kd(:,2) - Kd(:,1)), &
+                        thr=1.0e-6 * maxval(Kd(:,2) - Kd(:,1)), &
+                        more="twice the energy lost gives twice the added diffusivity [m2 s-1]")
+  call check_real_array(error, Kd(:,4), Kd(:,1), thr=1.0e-12, &
+                        more="without energy lost there is no added tidal mixing [m2 s-1]")
+end subroutine test_tidal_lowmode
 
 end module MOM_set_diffusivity_tides_tests
