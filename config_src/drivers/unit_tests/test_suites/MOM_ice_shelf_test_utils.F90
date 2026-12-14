@@ -18,13 +18,25 @@ contains
 !> Write an input.nml that tells the model to start a new run (input_filename = 'n'), which the ice shelf code reads
 !! to decide whether to initialize the shelf or to restore it from a restart file, and allows many diagnostic
 !! axes.  A driver calls this before test_infra_init, which only writes an empty input.nml if there is none.
-subroutine write_shelf_input_nml()
+subroutine write_shelf_input_nml(input_filename, restart_dir)
+  character(len=*), optional, intent(in) :: input_filename !< The value of input_filename, which is 'n' (a new run) by
+                                                           !! default and 'r' to restart from restart_dir.
+  character(len=*), optional, intent(in) :: restart_dir !< If present, the directory from which restart files are read
+                                                        !! and into which they are written.
   integer :: unit, ios ! A file unit and an I/O status
 
   open(newunit=unit, file='input.nml', status='replace', action='write', iostat=ios)
   if (ios == 0) then
     write(unit, '(a)') '&MOM_input_nml'
-    write(unit, '(a)') "  input_filename = 'n'"
+    if (present(input_filename)) then
+      write(unit, '(a)') "  input_filename = '"//trim(input_filename)//"'"
+    else
+      write(unit, '(a)') "  input_filename = 'n'"
+    endif
+    if (present(restart_dir)) then
+      write(unit, '(a)') "  restart_input_dir = '"//trim(restart_dir)//"'"
+      write(unit, '(a)') "  restart_output_dir = '"//trim(restart_dir)//"'"
+    endif
     write(unit, '(a)') '/'
     ! Each shelf that is initialized registers diagnostic axes, so that many more are needed than by default.
     write(unit, '(a)') '&diag_manager_nml'

@@ -39,7 +39,7 @@ implicit none ; private
 public :: collect_tests, collect_diag_tests, collect_scalar_tests
 ! These are shared with the tests of MOM_ice_shelf_more_tests.
 public :: shelf_setup, setup_shelf, end_shelf, set_ocean, calc_flux, tfreeze_at
-public :: rho_ice, rho_ocn, Lf, Cp_ocn, Cp_ice, T_ice, dt_s, ocean_mass_kg
+public :: melt_2eq, rho_ice, rho_ocn, Lf, Cp_ocn, Cp_ice, T_ice, dt_s, ocean_mass_kg, f_cell, h_cell
 
 real, parameter :: rho_ice = 900.0 !< The density of ice-shelf ice [kg m-3]
 real, parameter :: rho_ocn = 1035.0 !< The reference density of the ocean [kg m-3]
