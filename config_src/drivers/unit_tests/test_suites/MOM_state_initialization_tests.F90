@@ -102,6 +102,7 @@ subroutine collect_tests(tests)
     new_unittest("the mass of an ice shelf displaces the top of the column", test_shelf_displacement), &
     new_unittest("the shelf displacement is found by iteration across two layers", test_shelf_iterate), &
     new_unittest("trimming for the surface pressure in non-Boussinesq mass units", test_trim_nonbous), &
+    new_unittest("layers that are collapsed by the bottom or by the file are an Angstrom thick", test_collapse), &
     new_unittest("a circular velocity has no divergence", test_circular_velocity), &
     new_unittest("a layered sponge from a file", test_sponge_layered), &
     new_unittest("an ALE sponge from a file with velocity sponges", test_sponge_ale), &
@@ -1199,6 +1200,83 @@ subroutine test_trim_nonbous(error)
   call end_init(st)
   call test_fixture_end(fx)
 end subroutine test_trim_nonbous
+
+!> If the interfaces of a thickness configuration are deeper than the bottom of a column, the layers below the bottom
+!! collapse to one Angstrom each and the top layer holds the whole column.  This is the case for a column that is
+!! 50 m deep with the uniform, listed and parameter-based thickness configurations.  If the interface heights of a
+!! file are not monotonic, with and without the adjustment to the topography, the layers whose top interface is not
+!! above the one below it also collapse, so the thicknesses of the column of the file are 200, 200, 0, 0 and 600 m.
+subroutine test_collapse(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type) :: fx ! The test fixture
+  type(init_state) :: st ! The state
+  type(ALE_CS), pointer :: ALE_CSp => NULL() ! No ALE
+  character(len=40) :: cfg(3,3) ! The parameters of the thickness configurations
+  character(len=20) :: names(6) ! The names of the cases
+  real, allocatable :: a(:,:,:,:) ! The interface heights to write [m]
+  real :: prof(6,1) ! The interface heights of the list [m]
+  real :: prof_bad(6) ! The interface heights of a column of the file that is not monotonic [m]
+  real :: h_bad(5) ! The thicknesses of the column that is not monotonic [m]
+  real :: depth_old ! The original depth of the column that is made shallow [Z ~> m]
+  real :: htot ! The total thickness of a column [m]
+  integer :: i, j, k, n
+
+  names = [character(len=20) :: "uniform", "list", "param", "file", "file adjusted", "unused"]
+  cfg(:,:) = '! unused'
+  cfg(1,1) = 'THICKNESS_CONFIG = "uniform"'
+  cfg(2,:) = [character(len=40) :: 'THICKNESS_CONFIG = "list"', 'INTERFACE_IC_FILE = "state_collapse.nc"', &
+                                    'INTERFACE_IC_VAR = "zi"']
+  cfg(3,1:2) = [character(len=40) :: 'THICKNESS_CONFIG = "param"', 'THICKNESS_INIT_VALUES = 200., 200., 200., 200., 200.']
+  prof(:,1) = [0.0, -200.0, -400.0, -600.0, -800.0, -1000.0]
+  prof_bad(:) = [0.0, -200.0, -400.0, -500.0, -400.0, -1000.0]
+  h_bad(:) = [200.0, 200.0, 0.0, 0.0, 600.0]
+  do n=1,3
+    call start_test(fx, "state_collapse", [character(len=100) :: cfg(n,1), cfg(n,2), cfg(n,3), &
+        'TS_CONFIG = "linear"', 'T_TOP = 20.0', 'T_RANGE = 10.0', 'S_TOP = 35.0', 'S_RANGE = 2.0', &
+        'VELOCITY_CONFIG = "zero"'])
+    if (n == 2) call write_profile_file(fx, "state_collapse.nc", [character(len=8) :: "zi"], 'i', prof)
+    depth_old = fx%G%bathyT(fx%G%isc,fx%G%jsc)
+    fx%G%bathyT(fx%G%isc,fx%G%jsc) = 50.0 * fx%US%m_to_Z
+    call run_init(fx, st, ALE_CSp)
+    fx%G%bathyT(fx%G%isc,fx%G%jsc) = depth_old
+    htot = 0.0
+    do k=1,fx%GV%ke
+      htot = htot + st%h(fx%G%isc,fx%G%jsc,k) * fx%GV%H_to_m
+      if (k > 1) call check_real(error, st%h(fx%G%isc,fx%G%jsc,k) * fx%GV%H_to_m, 0.0, thr=1.0e-6, &
+                                 more="the layers below the bottom collapse, "//trim(names(n)))
+    enddo
+    call check_real(error, htot, 50.0, thr=1.0e-9, rel=.true., more="the shallow column is filled, "//trim(names(n)))
+    call check_real(error, st%h(fx%G%isc+1,fx%G%jsc,3) * fx%GV%H_to_m, 200.0, thr=1.0e-9, rel=.true., &
+                    more="a deep column is as it is, "//trim(names(n)))
+    call end_init(st)
+    call test_fixture_end(fx)
+  enddo
+  call remove_file("state_collapse.nc")
+
+  do n=1,2
+    call start_test(fx, "state_collapse_file", [character(len=100) :: 'THICKNESS_CONFIG = "file"', &
+        'THICKNESS_FILE = "state_collapse.nc"', merge('ADJUST_THICKNESS = True ', 'ADJUST_THICKNESS = False', n == 2), &
+        'TS_CONFIG = "linear"', 'T_TOP = 20.0', 'T_RANGE = 10.0', 'S_TOP = 35.0', 'S_RANGE = 2.0', &
+        'VELOCITY_CONFIG = "zero"'])
+    allocate(a(fx%G%isd:fx%G%ied, fx%G%jsd:fx%G%jed, fx%GV%ke+1, 1))
+    do k=1,fx%GV%ke+1 ; do j=fx%G%jsd,fx%G%jed ; do i=fx%G%isd,fx%G%ied
+      a(i,j,k,1) = prof(k,1)
+      if (i - fx%G%isc == 2) a(i,j,k,1) = prof_bad(k)
+    enddo ; enddo ; enddo
+    call write_grid_file(fx, "state_collapse.nc", [character(len=8) :: "eta"], 'h', 'i', a)
+    call run_init(fx, st, ALE_CSp)
+    do k=1,fx%GV%ke ; do j=fx%G%jsc,fx%G%jec
+      call check_real(error, st%h(fx%G%isc+2,j,k) * fx%GV%H_to_m, h_bad(k), thr=1.0e-6, &
+                      more="layers that are inverted in the file collapse, "//trim(names(3+n)))
+      call check_real(error, st%h(fx%G%isc+1,j,k) * fx%GV%H_to_m, 200.0, thr=1.0e-9, rel=.true., &
+                      more="a column that is monotonic is as it is in the file, "//trim(names(3+n)))
+    enddo ; enddo
+    deallocate(a)
+    call end_init(st)
+    call test_fixture_end(fx)
+  enddo
+  call remove_file("state_collapse.nc")
+end subroutine test_collapse
 
 !> Write the surface pressure of ice to a file.  The column at the western edge of the domain has the load
 !! that is g (200 rho1 + 50 rho2) [Pa] and the other columns have none.
