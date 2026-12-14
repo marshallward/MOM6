@@ -26,7 +26,7 @@ use testdrive, only : error_type, new_unittest, unittest_type
 
 implicit none ; private
 
-public :: collect_tests, collect_diag_tests
+public :: collect_tests, collect_diag_tests, collect_nonbous_tests
 
 integer, parameter :: nz = 5 !< The number of layers in the fixture grid
 real, parameter :: dz_m = 10.0 !< The thickness of each layer [m]
@@ -56,6 +56,7 @@ subroutine collect_tests(tests)
     new_unittest("shear init does nothing when no shear scheme is selected", test_shear_unused), &
     new_unittest("LMD94 shear mixing has the documented dependence on the Richardson number", test_shear_lmd94), &
     new_unittest("LMD94 shear mixing is maximal for unstable and unsheared columns", test_shear_unstable), &
+    new_unittest("LMD94 shear mixing of a column with varying stratification", test_shear_varying), &
     new_unittest("PP81 shear mixing has the documented dependence on the Richardson number", test_shear_pp81), &
     new_unittest("smoothing a uniform Richardson number changes nothing, and vanished layers are filled", &
         test_shear_smoothing), &
@@ -69,6 +70,26 @@ subroutine collect_tests(tests)
     new_unittest("diffusive convection follows the Marmorino-Caldwell and Kelley formulas", test_ddiff_diffusive), &
     new_unittest("double diffusion gives identical columns and skips land", test_ddiff_uniform_land) ]
 end subroutine collect_tests
+
+!> Collect the tests of the interior mixing wrappers that hold in a model that is not Boussinesq.  The tests of the
+!! shear mixing with a given Richardson number are left out, as they find the temperature gradient from the Boussinesq
+!! reference density.
+subroutine collect_nonbous_tests(tests)
+  type(unittest_type), allocatable, intent(out) :: tests(:) !< Named tests
+
+  tests = [ &
+    new_unittest("shear init reads and rescales the parameters", test_shear_init), &
+    new_unittest("shear init does nothing when no shear scheme is selected", test_shear_unused), &
+    new_unittest("LMD94 shear mixing of a column with varying stratification", test_shear_varying), &
+    new_unittest("convection init reads and rescales the parameters", test_conv_init), &
+    new_unittest("convection mixes only statically unstable interfaces, below the boundary layer", test_conv_step), &
+    new_unittest("convection weights the mixing when a buoyancy threshold is set", test_conv_weights), &
+    new_unittest("double diffusion init reads and rescales the parameters", test_ddiff_init), &
+    new_unittest("salt fingering needs the right signs and a density ratio below the critical value", &
+        test_ddiff_finger), &
+    new_unittest("diffusive convection follows the Marmorino-Caldwell and Kelley formulas", test_ddiff_diffusive), &
+    new_unittest("double diffusion gives identical columns and skips land", test_ddiff_uniform_land) ]
+end subroutine collect_nonbous_tests
 
 !> Collect the test of the diagnostics of the interior mixing wrappers.  The diagnostics are requested by the
 !! driver, and FMS stops if a diagnostic is registered twice, so there is a single test, which is in a program
@@ -175,6 +196,7 @@ subroutine test_shear_init(error)
   type(test_fixture_type) :: fx ! The model setup
   type(state_type), target :: st ! The state
   type(CVMix_shear_cs), pointer :: CS => NULL() ! The shear control structure
+  type(CVMix_shear_cs), pointer :: first => NULL() ! The control structure after the first initialization
   logical :: used ! The result of the initialization
   real :: T(nz), S(nz) ! A column [degC], [ppt]
 
@@ -208,6 +230,11 @@ subroutine test_shear_init(error)
   call check_real(error, CS%KPP_exp, 2.0, more="KPP_EXP [nondim]", thr=1.0e-15)
   call check(error, CS%n_smooth_ri, 2, more="N_SMOOTH_RI")
   call check(error, allocated(CS%ri_grad_orig), .true., more="the original Richardson number is stored when smoothing")
+  ! A second initialization with an associated control structure warns and leaves it as it is.
+  first => CS
+  used = CVMix_shear_init(fx%Time, fx%G, fx%GV, fx%US, fx%PF, fx%diag, CS)
+  call check(error, associated(CS, first), .true., more="a second shear init keeps the control structure")
+  call check(error, CS%n_smooth_ri, 2, more="a second shear init leaves the parameters")
   call CVMix_shear_end(CS)
   call test_fixture_end(fx)
 end subroutine test_shear_init
@@ -271,6 +298,40 @@ subroutine test_shear_lmd94(error)
   call CVMix_shear_end(CS)
   call test_fixture_end(fx)
 end subroutine test_shear_lmd94
+
+!> The LMD94 diffusivity of a column with a different stratification at each interface, with the gradient Richardson
+!! number found by hand from the buoyancy frequency, N2 = g (rho(k) - rho(k-1)) / (rho_ref dz), where rho_ref is the
+!! Boussinesq reference density or, in a model that is not Boussinesq, the mean of the densities of the two layers.
+subroutine test_shear_varying(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type) :: fx ! The model setup
+  type(state_type), target :: st ! The state
+  type(CVMix_shear_cs), pointer :: CS => NULL() ! The shear control structure
+  real, allocatable :: kd(:,:,:), kv(:,:,:) ! The results [m2 s-1]
+  real, parameter :: T_col(nz) = [20.0, 19.97, 19.85, 19.8, 19.2] ! The layer temperatures [degC]
+  real :: rho(nz) ! The layer densities [kg m-3]
+  real :: rho_ref, N2, Ri, expect ! The reference density [kg m-3], buoyancy frequency [s-2], Richardson number
+                                    ! [nondim] and expected diffusivity [m2 s-1]
+  integer :: i, j, k
+
+  call run_shear(fx, "shear_varying", [character(len=80) :: 'USE_LMD94 = True'], CS, st, 0.0, kd, kv, T_col=T_col)
+  i = fx%G%isc ; j = fx%G%jsc
+  rho(:) = 1000.0 - 0.2 * T_col(:) + 0.8 * 35.0
+  do k=2,nz
+    rho_ref = Rho0_mks
+    if (.not.(fx%GV%Boussinesq .or. fx%GV%semi_Boussinesq)) rho_ref = 0.5 * (rho(k-1) + rho(k))
+    N2 = g_mks * (rho(k) - rho(k-1)) / (rho_ref * dz_m)
+    Ri = N2 / ((du_mks / dz_m)**2)
+    expect = lmd_kd(Ri, 5.0e-3, 0.8, 3.0)
+    call check_real(error, kd(i,j,k), expect, thr=1.0e-8 * 5.0e-3, &
+                    more="LMD94 diffusivity from the buoyancy frequency of each interface [m2 s-1]")
+    call check_real(error, kv(i,j,k), expect, thr=1.0e-8 * 5.0e-3, &
+                    more="LMD94 viscosity from the buoyancy frequency of each interface [m2 s-1]")
+  enddo
+  call check(error, kd(i,j,3) < kd(i,j,2) .or. kd(i,j,3) == 0.0, .true., more="the diffusivities are not all equal")
+  call CVMix_shear_end(CS)
+  call test_fixture_end(fx)
+end subroutine test_shear_varying
 
 !> A column with no shear or a destabilizing temperature profile has a Richardson number of zero, which has the
 !! largest LMD94 diffusivity.
@@ -496,7 +557,7 @@ subroutine test_conv_init(error)
 
   call make_state(fx, "conv_overrides", [character(len=80) :: 'USE_CVMix_CONVECTION = True', &
                   'CVMix_CONVECTION%', 'KD_CONV = 0.5', 'PRANDTL_CONV = 4.0', 'BV_SQR_CONV = -1.0e-3', &
-                  '%CVMix_CONVECTION', 'DEBUG = True'], st, T, S)
+                  '%CVMix_CONVECTION', 'DEBUG = True', 'ENERGETICS_SFC_PBL = True'], st, T, S)
   call check(error, CVMix_conv_init(fx%Time, fx%G, fx%GV, fx%US, fx%PF, fx%diag, CS), .true., &
              more="init reports that convection is used with parameters")
   call check_real(error, CS%kd_conv_const * fx%US%Z2_T_to_m2_s, 0.5, more="KD_CONV [m2 s-1]", thr=1.0e-14)
@@ -515,6 +576,7 @@ subroutine test_conv_step(error)
   type(state_type), target :: st ! The state
   type(CVMix_conv_cs) :: CS ! The convection control structure
   real, allocatable :: kd(:,:,:), kv(:,:,:), ka(:,:,:) ! The results [m2 s-1]
+  real, allocatable :: kd2(:,:,:), kv2(:,:,:), ka2(:,:,:) ! The results with debugging [m2 s-1]
   real :: T(nz), S(nz) ! A column [degC], [ppt]
   real :: hbl_set(4) ! The boundary layer depths [m]
   integer :: n, k, i, j
@@ -564,6 +626,11 @@ subroutine test_conv_step(error)
   call run_conv(fx, CS, st, 0.0, kd, kv, ka, 1.0e-5)
   call check_real_array(error, kd(i,j,:), [1.0e-5, 1.0e-5 + 1.0, 1.0e-5, 1.0e-5, 1.0e-5, 1.0e-5], &
                         more="a neutral interface is mixed", thr=1.0e-12)
+  ! Debugging checksums do not change the result.
+  CS%debug = .true.
+  call run_conv(fx, CS, st, 0.0, kd2, kv2, ka2, 1.0e-5)
+  call check_real_array(error, kd2(i,j,:), kd(i,j,:), more="the diffusivity is the same with debugging", thr=0.0)
+  call check_real_array(error, kv2(i,j,:), kv(i,j,:), more="the viscosity is the same with debugging", thr=0.0)
   call test_fixture_end(fx)
 end subroutine test_conv_step
 
@@ -635,6 +702,8 @@ subroutine test_ddiff_init(error)
   type(test_fixture_type) :: fx ! The model setup
   type(state_type), target :: st ! The state
   type(CVMix_ddiff_cs), pointer :: CS => NULL() ! The double diffusion control structure
+  type(CVMix_ddiff_cs), pointer :: first => NULL() ! The control structure after the first initialization
+  logical :: used ! The result of the initialization
   real :: T(nz), S(nz) ! A column [degC], [ppt]
 
   T(:) = 20.0 ; S(:) = 35.0
@@ -679,6 +748,12 @@ subroutine test_ddiff_init(error)
   call check_real(error, CS%kappa_ddiff_param3, -0.5, more="KAPPA_DDIFF_PARAM3 [nondim]", thr=1.0e-14)
   call check_real(error, CS%mol_diff * fx%US%Z2_T_to_m2_s, 2.0e-6, more="MOL_DIFF [m2 s-1]", thr=1.0e-19)
   call check(error, trim(CS%diff_conv_type), "K88", more="DIFF_CONV_TYPE")
+  ! A second initialization with an associated control structure warns and leaves it as it is.
+  first => CS
+  used = CVMix_ddiff_init(fx%Time, fx%G, fx%GV, fx%US, fx%PF, fx%diag, CS)
+  call check(error, associated(CS, first), .true., more="a second double diffusion init keeps the control structure")
+  call check_real(error, CS%mol_diff * fx%US%Z2_T_to_m2_s, 2.0e-6, more="a second init leaves MOL_DIFF [m2 s-1]", &
+                  thr=1.0e-19)
   call CVMix_ddiff_end(CS)
   call test_fixture_end(fx)
 end subroutine test_ddiff_init
