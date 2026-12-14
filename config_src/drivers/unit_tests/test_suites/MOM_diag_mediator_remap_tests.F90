@@ -35,7 +35,7 @@ use MOM_transcribe_grid, only : copy_dyngrid_to_MOM_grid
 use MOM_unit_scaling, only : unit_scale_type, unit_scaling_init
 use MOM_variables, only : thermo_var_ptrs
 use MOM_verticalGrid, only : verticalGrid_type, verticalGridInit
-use MOM_diag_mediator_tests, only : read_var, check_var, post_secs
+use MOM_diag_mediator_tests, only : read_var, check_var, post_secs, missing
 use netcdf, only : nf90_open, nf90_close, nf90_noerr, nf90_nowrite
 use testdrive, only : error_type, new_unittest, unittest_type
 
@@ -457,7 +457,7 @@ subroutine test_remap_output(error)
   real, allocatable :: vals(:) ! The values in the file [a]
   integer :: n ! The number of values
   integer :: id_c, id_p, id_i, id_u, id_v, id_e, id_a, id_sp, id_si, id_su ! Diagnostic ids
-  integer :: id_dd(14) ! Ids of the downsampled diagnostics
+  integer :: id_dd(16) ! Ids of the downsampled diagnostics
   integer :: id_ar(2) ! Ids of the diagnostics of the areas of the tracer and corner cells
   integer :: id_st(7) ! Ids of the diagnostics at staggered points
   real, allocatable :: sB(:,:,:), sBi(:,:,:), sCui(:,:,:), sCvi(:,:,:) ! Fields at staggered points [H ~> m or kg m-2]
@@ -468,7 +468,9 @@ subroutine test_remap_output(error)
   real :: m_to_H, H_to_m, depth(6) ! Unit conversions and the depths of the interfaces [m]
   type(time_type) :: t_post ! The time of the posts
   real, allocatable :: expect_w(:,:,:) ! The values expected for the means weighted by the thicknesses [a]
+  real, allocatable :: m3(:,:,:), m2(:,:) ! Masks of the points of the fields that are posted with masks [nondim]
   real :: half, sum_w, sum_fw, w ! Half of dL - 1, and sums for the weighted means [nondim] and [a]
+  logical :: dd_on, rd_on ! True if only the downsampled or only the remapped diagnostics are requested
   integer :: dL, no, i0, j0, ii, jj ! The downsampling factor, the points downsampled and indices
 
   call build_model()
@@ -498,13 +500,14 @@ subroutine test_remap_output(error)
   h_alt(:,:,4) = 125.0 * m_to_H ; h_alt(:,:,5) = 125.0 * m_to_H
 
   ! The areas and the volume of the cells are cell measures of the diagnostics that are registered later
+  dd_on = want_dsamp .and. (.not.want_remap) ; rd_on = want_remap .and. (.not.want_dsamp)
   id_ar(1) = register_diag_field('ocean_model', 'areacello', diag_r%axesT1, set_time(0), 'Cell area', 'm2', &
                                  conversion=US_r%L_to_m**2)
   id_ar(2) = register_diag_field('ocean_model', 'areacello_bu', diag_r%axesB1, set_time(0), 'Corner cell area', 'm2', &
                                  conversion=US_r%L_to_m**2)
   if (all(id_ar > 0)) call diag_register_area_ids(diag_r, id_area_t=id_ar(1), id_area_q=id_ar(2))
   call register_cell_measure(G_r, diag_r, set_time(0))
-  if (want_remap) then
+  if (rd_on) then
     call check(error, id_ar(1) > 0 .and. id_ar(2) > 0, .true., more="the diagnostics of the areas have positive ids")
     call check(error, diag_r%axesTL%id_area, diag_r%diags(id_ar(1))%fms_diag_id, &
                more="the area of the tracer cells is attached to the axes of the layers")
@@ -533,7 +536,9 @@ subroutine test_remap_output(error)
                               conversion=H_to_m)
   id_su = register_diag_field('ocean_model', 'ds_ext', diag_r%axesTL, set_time(0), 'Integrated', 'm', &
                               v_extensive=.true., conversion=H_to_m)
-  call check(error, all([id_c, id_p, id_i, id_u, id_v, id_e, id_a, id_sp, id_si, id_su] > 0), want_remap, &
+  call check(error, all([id_p, id_i, id_e] > 0), want_remap, &
+             more="the diagnostics with downsampling on the z* coordinate have positive ids if they are requested")
+  call check(error, all([id_c, id_p, id_i, id_u, id_v, id_e, id_a, id_sp, id_si, id_su] > 0), rd_on, &
              more="the diagnostics in the z* and sigma coordinates have positive ids if they are requested")
 
   ! Fields at the staggered points, which are remapped with the thicknesses averaged to those points.
@@ -563,7 +568,7 @@ subroutine test_remap_output(error)
                                  v_extensive=.true., conversion=H_to_m)
   id_st(7) = register_diag_field('ocean_model', 'dz_extv', diag_r%axesCvL, set_time(0), 'Integrated at v', 'm', &
                                  v_extensive=.true., conversion=H_to_m)
-  call check(error, all(id_st([3, 4, 6, 7]) > 0), want_remap, &
+  call check(error, all(id_st([3, 4, 6, 7]) > 0), rd_on, &
              more="the diagnostics at u and v points on the z* coordinate have positive ids if requested")
   ! Remapping to the diagnostic coordinates is not implemented for q points, so there are no variants of the
   ! diagnostics that are requested on them.
@@ -613,7 +618,11 @@ subroutine test_remap_output(error)
         x_cell_method='mean', y_cell_method='mean', v_cell_method='point', conversion=H_to_m)
   id_dd(14) = register_diag_field('ocean_model', 'dd_TL_mms', diag_r%axesTL, set_time(0), 'Mean', 'm', &
         x_cell_method='mean', y_cell_method='mean', v_cell_method='sum', conversion=H_to_m)
-  call check(error, all(id_dd > 0), want_dsamp, &
+  id_dd(15) = register_diag_field('ocean_model', 'dd_TL_mmmk', diag_r%axesTL, set_time(0), 'Mean', 'm', &
+        x_cell_method='mean', y_cell_method='mean', v_cell_method='mean', conversion=H_to_m)
+  id_dd(16) = register_diag_field('ocean_model', 'dd_T1_mmpk', diag_r%axesT1, set_time(0), 'Mean', 'm', &
+        x_cell_method='mean', y_cell_method='mean', v_cell_method='point', conversion=H_to_m)
+  call check(error, all(id_dd > 0), dd_on, &
              more="the downsampled diagnostics have positive ids if they are requested")
 
   ! The third diagnostic coordinate has no diagnostic, so it is removed when the registration is closed.
@@ -628,34 +637,42 @@ subroutine test_remap_output(error)
   ! The grids at the start of the step, which are used for vertically integrated fields.
   call diag_update_remap_grids(diag_r, update_extensive=.true.)
   call enable_averaging(86400.0*US_r%s_to_T, t_post, diag_r)
-  if (want_remap) call post_data(id_c, a3*0.0 + 3.0*m_to_H, diag_r)
-  if (want_remap) call post_data(id_p, a3, diag_r)
-  if (want_remap) call post_data(id_i, ai, diag_r)
-  if (want_remap) call post_data(id_u, au, diag_r)
-  if (want_remap) call post_data(id_v, av, diag_r)
-  if (want_remap) call post_data(id_e, aext, diag_r)
-  if (want_remap) call post_data(id_a, a3, diag_r, alt_h=h_alt)
-  if (want_remap) call post_data(id_sp, a3, diag_r)
-  if (want_remap) call post_data(id_si, ai, diag_r)
-  if (want_remap) call post_data(id_su, aext, diag_r)
-  if (want_remap) then
+  if (id_c > 0) call post_data(id_c, a3*0.0 + 3.0*m_to_H, diag_r)
+  if (id_p > 0) call post_data(id_p, a3, diag_r)
+  if (id_i > 0) call post_data(id_i, ai, diag_r)
+  if (id_u > 0) call post_data(id_u, au, diag_r)
+  if (id_v > 0) call post_data(id_v, av, diag_r)
+  if (id_e > 0) call post_data(id_e, aext, diag_r)
+  if (id_a > 0) call post_data(id_a, a3, diag_r, alt_h=h_alt)
+  if (id_sp > 0) call post_data(id_sp, a3, diag_r)
+  if (id_si > 0) call post_data(id_si, ai, diag_r)
+  if (id_su > 0) call post_data(id_su, aext, diag_r)
+  if (rd_on) then
     call post_data(id_st(3), sCui, diag_r) ; call post_data(id_st(4), sCvi, diag_r)
     call post_data(id_st(6), sxu, diag_r) ; call post_data(id_st(7), sxv, diag_r)
   endif
-  if (want_dsamp) call post_data(id_dd(1), d3, diag_r)
-  if (want_dsamp) call post_data(id_dd(2), d3, diag_r)
-  if (want_dsamp) call post_data(id_dd(3), d3u, diag_r)
-  if (want_dsamp) call post_data(id_dd(4), d3u, diag_r)
-  if (want_dsamp) call post_data(id_dd(5), d3v, diag_r)
-  if (want_dsamp) call post_data(id_dd(6), d3v, diag_r)
-  if (want_dsamp) call post_data(id_dd(7), d2, diag_r)
-  if (want_dsamp) call post_data(id_dd(8), d2, diag_r)
-  if (want_dsamp) call post_data(id_dd(9), d2u, diag_r)
-  if (want_dsamp) call post_data(id_dd(10), d2u, diag_r)
-  if (want_dsamp) call post_data(id_dd(11), d2v, diag_r)
-  if (want_dsamp) call post_data(id_dd(12), d2v, diag_r)
-  if (want_dsamp) call post_data(id_dd(13), d3, diag_r)
-  if (want_dsamp) call post_data(id_dd(14), d3, diag_r)
+  if (dd_on) call post_data(id_dd(1), d3, diag_r)
+  if (dd_on) call post_data(id_dd(2), d3, diag_r)
+  if (dd_on) call post_data(id_dd(3), d3u, diag_r)
+  if (dd_on) call post_data(id_dd(4), d3u, diag_r)
+  if (dd_on) call post_data(id_dd(5), d3v, diag_r)
+  if (dd_on) call post_data(id_dd(6), d3v, diag_r)
+  if (dd_on) call post_data(id_dd(7), d2, diag_r)
+  if (dd_on) call post_data(id_dd(8), d2, diag_r)
+  if (dd_on) call post_data(id_dd(9), d2u, diag_r)
+  if (dd_on) call post_data(id_dd(10), d2u, diag_r)
+  if (dd_on) call post_data(id_dd(11), d2v, diag_r)
+  if (dd_on) call post_data(id_dd(12), d2v, diag_r)
+  if (dd_on) call post_data(id_dd(13), d3, diag_r)
+  if (dd_on) call post_data(id_dd(14), d3, diag_r)
+  ! Fields that are posted with masks, which have all of the points of one block masked, and one of the points of
+  ! the next block masked.  The first block is the one with the first points of the computational domain.
+  allocate(m3(G_r%isd:G_r%ied, G_r%jsd:G_r%jed, nk), source=1.0)
+  allocate(m2(G_r%isd:G_r%ied, G_r%jsd:G_r%jed), source=1.0)
+  m3(is:is+dsamp_fac-1, js:js+dsamp_fac-1, :) = 0.0 ; m2(is:is+dsamp_fac-1, js:js+dsamp_fac-1) = 0.0
+  m3(is+dsamp_fac, js, :) = 0.0 ; m2(is+dsamp_fac, js) = 0.0
+  if (dd_on) call post_data(id_dd(15), d3, diag_r, mask=m3)
+  if (dd_on) call post_data(id_dd(16), d2, diag_r, mask=m2)
   call disable_averaging(diag_r)
 
   call diag_mediator_end(t_post, diag_r, end_diag_manager=.true.)
@@ -664,7 +681,7 @@ subroutine test_remap_output(error)
   if (ierr /= nf90_noerr) return
 
   ni = ie - is + 1 ; nj = je - js + 1
-  if (want_remap) then
+  if (rd_on) then
     ! The constant field is unchanged by remapping.
     allocate(expect3(ni, nj, 3))
     expect3(:,:,:) = 3.0
@@ -734,7 +751,22 @@ subroutine test_remap_output(error)
     call check_constant_unmasked(error, ncid, "dz_CuL", 7.5, G_r%mask2dCu(isB:ieB, js:je), 3)
     call check_constant_unmasked(error, ncid, "dz_CvL", 7.5, G_r%mask2dCv(is:ie, G_r%JscB:G_r%JecB), 3)
   endif
-  if (want_dsamp) then
+  if (want_remap .and. want_dsamp) then
+    ! The remapped diagnostics that are downsampled are means over blocks of dL by dL points, which here all have
+    ! the same weights, of the remapped fields.  The sums over layers of the remapped profile are those of the
+    ! source layers at the mean of the positions of the points of the block, and the field that is linear in depth
+    ! at the interfaces is exact at the interfaces of the new layers.
+    dL = dsamp_fac ; no = ni_grid / dL ; half = 0.5 * real(dL - 1)
+    call check_column_sums(error, ncid, "dz_TLp", 3, 1000.0/3.0, 1.0, h_layers, dL)
+    call check_column_sums(error, ncid, "dz_ext", 3, 1.0, 0.0, h_layers, dL)
+    allocate(expect3(no, no, 4))
+    do k=1,4 ; do j=1,no ; do i=1,no
+      expect3(i,j,k) = 1000.0*real(k-1)/3.0 + 10.0*(real(js + dL*(j-1)) + half) + (real(is + dL*(i-1)) + half)
+    enddo ; enddo ; enddo
+    call check_var(error, ncid, "dz_Ti", expect3)
+    deallocate(expect3)
+  endif
+  if (dd_on) then
     ! The downsampled fields at h-points are the means or sums over blocks of dL by dL points, which have the
     ! first points at i = is + dL (ib - 1) and j = js + dL (jb - 1).  The field is 100 k + 10 j + i, so the sum of
     ! a block is dL**2 times the mean of its points, which is 100 k + 10 (j0 + (dL-1)/2) + (i0 + (dL-1)/2).  The
@@ -765,6 +797,33 @@ subroutine test_remap_output(error)
     call check_var(error, ncid, "dd_T1_mmp", expect3)
     call check_var(error, ncid, "dd_T1_ssp", real(dL*dL)*expect3)
     deallocate(expect3)
+    ! The means with a mask have the first block missing, and the means of the points that are not masked in the
+    ! second block.
+    allocate(expect3(no, no, nk), expect_w(no, no, 1))
+    do k=1,nk ; do j=1,no ; do i=1,no
+      i0 = is + dL*(i-1) ; j0 = js + dL*(j-1)
+      sum_w = 0.0 ; sum_fw = 0.0
+      do jj=0,dL-1 ; do ii=0,dL-1
+        if (m3(i0+ii, j0+jj, k) > 0.5) then
+          w = 1.0 ; if (obc_dir /= 0) w = h_thick(i0+ii, j0+jj, k)
+          sum_w = sum_w + w ; sum_fw = sum_fw + w*dval(i0+ii, j0+jj, k)
+        endif
+      enddo ; enddo
+      expect3(i,j,k) = missing ; if (sum_w > 0.0) expect3(i,j,k) = sum_fw / sum_w
+    enddo ; enddo ; enddo
+    call check_var(error, ncid, "dd_TL_mmmk", expect3)
+    deallocate(expect3)
+    allocate(expect3(no, no, 1))
+    do j=1,no ; do i=1,no
+      i0 = is + dL*(i-1) ; j0 = js + dL*(j-1)
+      sum_w = 0.0 ; sum_fw = 0.0
+      do jj=0,dL-1 ; do ii=0,dL-1
+        if (m2(i0+ii, j0+jj) > 0.5) then ; sum_w = sum_w + 1.0 ; sum_fw = sum_fw + dval(i0+ii, j0+jj, 0) ; endif
+      enddo ; enddo
+      expect3(i,j,1) = missing ; if (sum_w > 0.0) expect3(i,j,1) = sum_fw / sum_w
+    enddo ; enddo
+    call check_var(error, ncid, "dd_T1_mmpk", expect3)
+    deallocate(expect3, expect_w)
     ! The sum of dL points that are the same weight is dL times their mean, which is checked for the points on
     ! the faces of the cells, wherever the points are not masked.
     if (obc_dir == 0) then
@@ -862,7 +921,7 @@ end function dval
 !! target grid, is the same as the sum over the source layers of the thickness times the field.  Here the field at
 !! the source layers is 10 k + 10 j + i, weighted by the thicknesses of the layers of the source grid, and for
 !! extensive fields it is the sum of the integrals of the layers.
-subroutine check_column_sums(error, ncid, name, nz, dz_target, weight, h_source)
+subroutine check_column_sums(error, ncid, name, nz, dz_target, weight, h_source, dL)
   type(error_type), allocatable, intent(inout) :: error !< All failures, if any
   integer,          intent(in) :: ncid !< The netCDF file
   character(len=*), intent(in) :: name !< The name of the diagnostic
@@ -872,12 +931,17 @@ subroutine check_column_sums(error, ncid, name, nz, dz_target, weight, h_source)
   real,             intent(in) :: weight !< 1 for a field with the profile 10 k + 10 j + i, and 0 for an
                                      !! extensive field that is half of the layer thickness
   real,             intent(in) :: h_source(5) !< The thicknesses of the source layers [m]
+  integer, optional, intent(in) :: dL !< The factor by which the field is downsampled, which is 1 if absent
   real, allocatable :: vals(:) ! The values in the file [a]
+  real :: half ! Half of the distance between the first and last points of a block in index space [nondim]
+  integer :: fac ! The downsampling factor
   real :: got, want ! The sum over the column from the file and the expected sum [a]
   integer :: n, i, j, k, ni, nj, is, js ! Indices
 
   call read_var(ncid, name, vals, n)
-  ni = G_r%iec - G_r%isc + 1 ; nj = G_r%jec - G_r%jsc + 1
+  fac = 1 ; if (present(dL)) fac = dL
+  half = 0.5 * real(fac - 1)
+  ni = (G_r%iec - G_r%isc + 1) / fac ; nj = (G_r%jec - G_r%jsc + 1) / fac
   is = G_r%isc ; js = G_r%jsc
   call check(error, n, ni*nj*nz, more="number of values of "//trim(name))
   if (n /= ni*nj*nz) return
@@ -887,7 +951,7 @@ subroutine check_column_sums(error, ncid, name, nz, dz_target, weight, h_source)
     want = 0.0
     do k=1,5
       if (weight > 0.5) then
-        want = want + h_source(k) * (10.0*real(k) + 10.0*real(js+j-1) + real(is+i-1))
+        want = want + h_source(k) * (10.0*real(k) + 10.0*(real(js+fac*(j-1)) + half) + (real(is+fac*(i-1)) + half))
       else
         want = want + 0.5*h_source(k)
       endif

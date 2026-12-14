@@ -40,7 +40,7 @@ use testdrive, only : error_type, new_unittest, unittest_type
 
 implicit none ; private
 
-public :: collect_tests, read_var, check_var, post_secs
+public :: collect_tests, read_var, check_var, post_secs, missing
 
 real, parameter :: missing = 1.0e20 !< The missing value in the diagnostic files, DIAG_MISVAL by default [a]
 integer, parameter :: post_secs = 172800 !< The time of the posts, which is the end of the first output

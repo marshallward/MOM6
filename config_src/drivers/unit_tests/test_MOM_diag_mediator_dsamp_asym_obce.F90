@@ -2,9 +2,9 @@
 ! See the LICENSE file for licensing information.
 ! SPDX-License-Identifier: Apache-2.0
 
-!> Tests of the diagnostics mediator with downsampled diagnostics, asymmetric memory and eastern and northern open boundary faces
-!! everywhere.  This is in its own program because downsampled diagnostics have the same axis names as the
-!! full-resolution ones, so FMS cannot write them to the same file.
+!> Tests of the diagnostics mediator with downsampled diagnostics, asymmetric memory and eastern and northern
+!! open boundary faces everywhere.  This is in its own program because downsampled diagnostics have the same
+!! axis names as the full-resolution ones, so FMS cannot write them to the same file.
 program test_MOM_diag_mediator_dsamp_asym_obce
 
 use MOM_diag_mediator_remap_tests, only : collect_tests, set_remap_dsamp, set_remap_grid_params, set_remap_obc
@@ -20,7 +20,8 @@ call set_test_diagnostics([character(len=60) :: &
     'ocean_model_d2:dd_TL_sss', 'ocean_model_d2:dd_CuL_pmm', 'ocean_model_d2:dd_CuL_pss', &
     'ocean_model_d2:dd_CvL_mpm', 'ocean_model_d2:dd_CvL_sps', 'ocean_model_d2:dd_T1_mmp', &
     'ocean_model_d2:dd_T1_ssp', 'ocean_model_d2:dd_Cu1_pmp', 'ocean_model_d2:dd_Cu1_psp', &
-    'ocean_model_d2:dd_Cv1_mpp', 'ocean_model_d2:dd_Cv1_spp'])
+    'ocean_model_d2:dd_Cv1_mpp', 'ocean_model_d2:dd_Cv1_spp', &
+    'ocean_model_d2:dd_TL_mmmk', 'ocean_model_d2:dd_T1_mmpk'])
 call set_remap_requests(remap=.false., dsamp=.true.)
 call set_remap_dsamp(4, 2, symmetric=.false.)
 call set_remap_obc(.true., direction=1)
