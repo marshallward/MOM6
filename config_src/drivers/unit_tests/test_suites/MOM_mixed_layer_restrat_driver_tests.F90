@@ -23,11 +23,13 @@ use MOM_lateral_mixing_coeffs, only : VarMix_CS
 use MOM_mixed_layer_restrat, only : mixedlayer_restrat_CS, mixedlayer_restrat_init
 use MOM_mixed_layer_restrat, only : mixedlayer_restrat_register_restarts, mixedlayer_restrat
 use MOM_mixed_layer_restrat, only : mu, xi, detect_mld, growth_time, get_restrat_scheme
+use MOM_init_test_files, only : write_lonlatz_file
 use MOM_io, only : create_MOM_file, MOM_write_field, MOM_field, MOM_infra_file, vardesc, var_desc, SINGLE_FILE
 use MOM_restart, only : MOM_restart_CS, restart_init, restart_end, set_initialized
 use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end
 use MOM_test_fixture, only : shared_grid_copy, save_shared_grid, restore_shared_grid
-use MOM_testdrive_utils, only : check, check_real, remove_files
+use MOM_testdrive_utils, only : check, check_real, remove_files, to_string
+use MOM_time_manager, only : set_calendar_type, get_calendar_type, GREGORIAN
 use MOM_variables, only : thermo_var_ptrs
 use testdrive, only : error_type, new_unittest, unittest_type
 
@@ -36,6 +38,11 @@ implicit none ; private
 #include <MOM_memory.h>
 
 public :: collect_tests
+
+! These are shared with the tests of the diagnostics of the same module.
+public :: mle_state, init_restrat, set_up_state, run_restrat, mks_flux, fk_psi, bodner_psi, zhang_psi, layer_shape
+public :: rho_diff, zhang_dxi, set_strain
+public :: dt_s, layer_m, coef_fk, ustar_m_s, rel_tol, base_lines, register_only, set_non_boussinesq
 
 type(shared_grid_copy) :: saved_grids !< The copy of the shared grids made while the model is non-Boussinesq
 real, parameter :: dt_s = 900.0     !< The time step used for the tests [s]
@@ -931,8 +938,9 @@ subroutine test_om4_cfl(error)
   type(MOM_restart_CS), pointer :: restart_CS
   type(mle_state), target :: st
   real :: avail ! The volume available in the upper layer, divided by the time step [m3 s-1]
+  real :: flux1, flux2, sgn ! The transports of the upper two layers [m3 s-1] and the expected sign [nondim]
   real, parameter :: dt_cfl = 1.0e6 ! A long time step, so that the limit is reached [s]
-  integer :: i, j
+  integer :: i, j, n
   logical :: used
 
   call test_fixture_init(fx, "mlr_om4_cfl", [character(len=60) :: base_lines, &
@@ -967,6 +975,30 @@ subroutine test_om4_cfl(error)
                   more="two applications together keep the vertical structure", thr=rel_tol, rel=.true.)
   call check(error, minval(st%h) > 0.0, .true., more="thicknesses stay positive with two strong applications")
   call restart_end(restart_CS) ; call test_fixture_end(fx)
+
+  ! The same limits apply when the dense side is to the west, and across meridional faces to the south and north, where
+  ! the transport of the upper layer is toward the dense side.
+  do n=1,3
+    call test_fixture_init(fx, "mlr_om4_cfl3", [character(len=60) :: base_lines, &
+        'MLE_USE_PBL_MLD = True', 'FOX_KEMPER_ML_RESTRAT_COEF = 100.0', 'FOX_KEMPER_ML_RESTRAT_COEF2 = 100.0', &
+        'MLE_MLD_DECAY_TIME2 = 1000.0'])
+    call init_restrat(fx, CS, restart_CS, used)
+    call set_up_state(fx, st, 2, merge(-1.0, 1.0, n /= 2), 40.0, merid=(n > 1))
+    call run_restrat(fx, st, CS, dt_cfl)
+    if (n == 1) then
+      flux1 = mks_flux(fx, st%uhtr(i,j,1), dt_cfl) ; flux2 = mks_flux(fx, st%uhtr(i,j,2), dt_cfl)
+    else
+      flux1 = mks_flux(fx, st%vhtr(i,j,1), dt_cfl) ; flux2 = mks_flux(fx, st%vhtr(i,j,2), dt_cfl)
+    endif
+    ! The sign of the upper layer transport is that of the density difference across the face.
+    sgn = merge(-1.0, 1.0, n == 1) ; if (n == 3) sgn = -1.0
+    call check_real(error, flux1, sgn * avail, more="two limited applications, upper layer, case "//to_string(n), &
+                    thr=rel_tol, rel=.true.)
+    call check_real(error, flux2, -sgn * avail, more="two limited applications, lower layer, case "//to_string(n), &
+                    thr=rel_tol, rel=.true.)
+    call check(error, minval(st%h) > 0.0, .true., more="thicknesses stay positive, case "//to_string(n))
+    call restart_end(restart_CS) ; call test_fixture_end(fx)
+  enddo
 end subroutine test_om4_cfl
 
 !> Check the upscaling of the buoyancy gradients with a frontal length scale
@@ -978,6 +1010,8 @@ subroutine test_om4_front_length(error)
   type(mle_state), target :: st0, st1
   real :: fac ! The upscaling factor of the transports [nondim]
   integer :: i, j
+  integer :: cal_save ! The calendar type before the test
+  real, allocatable :: fl_data(:,:,:,:) ! The front length written to the file [m]
   logical :: used
 
   call test_fixture_init(fx, "mlr_om4_fl0", [character(len=60) :: base_lines, &
@@ -1002,6 +1036,34 @@ subroutine test_om4_front_length(error)
   call check_real(error, mks_flux(fx, st1%uhtr(i,j,1)), fac * mks_flux(fx, st0%uhtr(i,j,1)), &
                   more="MLE_FRONT_LENGTH upscales the transport by the resolution function", thr=rel_tol, rel=.true.)
   call restart_end(restart_CS) ; call test_fixture_end(fx)
+
+  ! A front length that is read from a file is used in place of the constant one, and the length at a face is the
+  ! average of the two cells.
+  call remove_files([ character(len=40) :: "MOM_mlr_driver_tests_fl.nc" ])
+  cal_save = get_calendar_type()
+  call set_calendar_type(GREGORIAN)
+  call test_fixture_init(fx, "mlr_om4_flf", [character(len=60) :: base_lines, &
+      'MLE_USE_PBL_MLD = True', 'FOX_KEMPER_ML_RESTRAT_COEF = 0.01', 'MLE_FRONT_LENGTH = 0.0', &
+      'MLE_FRONT_LENGTH_FROM_FILE = True', 'MLE_FL_FILE = MOM_mlr_driver_tests_fl.nc', 'FL_VARNAME = fl'])
+  allocate(fl_data(fx%G%iec-fx%G%isc+1, fx%G%jec-fx%G%jsc+1, 1, 1))
+  do i=1,size(fl_data, 1) ; fl_data(i,:,1,1) = 1.0e4 * real(i) ; enddo
+  call write_lonlatz_file("MOM_mlr_driver_tests_fl.nc", [(real(i), i=1,size(fl_data, 1))], &
+                          [(real(j), j=1,size(fl_data, 2))], [0.0], [character(len=8) :: "fl"], fl_data, -1.0e34, &
+                          with_time=.true.)
+  call init_restrat(fx, CS, restart_CS, used)
+  call set_up_state(fx, st1, 2, 1.0, 40.0)
+  allocate(st1%VarMix%Rd_dx_h(fx%G%isd:fx%G%ied, fx%G%jsd:fx%G%jed), source=0.5)
+  call run_restrat(fx, st1, CS, dt_s)
+  ! The front length is 1e4 m at i = isc and 2e4 m at isc+1, so the face between them has min(ds, Ld) / Lf with
+  ! Lf = 1.5e4 m.
+  i = fx%G%isc ; j = fx%G%jsc
+  fac = (sqrt(0.5*(fx%G%dxCu(i,j)**2 + fx%G%dyCu(i,j)**2)) * fx%US%L_to_m / 1.5e4) * 0.5
+  call check_real(error, mks_flux(fx, st1%uhtr(i,j,1)), fac * mks_flux(fx, st0%uhtr(i,j,1)), &
+                  more="MLE_FRONT_LENGTH_FROM_FILE upscales with the front length of the file", &
+                  thr=rel_tol, rel=.true.)
+  call restart_end(restart_CS) ; call test_fixture_end(fx)
+  call set_calendar_type(cal_save)
+  call remove_files([ character(len=40) :: "MOM_mlr_driver_tests_fl.nc" ])
 end subroutine test_om4_front_length
 
 !> Check the options that select the formulation of the growth timescale
@@ -1904,7 +1966,7 @@ subroutine test_semi_boussinesq(error)
 end subroutine test_semi_boussinesq
 
 !> Write a field that varies from point to point to a netCDF file.
-subroutine write_field_file(fx, filename, varname, units, base, di, dj)
+subroutine write_field_file(fx, filename, varname, units, base, di, dj, with_time)
   type(test_fixture_type), intent(in) :: fx       !< The model setup
   character(len=*),        intent(in) :: filename !< The name of the file
   character(len=*),        intent(in) :: varname  !< The name of the variable
@@ -1912,6 +1974,7 @@ subroutine write_field_file(fx, filename, varname, units, base, di, dj)
   real,                    intent(in) :: base     !< The value at the first point of the computational domain [A]
   real,                    intent(in) :: di       !< The change in the value for each point in the i-direction [A]
   real,                    intent(in) :: dj       !< The change in the value for each point in the j-direction [A]
+  logical,       optional, intent(in) :: with_time !< If true, the file has a time axis with one record
   ! Local variables
   type(MOM_infra_file) :: io ! The file
   type(vardesc) :: vars(1) ! A description of the field
@@ -1920,12 +1983,23 @@ subroutine write_field_file(fx, filename, varname, units, base, di, dj)
   integer :: i, j
 
   vars(1) = var_desc(varname, units, "A field for the unit tests", z_grid='1', t_grid='1')
+  if (present(with_time)) then ; if (with_time) &
+    vars(1) = var_desc(varname, units, "A field for the unit tests", z_grid='1', t_grid='s')
+  endif
   call create_MOM_file(io, filename, vars, 1, fields, SINGLE_FILE, G=fx%G)
   allocate(a(fx%G%isd:fx%G%ied, fx%G%jsd:fx%G%jed), source=0.0)
   do j=fx%G%jsd,fx%G%jed ; do i=fx%G%isd,fx%G%ied
     a(i,j) = base + di*real(i - fx%G%isc) + dj*real(j - fx%G%jsc)
   enddo ; enddo
-  call MOM_write_field(io, fields(1), fx%G%Domain, a)
+  if (present(with_time)) then
+    if (with_time) then
+      call MOM_write_field(io, fields(1), fx%G%Domain, a, 0.0)
+    else
+      call MOM_write_field(io, fields(1), fx%G%Domain, a)
+    endif
+  else
+    call MOM_write_field(io, fields(1), fx%G%Domain, a)
+  endif
   call io%close()
 end subroutine write_field_file
 
