@@ -13,13 +13,13 @@
 !! initialization and the update of the open boundary data do in a model.
 module MOM_user_OBC_tests
 
-use MOM_open_boundary, only : ocean_OBC_type
+use MOM_open_boundary, only : ocean_OBC_type, segment_thickness_reservoir_init
 use MOM_boundary_update, only : update_OBC_CS, call_OBC_register, update_OBC_data, OBC_register_end
 use MOM_open_boundary_tests, only : obc_state, setup_obc_state, end_obc_state, obc_case, begin_case, end_case
 use MOM_test_fixture, only : test_fixture_type
 use MOM_time_manager, only : time_type, set_time
 use MOM_tracer_registry, only : tracer_registry_type, tracer_registry_init, register_tracer, tracer_registry_end
-use MOM_testdrive_utils, only : check, check_real, check_real_array
+use MOM_testdrive_utils, only : check, check_real, check_real_array, to_string
 use MOM_variables, only : thermo_var_ptrs
 use testdrive, only : error_type, new_unittest, unittest_type
 
@@ -51,6 +51,7 @@ subroutine collect_tests(tests)
     new_unittest("Kelvin wave on a rotated coast with nudged and tangential boundary data", test_Kelvin_rotated), &
     new_unittest("Kelvin wave of the first baroclinic mode", test_Kelvin_baroclinic), &
     new_unittest("Kelvin wave enters on the east after two quarter turns", test_Kelvin_turned), &
+    new_unittest("Kelvin wave on boundaries of every direction after quarter turns of the grid", test_Kelvin_quarter), &
     new_unittest("shelf wave is a travelling wave of the boundary velocity", test_shelfwave), &
     new_unittest("tidal bay SSH and transport follow the tide on boundaries in all directions", test_tidal_bay), &
     new_unittest("supercritical inflow has the configured velocity", test_supercritical), &
@@ -305,6 +306,183 @@ subroutine test_Kelvin_turned(error)
   call Kelvin_OBC_end(kcs)
   call end_obc_state(fx, st)
 end subroutine test_Kelvin_turned
+
+!> Run the Kelvin wave on one segment of the 8 x 6 grid that is declared to be turned by a number of quarter turns, so
+!! that the wave enters through a boundary that points in a different direction from the one of the unturned grid, and
+!! check the values against the formulas of the documentation.  The coast is rotated by 20 degrees from the zonal line
+!! beyond 200 km, so that the wave coordinate is y' = -(x - 200 km) sin(a) + y cos(a).  For the barotropic wave
+!! (mode 0) at time t with the period of 40 000 s, the SSH is A exp(-f y'/c) cos(w t) and the normal velocity is
+!! s A exp(-f y'/c) sin(w t) c T / H, with T = cos(a) if the segment is the western one of the unturned grid and
+!! T = sin(a) if it is the southern one, and s the sign of the turns.  The tangential velocity of the segments with
+!! SIMPLE_TAN has the same form with sin(a) and the sign of the transverse turns.  For the first baroclinic mode, the
+!! velocity in layer k is s A exp(-lambda y') cos(pi (k - 1/2)/5) times cos(w t) for a western segment of the
+!! unturned grid and cos(a) for a southern one.  The segment is on the line with index [line] across the grid.
+subroutine run_kelvin_turned(error, tag, seg, turns, mode, nudged, zonal, line, unrot_s, nsign, tsign, tan_vel, &
+                             check_trans, reservoir)
+  type(error_type), allocatable, intent(inout) :: error !< All failures, if any
+  character(len=*), intent(in) :: tag !< The name of the case
+  character(len=*), intent(in) :: seg !< The specification of the segment
+  integer, intent(in) :: turns !< The number of quarter turns of the grid
+  integer, intent(in) :: mode !< The mode of the wave, 0 for the barotropic wave
+  logical, intent(in) :: nudged !< True if the segment is nudged
+  logical, intent(in) :: zonal !< True if the segment is on a line of constant i
+  integer, intent(in) :: line !< The index of the line of the segment
+  logical, intent(in) :: unrot_s !< True if the segment is a southern one of the unturned grid
+  real, intent(in) :: nsign !< The sign of the normal velocity [nondim]
+  real, intent(in) :: tsign !< The sign of the tangential velocity [nondim]
+  logical, intent(in) :: tan_vel !< True if the segment has tangential velocities to check
+  logical, intent(in) :: check_trans !< True if the transport is checked
+  logical, optional, intent(in) :: reservoir !< If present and true, the segment has a thickness reservoir
+  type(test_fixture_type), target :: fx
+  type(obc_state), target :: st
+  type(ocean_OBC_type), pointer :: OBC
+  type(Kelvin_OBC_CS), pointer :: kcs => NULL() ! The Kelvin wave control structure
+  real :: c, f, a, amp, t, omega, N0, lambda ! The wave speed [m s-1], Coriolis parameter [s-1], coast angle
+        ! [radians], amplitude [m or m s-1], time [s], frequency [s-1], buoyancy frequency [s-1] and the decay [m-1]
+  real :: x, y, yr, tf, ssh, vel, flux_mks ! The position [m], the wave coordinate [m], the direction factor [nondim],
+        ! the SSH [m], the velocity [m s-1] and the transport conversion [m3 s-1 H-1 L-2 T ~> 1]
+  real :: cw ! The cosine of the phase of the wave, or the factor of the direction in the baroclinic one [nondim]
+  character(len=100), allocatable :: p(:) ! The parameters of the case
+  integer :: n, k, nf, io, jo, ia, ja
+  logical :: ok
+
+  p = [character(len=100) :: 'OBC_NUMBER_OF_SEGMENTS = 1', 'OBC_SEGMENT_001 = "'//seg//'"', &
+      'TOPO_CONFIG = "Kelvin"', 'ROTATED_COAST_ANGLE = 20.0', 'ROTATED_COAST_OFFSET_1 = 200.0', &
+      'KELVIN_WAVE_SSH_AMP = 0.8', 'KELVIN_WAVE_PERIOD = 40000.0', &
+      'KELVIN_WAVE_MODE = '//to_string(mode), 'KELVIN_WAVE_INFLOW_AMP = 0.5', &
+      'F_0 = 1.0e-4', 'DENSITY_RANGE = 2.0', 'RHO_0 = 1035.0', 'KELVIN_WAVE_VEL_NUDGING_TIMESCALE = -1.0']
+  if (nudged) p = [character(len=100) :: p, 'OBC_SEGMENT_001_VELOCITY_NUDGING_TIMESCALES = 1.0, 2.0']
+  if (present(reservoir)) then ; if (reservoir) &
+    p = [character(len=100) :: p, 'OBC_THICKNESS_RESERVOIR_LENGTH_SCALE_OUT = 1000.0', &
+                                  'OBC_THICKNESS_RESERVOIR_LENGTH_SCALE_IN = 3000.0']
+  endif
+  call setup_obc_state(fx, st, tag, with_data(p))
+  OBC => st%cs%OBC
+  io = fx%G%isc - 1 ; jo = fx%G%jsc - 1
+  amp = 0.8 ; f = 1.0e-4 ; a = 20.0 * pi / 180.0
+  flux_mks = fx%GV%H_to_m * fx%US%L_to_m**2 * fx%US%s_to_T
+  c = sqrt(g_mks(fx) * 1000.0)
+  ok = register_Kelvin_OBC(fx%PF, kcs, fx%US)
+  if (present(reservoir)) then ; if (reservoir) &
+    call segment_thickness_reservoir_init(fx%GV, fx%US, OBC, fx%PF)
+  endif
+  if (mode == 0) then
+    t = 5000.0 ; omega = 2.0 * pi / 40000.0
+  else
+    amp = 0.5 ; t = 1000.0
+    N0 = sqrt((2.0/1035.0) * g_mks(fx) / 1000.0)
+    lambda = pi * 1.0e-4 / (1000.0 * N0)
+    omega = 4.0 * 1000.0 * N0 / (real(mode) * 8.0e5)
+  endif
+  fx%G%HI%turns = turns
+  call Kelvin_set_OBC_data(OBC, kcs, fx%G, fx%GV, fx%US, st%h, set_time(nint(t)))
+  fx%G%HI%turns = 0
+  tf = merge(sin(a), cos(a), unrot_s)
+  nf = merge(6, 8, zonal)
+  do n=1,nf
+    if (zonal) then
+      x = 1.0e5 * line ; y = (n - 0.5) * 1.0e5 ; ia = line + io ; ja = n + jo
+    else
+      x = (n - 0.5) * 1.0e5 ; y = 1.0e5 * line ; ia = n + io ; ja = line + jo
+    endif
+    yr = -(x - 200.0e3) * sin(a) + y * cos(a)
+    if (mode == 0) then
+      ssh = amp * exp(-f*yr/c) * cos(omega*t)
+      vel = nsign * amp * exp(-f*yr/c) * sin(omega*t) * c * tf / 1000.0
+      call check_real(error, OBC%segment(1)%SSH(ia,ja)*fx%US%Z_to_m, ssh, thr=1.0e-12, &
+                      more=tag//": SSH of the wave on the turned segment")
+      call check_real(error, OBC%segment(1)%normal_vel_bt(ia,ja)*fx%US%L_T_to_m_s, vel, thr=1.0e-12, &
+                      more=tag//": barotropic velocity of the wave on the turned segment")
+      if (nudged) then
+        call check_real_array(error, OBC%segment(1)%nudged_normal_vel(ia,ja,:)*fx%US%L_T_to_m_s, [(vel, k=1,5)], &
+                              thr=1.0e-12, more=tag//": nudged velocity of the wave on the turned segment")
+      else
+        call check_real_array(error, OBC%segment(1)%normal_vel(ia,ja,:)*fx%US%L_T_to_m_s, [(vel, k=1,5)], &
+                              thr=1.0e-12, more=tag//": velocity of the wave on the turned segment")
+        if (check_trans) &
+          call check_real_array(error, OBC%segment(1)%normal_trans(ia,ja,:)*flux_mks, [(vel*200.0*1.0e5, k=1,5)], &
+                                thr=1.0e-6, more=tag//": transport of the wave on the turned segment is u h dl")
+      endif
+    else
+      cw = merge(cos(a), cos(omega*t), unrot_s)
+      call check_real(error, OBC%segment(1)%SSH(ia,ja)*fx%US%Z_to_m, 0.0, thr=0.0, &
+                      more=tag//": no SSH of the baroclinic wave on the turned segment")
+      if (present(reservoir)) then ; if (reservoir) then
+        call check(error, associated(OBC%segment(1)%h_Reg), .true., more=tag//": the segment has a thickness")
+        if (associated(OBC%segment(1)%h_Reg)) &
+          call check_real_array(error, OBC%segment(1)%h_Reg%h(ia,ja,:)*fx%US%Z_to_m, &
+                [(1000.0/5.0 + (pi*amp/(N0*5.0))*cos(pi*k/5.0)*exp(-lambda*yr)*cos(omega*t), k=1,5)], thr=1.0e-9, &
+                more=tag//": thickness of the baroclinic wave on the turned segment")
+      endif ; endif
+      if (nudged) then
+        call check_real_array(error, OBC%segment(1)%nudged_normal_vel(ia,ja,:)*fx%US%L_T_to_m_s, &
+                [(nsign*amp*exp(-lambda*yr)*cos(pi*(k-0.5)/5.0)*cw, k=1,5)], thr=1.0e-12, &
+                more=tag//": nudged baroclinic velocity on the turned segment")
+      else
+        call check_real_array(error, OBC%segment(1)%normal_vel(ia,ja,:)*fx%US%L_T_to_m_s, &
+                [(nsign*amp*exp(-lambda*yr)*cos(pi*(k-0.5)/5.0)*cw, k=1,5)], thr=1.0e-12, &
+                more=tag//": baroclinic velocity on the turned segment")
+      endif
+    endif
+  enddo
+  if (tan_vel .and. (mode == 0)) then
+    do n=1,merge(5, 7, zonal)
+      if (zonal) then
+        x = 1.0e5 * line ; y = n * 1.0e5 ; ia = line + io ; ja = n + jo
+      else
+        x = n * 1.0e5 ; y = 1.0e5 * line ; ia = n + io ; ja = line + jo
+      endif
+      yr = -(x - 200.0e3) * sin(a) + y * cos(a)
+      call check_real_array(error, OBC%segment(1)%tangential_vel(ia,ja,:)*fx%US%L_T_to_m_s, &
+                [(tsign*amp*exp(-f*yr/c)*sin(omega*t)*c*sin(a)/1000.0, k=1,5)], thr=1.0e-12, &
+                more=tag//": tangential velocity on the turned segment")
+    enddo
+  endif
+  call Kelvin_OBC_end(kcs)
+  call end_obc_state(fx, st)
+end subroutine run_kelvin_turned
+
+!> The wave enters through boundaries that are the western or southern ones of the unturned grid, as a segment on
+!! each side of the grid with the grid turned by the number of quarter turns that makes it so, so that the sign
+!! of the normal velocity and of the transverse velocity change as the turns require.  Each of the four directions of
+!! the segment is the one of the unturned grid for some case, for the barotropic wave and for the baroclinic one,
+!! with segments that are specified or nudged.
+subroutine test_Kelvin_quarter(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+
+  ! Barotropic waves.  The segment direction S with one turn is the western one of the unturned grid.
+  call run_kelvin_turned(error, "kq_S1", "J=2,I=0:N,SIMPLE,SIMPLE_TAN", 1, 0, .false., .false., 2, .false., 1.0, -1.0, &
+                         .true., .true.)
+  call run_kelvin_turned(error, "kq_N3", "J=N,I=N:0,SIMPLE,SIMPLE_TAN", 3, 0, .false., .false., 6, .false., -1.0, &
+                         1.0, .true., .true.)
+  call run_kelvin_turned(error, "kq_W3", "I=0,J=N:0,SIMPLE,SIMPLE_TAN", 3, 0, .false., .true., 0, .true., 1.0, &
+                         -1.0, .true., .true.)
+  call run_kelvin_turned(error, "kq_E1", "I=N,J=0:N,SIMPLE,SIMPLE_TAN", 1, 0, .false., .true., 8, .true., -1.0, &
+                         1.0, .true., .true.)
+  call run_kelvin_turned(error, "kq_N2", "J=N,I=N:0,SIMPLE,SIMPLE_TAN", 2, 0, .false., .false., 6, .true., -1.0, &
+                         -1.0, .true., .true.)
+  call run_kelvin_turned(error, "kq_S1n", "J=2,I=0:N,ORLANSKI,NUDGED", 1, 0, .true., .false., 2, .false., 1.0, 1.0, &
+                         .false., .false.)
+  ! Baroclinic waves
+  call run_kelvin_turned(error, "kq_S1m", "J=2,I=0:N,SIMPLE", 1, 1, .false., .false., 2, .false., 1.0, 1.0, &
+                         .false., .false.)
+  call run_kelvin_turned(error, "kq_N3m", "J=N,I=N:0,SIMPLE", 3, 1, .false., .false., 6, .false., -1.0, 1.0, &
+                         .false., .false.)
+  call run_kelvin_turned(error, "kq_S1mn", "J=2,I=0:N,ORLANSKI,NUDGED", 1, 1, .true., .false., 2, .false., 1.0, &
+                         1.0, .false., .false.)
+  call run_kelvin_turned(error, "kq_E1m", "I=N,J=0:N,SIMPLE", 1, 1, .false., .true., 8, .true., -1.0, 1.0, &
+                         .false., .false.)
+  call run_kelvin_turned(error, "kq_W3mn", "I=0,J=N:0,ORLANSKI,NUDGED", 3, 1, .true., .true., 0, .true., 1.0, 1.0, &
+                         .false., .false.)
+  call run_kelvin_turned(error, "kq_E2m", "I=N,J=0:N,SIMPLE", 2, 1, .false., .true., 8, .false., -1.0, 1.0, &
+                         .false., .false.)
+  call run_kelvin_turned(error, "kq_W3n", "I=0,J=N:0,ORLANSKI,NUDGED", 3, 0, .true., .true., 0, .true., 1.0, 1.0, &
+                         .false., .false.)
+  call run_kelvin_turned(error, "kq_S1r", "J=2,I=0:N,SIMPLE", 1, 1, .false., .false., 2, .false., 1.0, 1.0, &
+                         .false., .false., .true.)
+  call run_kelvin_turned(error, "kq_W3m", "I=0,J=N:0,SIMPLE", 3, 1, .false., .true., 0, .true., 1.0, 1.0, &
+                         .false., .false.)
+end subroutine test_Kelvin_quarter
 
 !> The shelf wave has the barotropic normal velocity A exp(-alpha y) cos(l x - w t) (alpha sin(k y) + k cos(k y)) / k
 !! with the decay rate alpha = 1 / Ly of the topography, the cross-shore wavenumber k = j pi / (600 km) of mode j = 1,
