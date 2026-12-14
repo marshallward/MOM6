@@ -39,7 +39,7 @@ public init_coord_rho, set_rho_params, build_rho_column, old_inflate_layers_1d, 
 
 ! These are exposed only for the unit tests in config_src/drivers/unit_tests.
 #ifdef MOM6_UNIT_TEST
-public :: copy_finite_thicknesses
+public :: copy_finite_thicknesses, build_rho_column_iteratively
 #endif
 
 contains

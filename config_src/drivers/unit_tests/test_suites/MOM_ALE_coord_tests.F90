@@ -13,7 +13,8 @@ module MOM_ALE_coord_tests
 use coord_zlike,    only : zlike_CS, init_coord_zlike, set_zlike_params, build_zstar_column, end_coord_zlike
 use coord_sigma,    only : sigma_CS, init_coord_sigma, set_sigma_params, build_sigma_column, end_coord_sigma
 use coord_rho,      only : rho_CS, init_coord_rho, set_rho_params, build_rho_column, end_coord_rho
-use coord_rho,      only : old_inflate_layers_1d, copy_finite_thicknesses
+use coord_rho,      only : old_inflate_layers_1d, copy_finite_thicknesses, build_rho_column_iteratively
+use MOM_remapping,  only : remapping_CS, initialize_remapping, end_remapping
 use regrid_interp,  only : interp_CS_type, set_interp_scheme, set_interp_extrap, set_interp_answer_date
 use MOM_EOS,        only : EOS_type, EOS_manual_init, EOS_LINEAR
 use testdrive,      only : error_type, new_unittest, unittest_type
@@ -49,6 +50,7 @@ subroutine collect_tests(tests)
     new_unittest("rho integrating downward", test_rho_downward), &
     new_unittest("rho out-of-range targets inflate vanished layers", test_rho_out_of_range), &
     new_unittest("rho single massive layer", test_rho_single_layer), &
+    new_unittest("rho column from the iterative builder", test_rho_iterative), &
     new_unittest("copy_finite_thicknesses", test_copy_finite_thicknesses), &
     new_unittest("old_inflate_layers_1d", test_old_inflate_layers) ]
 end subroutine collect_tests
@@ -372,6 +374,62 @@ subroutine test_rho_linear(error)
   call check_real_array(error, zi, [0., -10., -20., -30., -40.], more="targets at source interfaces", thr=tol)
   call end_coord_rho(CS)
 end subroutine test_rho_linear
+
+!> The iterative builder of the rho grid, which production code does not call, finds the same grid as the
+!! direct builder for a linear stratification (the interfaces at the target densities), measures the heights
+!! upward from the bottom or downward from the surface, copies a column with one massive layer, and, for a column
+!! with a tolerance on the deviation that is large enough to stop at once.
+subroutine test_rho_iterative(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(rho_CS), pointer :: CS => null() ! The rho coordinate control structure
+  type(EOS_type) :: EOS ! Linear equation of state
+  type(interp_CS_type) :: interp_CS ! Interpolation controls
+  type(remapping_CS) :: remapCS ! The remapping control structure
+  real :: T(4), S(4) ! The source column properties [degC], [ppt]
+  real :: h(4) ! Source layer thicknesses [m]
+  real :: zi(5), zd(5) ! Interface positions of the iterative and direct builders [m]
+  integer :: icase
+
+  call linear_column(EOS, interp_CS, T, S)
+  call initialize_remapping(remapCS, "PLM", answer_date=99991231)
+  h(:) = 10.
+  do icase = 1, 2
+    call init_coord_rho(CS, 4, 0., [995., 996.1, 996.4, 996.7, 997.], interp_CS)
+    call set_rho_params(CS, min_thickness=1.e-3, integrate_downward_for_e=(icase == 2))
+    zi(:) = 0.0
+    call build_rho_column_iteratively(CS, remapCS, 4, 40., h, T, S, EOS, zi, h_neglect=1.e-30)
+    call build_rho_column(CS, 4, 40., h, T, S, EOS, zd, h_neglect=1.e-30)
+    call check_real_array(error, zi, [0., -5., -20., -35., -40.], more="iterative interfaces at target densities", &
+                          thr=1.e-8)
+    call check_real_array(error, zi, zd, more="iterative and direct builders agree", thr=1.e-8)
+    call end_coord_rho(CS)
+  enddo
+
+  ! A column with one massive layer is copied.
+  h(:) = [40., 0., 0., 0.]
+  call init_coord_rho(CS, 4, 0., [995., 996.1, 996.4, 996.7, 997.], interp_CS)
+  call set_rho_params(CS, min_thickness=1.e-3)
+  call build_rho_column_iteratively(CS, remapCS, 4, 40., h, T, S, EOS, zi, h_neglect=1.e-30)
+  call check_real_array(error, zi, [0., -40., -40., -40., -40.], more="iterative builder, one massive layer", thr=0.)
+  call end_coord_rho(CS)
+
+  ! With a tolerance on the deviation, a grid that is already at the target is the same after the iteration.
+  h(:) = 10.
+  call init_coord_rho(CS, 4, 0., [995., 996.2, 996.4, 996.6, 997.], interp_CS)
+  call set_rho_params(CS, min_thickness=1.e-3)
+  call build_rho_column_iteratively(CS, remapCS, 4, 40., h, T, S, EOS, zi, h_neglect=1.e-30, dev_tol=1.0)
+  call check_real_array(error, zi, [0., -10., -20., -30., -40.], more="iterative builder, targets at the source", &
+                        thr=1.e-8)
+  call end_coord_rho(CS)
+  call end_remapping(remapCS)
+
+  ! If the column has fewer layers than the target grid and only one is massive, the other layers are empty.
+  call init_coord_rho(CS, 4, 0., [995., 996.1, 996.4, 996.7, 997.], interp_CS)
+  call set_rho_params(CS, min_thickness=1.e-3)
+  call build_rho_column(CS, 3, 30., [30., 0., 0.], T(1:3), S(1:3), EOS, zi(1:4), h_neglect=1.e-30)
+  call check_real_array(error, zi(1:4), [0., -30., -30., -30.], more="one massive layer of a shorter column", thr=0.)
+  call end_coord_rho(CS)
+end subroutine test_rho_iterative
 
 !> When integrating downward the interface positions start from zero at the top.
 subroutine test_rho_downward(error)
