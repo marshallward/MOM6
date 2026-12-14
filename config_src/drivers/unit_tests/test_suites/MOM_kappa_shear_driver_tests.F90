@@ -26,7 +26,7 @@ use testdrive, only : error_type, new_unittest, to_string, unittest_type
 
 implicit none ; private
 
-public :: collect_tests
+public :: collect_tests, collect_tests_nonbous
 ! These are shared with the tests of the diagnostics in MOM_kappa_shear_diags_tests.
 public :: set_up_state, set_profile, run_tracer_driver, run_vertex_driver, kernel_column, kernel_mapped
 public :: f2_tracer, dt_s, eos_lines
@@ -65,6 +65,16 @@ subroutine collect_tests(tests)
     new_unittest("vertex driver geometric mean over a massless interface", test_vertex_geomean_massless), &
     new_unittest("drivers without temperature use the layer densities", test_no_temperature) ]
 end subroutine collect_tests
+
+!> Collect the tests for the non-Boussinesq mode, which are all of them except the one with reference values in MKS
+!! units that were derived for the Boussinesq layer thicknesses
+subroutine collect_tests_nonbous(tests)
+  type(unittest_type), allocatable, intent(out) :: tests(:) !< Named tests
+  type(unittest_type), allocatable :: all_tests(:) ! All of the tests
+
+  call collect_tests(all_tests)
+  tests = [ all_tests(1:8), all_tests(10:) ]
+end subroutine collect_tests_nonbous
 
 !> Set the control structure, the equation of state and the thermodynamic state for a test.
 subroutine set_up_state(fx, CS, EOS, tv, T3, S3)
