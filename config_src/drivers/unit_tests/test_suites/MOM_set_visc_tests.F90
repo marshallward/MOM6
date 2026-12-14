@@ -103,6 +103,7 @@ subroutine collect_tests(tests)
     new_unittest("meridional velocity at u-points and zonal velocity at v-points", test_cross_velocity), &
     new_unittest("debugging output does not change the boundary layer", test_debug), &
     new_unittest("channel drag on a flat bottom is the drag without channels", test_channel_flat), &
+    new_unittest("channel drag with corrected bounds on the viscosity", test_channel_correct_bounds), &
     new_unittest("channel drag at the walls treats land as shallow", test_channel_walls), &
     new_unittest("channel drag on a uniform slope", test_channel_slope), &
     new_unittest("channel drag on concave and convex bathymetry", test_channel_curved), &
@@ -1132,6 +1133,50 @@ subroutine test_channel_flat(error)
   enddo ; enddo
   call sv_finish(fx, st)
 end subroutine test_channel_flat
+
+!> With channel drag on a flat bottom and CORRECT_BBL_BOUNDS, a stress that implies a viscosity less than KV_BBL_MIN
+!! gives that viscosity with a thickness of KV_BBL_MIN / (Cd U_rms), and with no flow the thickness is the huge upper
+!! bound, the radius of the Earth, as without channels.  With a small KV_BBL_MIN the natural thickness is kept.
+subroutine test_channel_correct_bounds(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type) :: fx ! The model setup
+  type(sv_state), target :: st ! The state of the test
+  real :: ray(5) ! The expected Rayleigh drag velocity [m s-1]
+  real :: ustar, bbl ! The expected friction velocity [m s-1] and boundary layer thickness [m]
+  integer :: i, j ! Indices
+
+  ray(:) = 0.0
+  call sv_setup(fx, st, "sv_chan_correct", [character(len=60) :: 'CHANNEL_DRAG = True', 'KV_BBL_MIN = 1.0', &
+                'CORRECT_BBL_BOUNDS = True'])
+  call set_flow(fx, st, 0.1, 0.0)
+  call run_bbl(fx, st)
+  do j=fx%G%jsc+1,fx%G%jec-1 ; do i=fx%G%isc-1,fx%G%iec
+    call check_real(error, st%visc%bbl_thick_u(i,j) * fx%US%Z_to_m, 1.0 / (cdrag * 0.1), &
+                    thr=1.0e-9/(cdrag * 0.1), more="corrected thickness with a flow at "//to_str(i)//","//to_str(j))
+    call check_real(error, st%visc%Kv_bbl_u(i,j) * fx%GV%HZ_T_to_m2_s, 1.0, thr=1.0e-9, &
+                    more="the viscosity is the minimum at "//to_str(i)//","//to_str(j))
+  enddo ; enddo
+  call set_flow(fx, st, 0.0, 0.0)
+  call run_bbl(fx, st)
+  do j=fx%G%jsc+1,fx%G%jec-1 ; do i=fx%G%isc-1,fx%G%iec
+    call check_real(error, st%visc%bbl_thick_u(i,j) * fx%US%Z_to_m, fx%G%Rad_Earth_L * fx%US%L_to_m, &
+                    thr=1.0e-9*fx%G%Rad_Earth_L * fx%US%L_to_m, &
+                    more="the thickness is the upper bound without a flow at "//to_str(i)//","//to_str(j))
+    call check_real(error, st%visc%Kv_bbl_u(i,j) * fx%GV%HZ_T_to_m2_s, 1.0, thr=1.0e-9, &
+                    more="the viscosity is the minimum without a flow at "//to_str(i)//","//to_str(j))
+  enddo ; enddo
+  call sv_finish(fx, st)
+
+  call sv_setup(fx, st, "sv_chan_correct2", [character(len=60) :: 'CHANNEL_DRAG = True', 'KV_BBL_MIN = 1.0e-5', &
+                'CORRECT_BBL_BOUNDS = True'])
+  call set_flow(fx, st, 0.1, 0.0)
+  call run_bbl(fx, st)
+  bbl = bbl_formula(5.0 * h_m, sqrt(cdrag) * 0.1, 0.0) ; ustar = sqrt(cdrag) * 0.1
+  do j=fx%G%jsc+1,fx%G%jec-1 ; do i=fx%G%isc-1,fx%G%iec
+    call check_channel_u(error, fx, st, i, j, bbl, ustar, 1.0, ray, "a natural viscosity above the minimum")
+  enddo ; enddo
+  call sv_finish(fx, st)
+end subroutine test_channel_correct_bounds
 
 !> Next to a wall the neighboring velocity point is closed, and counts as having zero depth, which is the shelf break
 !! depth here, so in a flat basin of 1000 m the cell has a bottom that rises from 1000 m to the shelf break, which makes
