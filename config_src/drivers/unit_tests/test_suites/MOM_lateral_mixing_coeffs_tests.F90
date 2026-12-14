@@ -34,7 +34,7 @@ use testdrive, only : error_type, new_unittest, unittest_type, to_string
 
 implicit none ; private
 
-public :: collect_tests, collect_diag_tests
+public :: collect_tests, collect_diag_tests, collect_nonbous_tests
 
 real, parameter :: dz_m = 200.0      !< The thickness of each layer [m]
 real, parameter :: rho_top = 1025.0  !< The density of the top layer, before any horizontal variations [kg m-3]
@@ -83,6 +83,14 @@ subroutine collect_tests(tests)
     new_unittest("QG Leith viscosity", test_qg_leith), &
     new_unittest("debugging checksums do not change results", test_debug) ]
 end subroutine collect_tests
+
+!> Collect the tests that are run with the non-Boussinesq equations, in which the QG Leith viscosity uses
+!! thicknesses in kg m-2 and the ratio of the mass to the height of the layers to convert between them
+subroutine collect_nonbous_tests(tests)
+  type(unittest_type), allocatable, intent(out) :: tests(:) !< Named tests
+
+  tests = [ new_unittest("QG Leith viscosity", test_qg_leith) ]
+end subroutine collect_nonbous_tests
 
 !> Collect the test of the diagnostics, which has to be run by a driver that requests the diagnostics
 subroutine collect_diag_tests(tests)
@@ -964,14 +972,17 @@ subroutine test_just_e(error)
   real, parameter :: gp_m = 0.01   ! The reduced gravity at all interfaces [m s-2]
   real :: dxm, tl, tr, hdn, hup, hgeom, Ex, expect ! Spacing [m], interface displacements [m], harmonic mean
                                                     ! thicknesses [m], interface slope [nondim] and S*N [s-1]
-  integer :: icase, i, j, k, io
+  integer :: icase, i, j, k, io, i0, j0
+  logical :: shallow
+  real :: meanSL_save ! The mean sea level of the cell that is made shallow [Z ~> m]
   character(len=40) :: lab
 
-  do icase=1,3
+  do icase=1,4
     select case (icase)
       case (1) ; lab = "tilt of interface 3"
       case (2) ; lab = "full depth average"
       case (3) ; lab = "tilt of interface 2, VARMIX_KTOP=3"
+      case (4) ; lab = "tilt of interface 3, one shallow cell"
     end select
     call test_fixture_init(fx, "varmix_just_e"//to_string(icase), [ character(len=60) :: eos_lines, &
         'KHTH_SLOPE_CFF = 0.1', 'USE_STORED_SLOPES = False', 'VISBECK_L_SCALE = 1.0e4', &
@@ -987,6 +998,11 @@ subroutine test_just_e(error)
       st%h(i,j,k) = (dz_m + tilt_m * real(i - io)) * fx%GV%m_to_H
     enddo ; enddo
     call save_shared_grid(fx, gcopy)
+    ! In the last case the mean sea level of one cell is at the bathymetry, so its depth is below the cutoff, which
+    ! sets S*N to zero at the four faces around it.  The interface heights do not use the mean sea level.
+    i0 = fx%G%isc + 3 ; j0 = fx%G%jsc + 2
+    meanSL_save = fx%G%meanSL(i0,j0)
+    if (icase == 4) fx%G%meanSL(i0,j0) = -fx%G%bathyT(i0,j0)
     fx%GV%g_prime(:) = gp_m * fx%US%m_to_L**2 * fx%US%Z_to_m * fx%US%T_to_s**2
     call init_varmix(fx, st)
     call calc_slope_functions(st%h, st%tv, 0.0, fx%G, fx%GV, fx%US, st%CS, OBC)
@@ -1002,6 +1018,8 @@ subroutine test_just_e(error)
         hgeom = sqrt(hdn * hup)
         expect = sqrt(hgeom * Ex**2 * gp_m / max(hdn, hup) / depth_m)
       endif
+      shallow = (icase == 4) .and. (j == j0) .and. ((i == i0-1) .or. (i == i0))
+      if (shallow) expect = 0.0
       call check_real(error, st%CS%SN_u(i,j) * fx%US%s_to_T, expect, thr=1.0e-8*max(expect, 1.0e-30), &
                       more=trim(lab)//": S*N at u points")
     enddo ; enddo
@@ -1015,9 +1033,12 @@ subroutine test_just_e(error)
         hdn = 2.0 * (dz_m + tl) * (dz_m - tl) / (2.0 * dz_m)
         expect = sqrt(hdn * Ex**2 * gp_m / hdn / depth_m)
       endif
+      shallow = (icase == 4) .and. (i == i0) .and. ((j == j0-1) .or. (j == j0))
+      if (shallow) expect = 0.0
       call check_real(error, st%CS%SN_v(i,j) * fx%US%s_to_T, expect, thr=1.0e-8*max(expect, 1.0e-30), &
                       more=trim(lab)//": S*N at v points")
     enddo ; enddo
+    fx%G%meanSL(i0,j0) = meanSL_save
     call restore_shared_grid(fx, gcopy)
     call VarMix_end(st%CS)
     call test_fixture_end(fx)
