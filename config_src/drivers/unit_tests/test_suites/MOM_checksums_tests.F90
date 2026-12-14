@@ -17,7 +17,7 @@
 !! called by the driver program, before and after the tests are run respectively.
 module MOM_checksums_tests
 
-use MOM_array_transform, only : rotate_array
+use MOM_array_transform, only : rotate_array, rotate_vector, rotate_array_pair
 use MOM_checksums, only : chksum0, zchksum, chksum, hchksum, Bchksum, uchksum, vchksum, qchksum
 use MOM_checksums, only : hchksum_pair, Bchksum_pair, uvchksum, is_NaN, field_checksum
 use MOM_checksums, only : MOM_checksums_init, chksum_error, chk_sum_msg
@@ -87,7 +87,10 @@ subroutine collect_tests(tests)
     new_unittest("staggered 3-d checksums of rotated arrays", test_rotated_3d), &
     new_unittest("3-d pair checksums match individual ones", test_pairs_3d), &
     new_unittest("4-d field_checksum properties", test_field_checksum_4d), &
-    new_unittest("checksum module initialization and messages", test_init_and_messages) ]
+    new_unittest("checksum module initialization and messages", test_init_and_messages), &
+    new_unittest("pair checksums of rotated arrays", test_rotated_pairs), &
+    new_unittest("u and v checksums of arrays rotated by odd turns", test_rotated_uv), &
+    new_unittest("2-d staggered halo shifts without corners", test_staggered_2d_nocorners) ]
 end subroutine collect_tests
 
 !> Initialize FMS and MPI and create the domain used by the tests.
@@ -1449,5 +1452,254 @@ subroutine test_init_and_messages(error)
   call check(error, get_int(lines, 1, "c="), 12345, more="bitcount of the array")
   call check(error, get_int(lines, 1, "s/w="), 678, more="bitcount of the shifted array")
 end subroutine test_init_and_messages
+
+!> The pair checksums of arrays that are rotated by quarter turns (with HI%turns set), as vectors or as scalar
+!! pairs, are the same as the pair checksums of the unrotated arrays, for 2-d and 3-d arrays at h, q, and
+!! u and v points, with and without a halo shift.
+subroutine test_rotated_pairs(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(hor_index_type) :: HIr ! Horizontal indices of the rotated arrays
+  real :: a(HI%isd:HI%ied, HI%jsd:HI%jed), b(HI%isd:HI%ied, HI%jsd:HI%jed) ! Test fields at h-points [A]
+  real :: a3(HI%isd:HI%ied, HI%jsd:HI%jed, nk), b3(HI%isd:HI%ied, HI%jsd:HI%jed, nk) ! 3-d h-point fields [A]
+  real :: q1(HI%IsdB:HI%IedB, HI%JsdB:HI%JedB), q2(HI%IsdB:HI%IedB, HI%JsdB:HI%JedB) ! Test fields at q-points [A]
+  real :: q13(HI%IsdB:HI%IedB, HI%JsdB:HI%JedB, nk), q23(HI%IsdB:HI%IedB, HI%JsdB:HI%JedB, nk) ! 3-d q fields [A]
+  real :: au(HI%IsdB:HI%IedB, HI%jsd:HI%jed), av(HI%isd:HI%ied, HI%JsdB:HI%JedB) ! Test fields at u and v-points [A]
+  real :: au3(HI%IsdB:HI%IedB, HI%jsd:HI%jed, nk), av3(HI%isd:HI%ied, HI%JsdB:HI%JedB, nk) ! 3-d u and v fields [A]
+  real, allocatable :: ar(:,:), br(:,:), ar3(:,:,:), br3(:,:,:) ! The rotated fields [A]
+  character(len=line_len) :: ref(max_lines), got(max_lines)
+  integer :: u, nl, turns, pass
+  logical :: scalar
+
+  call fill2(a, 1, HI%isd, HI%jsd) ; call fill2(b, 2, HI%isd, HI%jsd)
+  call fill3(a3, HI%isd, HI%jsd) ; b3 = 3.0 * a3 - 0.5
+  call fill2(q1, 1, HI%IsdB, HI%JsdB) ; call fill2(q2, 2, HI%IsdB, HI%JsdB)
+  call fill3(q13, HI%IsdB, HI%JsdB) ; q23 = 2.0 * q13 + 0.5
+  call fill2(au, 1, HI%IsdB, HI%jsd) ; call fill2(av, 2, HI%isd, HI%JsdB)
+  call fill3(au3, HI%IsdB, HI%jsd) ; call fill3(av3, HI%isd, HI%JsdB) ; av3 = av3 - 1.5
+
+  do pass=1,2
+    scalar = (pass == 2)
+    do turns=1,3
+      call rotate_hor_index(HI, turns, HIr)
+
+      ! h-points, 2-d with a halo shift
+      u = open_log() ; call hchksum_pair("p", a, b, HI, logunit=u, haloshift=1, scalar_pair=scalar)
+      call read_log(u, ref, nl)
+      allocate(ar(HIr%isd:HIr%ied, HIr%jsd:HIr%jed), br(HIr%isd:HIr%ied, HIr%jsd:HIr%jed))
+      if (scalar) then
+        call rotate_array_pair(a, b, turns, ar, br)
+      else
+        call rotate_vector(a, b, turns, ar, br)
+      endif
+      u = open_log() ; call hchksum_pair("p", ar, br, HIr, logunit=u, haloshift=1, scalar_pair=scalar)
+      call read_log(u, got, nl)
+      call check(error, same_lines(ref, got, 4), more="2-d h-point pair checksum of rotated arrays, with halo shift")
+      ! and without a halo shift
+      u = open_log() ; call hchksum_pair("p", a, b, HI, logunit=u, scalar_pair=scalar) ; call read_log(u, ref, nl)
+      u = open_log() ; call hchksum_pair("p", ar, br, HIr, logunit=u, scalar_pair=scalar) ; call read_log(u, got, nl)
+      call check(error, same_lines(ref, got, 4), more="2-d h-point pair checksum of rotated arrays")
+      deallocate(ar, br)
+
+      ! h-points, 3-d
+      u = open_log() ; call hchksum_pair("p", a3, b3, HI, logunit=u, haloshift=1, scalar_pair=scalar)
+      call read_log(u, ref, nl)
+      allocate(ar3(HIr%isd:HIr%ied, HIr%jsd:HIr%jed, nk), br3(HIr%isd:HIr%ied, HIr%jsd:HIr%jed, nk))
+      if (scalar) then
+        call rotate_array_pair(a3, b3, turns, ar3, br3)
+      else
+        call rotate_vector(a3, b3, turns, ar3, br3)
+      endif
+      u = open_log() ; call hchksum_pair("p", ar3, br3, HIr, logunit=u, haloshift=1, scalar_pair=scalar)
+      call read_log(u, got, nl)
+      call check(error, same_lines(ref, got, 4), more="3-d h-point pair checksum of rotated arrays, with halo shift")
+      u = open_log() ; call hchksum_pair("p", a3, b3, HI, logunit=u, scalar_pair=scalar) ; call read_log(u, ref, nl)
+      u = open_log() ; call hchksum_pair("p", ar3, br3, HIr, logunit=u, scalar_pair=scalar) ; call read_log(u, got, nl)
+      call check(error, same_lines(ref, got, 4), more="3-d h-point pair checksum of rotated arrays")
+      deallocate(ar3, br3)
+
+      ! q-points, 2-d
+      u = open_log() ; call Bchksum_pair("p", q1, q2, HI, logunit=u, haloshift=1, symmetric=.true., scalar_pair=scalar)
+      call read_log(u, ref, nl)
+      allocate(ar(HIr%IsdB:HIr%IedB, HIr%JsdB:HIr%JedB), br(HIr%IsdB:HIr%IedB, HIr%JsdB:HIr%JedB))
+      if (scalar) then
+        call rotate_array_pair(q1, q2, turns, ar, br)
+      else
+        call rotate_vector(q1, q2, turns, ar, br)
+      endif
+      u = open_log() ; call Bchksum_pair("p", ar, br, HIr, logunit=u, haloshift=1, symmetric=.true., scalar_pair=scalar)
+      call read_log(u, got, nl)
+      call check(error, same_lines(ref, got, 4), more="2-d q-point pair checksum of rotated arrays, with halo shift")
+      u = open_log() ; call Bchksum_pair("p", q1, q2, HI, logunit=u, symmetric=.true., scalar_pair=scalar)
+      call read_log(u, ref, nl)
+      u = open_log() ; call Bchksum_pair("p", ar, br, HIr, logunit=u, symmetric=.true., scalar_pair=scalar)
+      call read_log(u, got, nl)
+      call check(error, same_lines(ref, got, 4), more="2-d q-point pair checksum of rotated arrays")
+      deallocate(ar, br)
+
+      ! q-points, 3-d
+      u = open_log() ; call Bchksum_pair("p", q13, q23, HI, logunit=u, haloshift=1, symmetric=.true., &
+                                         scalar_pair=scalar)
+      call read_log(u, ref, nl)
+      allocate(ar3(HIr%IsdB:HIr%IedB, HIr%JsdB:HIr%JedB, nk), br3(HIr%IsdB:HIr%IedB, HIr%JsdB:HIr%JedB, nk))
+      if (scalar) then
+        call rotate_array_pair(q13, q23, turns, ar3, br3)
+      else
+        call rotate_vector(q13, q23, turns, ar3, br3)
+      endif
+      u = open_log() ; call Bchksum_pair("p", ar3, br3, HIr, logunit=u, haloshift=1, symmetric=.true., &
+                                         scalar_pair=scalar)
+      call read_log(u, got, nl)
+      call check(error, same_lines(ref, got, 4), more="3-d q-point pair checksum of rotated arrays")
+      u = open_log() ; call Bchksum_pair("p", q13, q23, HI, logunit=u, symmetric=.true., scalar_pair=scalar)
+      call read_log(u, ref, nl)
+      u = open_log() ; call Bchksum_pair("p", ar3, br3, HIr, logunit=u, symmetric=.true., scalar_pair=scalar)
+      call read_log(u, got, nl)
+      call check(error, same_lines(ref, got, 4), more="3-d q-point pair checksum of rotated arrays, no halo shift")
+      deallocate(ar3, br3)
+
+      ! u and v points, which swap places under odd turns
+      u = open_log() ; call uvchksum("p", au, av, HI, logunit=u, haloshift=1, symmetric=.true., scalar_pair=scalar)
+      call read_log(u, ref, nl)
+      allocate(ar(HIr%IsdB:HIr%IedB, HIr%jsd:HIr%jed), br(HIr%isd:HIr%ied, HIr%JsdB:HIr%JedB))
+      if (scalar) then
+        call rotate_array_pair(au, av, turns, ar, br)
+      else
+        call rotate_vector(au, av, turns, ar, br)
+      endif
+      u = open_log() ; call uvchksum("p", ar, br, HIr, logunit=u, haloshift=1, symmetric=.true., scalar_pair=scalar)
+      call read_log(u, got, nl)
+      call check(error, same_lines(ref, got, 4), more="2-d u and v pair checksum of rotated arrays")
+      u = open_log() ; call uvchksum("p", au, av, HI, logunit=u, symmetric=.true., scalar_pair=scalar)
+      call read_log(u, ref, nl)
+      u = open_log() ; call uvchksum("p", ar, br, HIr, logunit=u, symmetric=.true., scalar_pair=scalar)
+      call read_log(u, got, nl)
+      call check(error, same_lines(ref, got, 4), more="2-d u and v pair checksum of rotated arrays, no halo shift")
+      deallocate(ar, br)
+
+      u = open_log() ; call uvchksum("p", au3, av3, HI, logunit=u, haloshift=1, symmetric=.true., scalar_pair=scalar)
+      call read_log(u, ref, nl)
+      allocate(ar3(HIr%IsdB:HIr%IedB, HIr%jsd:HIr%jed, nk), br3(HIr%isd:HIr%ied, HIr%JsdB:HIr%JedB, nk))
+      if (scalar) then
+        call rotate_array_pair(au3, av3, turns, ar3, br3)
+      else
+        call rotate_vector(au3, av3, turns, ar3, br3)
+      endif
+      u = open_log() ; call uvchksum("p", ar3, br3, HIr, logunit=u, haloshift=1, symmetric=.true., scalar_pair=scalar)
+      call read_log(u, got, nl)
+      call check(error, same_lines(ref, got, 4), more="3-d u and v pair checksum of rotated arrays")
+      deallocate(ar3, br3)
+    enddo
+  enddo
+end subroutine test_rotated_pairs
+
+!> The checksum of a u-point array that is rotated by a quarter turn (so lies at v-points of the model grid) is
+!! the checksum of the original array, and likewise for v-point arrays, in 2-d and 3-d, for each odd rotation.
+subroutine test_rotated_uv(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(hor_index_type) :: HIr ! Horizontal indices of the rotated arrays
+  real :: au(HI%IsdB:HI%IedB, HI%jsd:HI%jed), av(HI%isd:HI%ied, HI%JsdB:HI%JedB) ! Test fields at u and v-points [A]
+  real :: au3(HI%IsdB:HI%IedB, HI%jsd:HI%jed, nk), av3(HI%isd:HI%ied, HI%JsdB:HI%JedB, nk) ! 3-d u and v fields [A]
+  real, allocatable :: ur(:,:), vr(:,:), ur3(:,:,:), vr3(:,:,:) ! The rotated fields [A]
+  character(len=line_len) :: ref(max_lines), got(max_lines)
+  integer :: u, nl, turns
+
+  call fill2(au, 1, HI%IsdB, HI%jsd) ; call fill2(av, 2, HI%isd, HI%JsdB)
+  call fill3(au3, HI%IsdB, HI%jsd) ; call fill3(av3, HI%isd, HI%JsdB) ; av3 = av3 + 0.25
+
+  do turns=1,3,2
+    call rotate_hor_index(HI, turns, HIr)
+
+    ! The u array is at v-points once rotated, and the v array is at u-points
+    allocate(vr(HIr%isd:HIr%ied, HIr%JsdB:HIr%JedB), ur(HIr%IsdB:HIr%IedB, HIr%jsd:HIr%jed))
+    call rotate_array(au, turns, vr) ; call rotate_array(av, turns, ur)
+    u = open_log() ; call uchksum(au, "u", HI, logunit=u, haloshift=1, symmetric=.true.) ; call read_log(u, ref, nl)
+    u = open_log() ; call vchksum(vr, "u", HIr, logunit=u, haloshift=1, symmetric=.true.) ; call read_log(u, got, nl)
+    call check(error, same_lines(ref, got, 2), more="2-d u array rotated to v-points, checksummed with vchksum")
+    u = open_log() ; call vchksum(av, "v", HI, logunit=u, haloshift=1, symmetric=.true.) ; call read_log(u, ref, nl)
+    u = open_log() ; call uchksum(ur, "v", HIr, logunit=u, haloshift=1, symmetric=.true.) ; call read_log(u, got, nl)
+    call check(error, same_lines(ref, got, 2), more="2-d v array rotated to u-points, checksummed with uchksum")
+    deallocate(vr, ur)
+
+    allocate(vr3(HIr%isd:HIr%ied, HIr%JsdB:HIr%JedB, nk), ur3(HIr%IsdB:HIr%IedB, HIr%jsd:HIr%jed, nk))
+    call rotate_array(au3, turns, vr3) ; call rotate_array(av3, turns, ur3)
+    u = open_log() ; call uchksum(au3, "u", HI, logunit=u, haloshift=1, symmetric=.true.) ; call read_log(u, ref, nl)
+    u = open_log() ; call vchksum(vr3, "u", HIr, logunit=u, haloshift=1, symmetric=.true.) ; call read_log(u, got, nl)
+    call check(error, same_lines(ref, got, 2), more="3-d u array rotated to v-points, checksummed with vchksum")
+    u = open_log() ; call vchksum(av3, "v", HI, logunit=u, haloshift=1, symmetric=.true.) ; call read_log(u, ref, nl)
+    u = open_log() ; call uchksum(ur3, "v", HIr, logunit=u, haloshift=1, symmetric=.true.) ; call read_log(u, got, nl)
+    call check(error, same_lines(ref, got, 2), more="3-d v array rotated to u-points, checksummed with uchksum")
+    deallocate(vr3, ur3)
+  enddo
+end subroutine test_rotated_uv
+
+!> The bitcount of the 2-d test field (layer 0) over the h-point domain shifted by si and sj points.
+integer function bc2(si, sj)
+  integer, intent(in) :: si !< The shift in the i-direction [nondim]
+  integer, intent(in) :: sj !< The shift in the j-direction [nondim]
+
+  bc2 = ebc(1+si, n_global(1)+si, 1+sj, n_global(2)+sj, 1.0)
+end function bc2
+
+!> The 2-d checksums of staggered arrays with a halo shift and no corners write the bitcounts of the arrays
+!! shifted to the north, south, east and west, and the symmetric option adds a point to the south or west where the
+!! points are staggered in that direction.  The checksums of u and v arrays rotated by a half turn are those of the
+!! original arrays.
+subroutine test_staggered_2d_nocorners(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(hor_index_type) :: HIr ! Horizontal indices of the rotated arrays
+  real :: q(HI%IsdB:HI%IedB, HI%JsdB:HI%JedB) ! The test field at q-points [A]
+  real :: au(HI%IsdB:HI%IedB, HI%jsd:HI%jed) ! The test field at u-points [A]
+  real :: av(HI%isd:HI%ied, HI%JsdB:HI%JedB) ! The test field at v-points [A]
+  real, allocatable :: ur(:,:), vr(:,:) ! The fields rotated by a half turn [A]
+  character(len=line_len) :: lines(max_lines), lines2(max_lines)
+  integer :: u, nl, h, ks
+  logical :: sym
+
+  call fill2(q, 0, HI%IsdB, HI%JsdB) ; call fill2(au, 0, HI%IsdB, HI%jsd) ; call fill2(av, 0, HI%isd, HI%JsdB)
+
+  do h=1,2 ; do ks=0,1
+    sym = (ks == 1)
+
+    u = open_log()
+    call Bchksum(q, "B2", HI, logunit=u, haloshift=h, symmetric=sym, omit_corners=.true.) ; call read_log(u, lines, nl)
+    call check(error, get_int(lines, 2, "c="), bc2(0, 0), more="B 2-d unshifted, no corners")
+    call check(error, get_int(lines, 2, "N="), bc2(0, h), more="B 2-d N, no corners")
+    call check(error, get_int(lines, 2, "E="), bc2(h, 0), more="B 2-d E, no corners")
+    ! The 2-d routine does not add the point of the symmetric domain to the south and west in this case, so these
+    ! are only checked without the symmetric option.
+    if (.not.sym) then
+      call check(error, get_int(lines, 2, "S="), bc2(0, -h), more="B 2-d S, no corners")
+      call check(error, get_int(lines, 2, "W="), bc2(-h, 0), more="B 2-d W, no corners")
+    endif
+
+    u = open_log()
+    call uchksum(au, "u2", HI, logunit=u, haloshift=h, symmetric=sym, omit_corners=.true.) ; call read_log(u, lines, nl)
+    call check(error, get_int(lines, 2, "c="), bc2(0, 0), more="u 2-d unshifted, no corners")
+    call check(error, get_int(lines, 2, "S="), bc2(0, -h), more="u 2-d S, no corners")
+    call check(error, get_int(lines, 2, "W="), bc2(-h-ks, 0), more="u 2-d W, no corners")
+    call check(error, get_int(lines, 2, "N="), bc2(0, h), more="u 2-d N, no corners")
+    call check(error, get_int(lines, 2, "E="), bc2(h, 0), more="u 2-d E, no corners")
+
+    u = open_log()
+    call vchksum(av, "v2", HI, logunit=u, haloshift=h, symmetric=sym, omit_corners=.true.) ; call read_log(u, lines, nl)
+    call check(error, get_int(lines, 2, "c="), bc2(0, 0), more="v 2-d unshifted, no corners")
+    call check(error, get_int(lines, 2, "S="), bc2(0, -h-ks), more="v 2-d S, no corners")
+    call check(error, get_int(lines, 2, "W="), bc2(-h, 0), more="v 2-d W, no corners")
+    call check(error, get_int(lines, 2, "N="), bc2(0, h), more="v 2-d N, no corners")
+    call check(error, get_int(lines, 2, "E="), bc2(h, 0), more="v 2-d E, no corners")
+  enddo ; enddo
+
+  ! With a half turn the points stay of the same kind, and the checksums are those of the original arrays
+  call rotate_hor_index(HI, 2, HIr)
+  allocate(ur(HIr%IsdB:HIr%IedB, HIr%jsd:HIr%jed), vr(HIr%isd:HIr%ied, HIr%JsdB:HIr%JedB))
+  call rotate_array(au, 2, ur) ; call rotate_array(av, 2, vr)
+  u = open_log() ; call uchksum(au, "u", HI, logunit=u, haloshift=1, symmetric=.true.) ; call read_log(u, lines, nl)
+  u = open_log() ; call uchksum(ur, "u", HIr, logunit=u, haloshift=1, symmetric=.true.) ; call read_log(u, lines2, nl)
+  call check(error, same_lines(lines, lines2, 2), more="2-d u-point checksum of an array rotated by a half turn")
+  u = open_log() ; call vchksum(av, "v", HI, logunit=u, haloshift=1, symmetric=.true.) ; call read_log(u, lines, nl)
+  u = open_log() ; call vchksum(vr, "v", HIr, logunit=u, haloshift=1, symmetric=.true.) ; call read_log(u, lines2, nl)
+  call check(error, same_lines(lines, lines2, 2), more="2-d v-point checksum of an array rotated by a half turn")
+  deallocate(ur, vr)
+end subroutine test_staggered_2d_nocorners
 
 end module MOM_checksums_tests
