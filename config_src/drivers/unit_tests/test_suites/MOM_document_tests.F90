@@ -15,7 +15,7 @@ module MOM_document_tests
 
 use MOM_document, only : doc_param, doc_subroutine, doc_function, doc_module, doc_init, doc_end
 use MOM_document, only : doc_openBlock, doc_closeBlock, doc_type
-use MOM_time_manager, only : set_time
+use MOM_time_manager, only : set_time, set_ticks_per_second, get_ticks_per_second
 use MOM_testdrive_utils, only : check, remove_files
 use testdrive, only : error_type, new_unittest, unittest_type
 
@@ -35,7 +35,8 @@ subroutine collect_tests(tests)
   tests = [ &
       new_unittest("one parameter of each type", test_types), &
       new_unittest("number formats, defaults, duplicates and wrapping", test_formats), &
-      new_unittest("which files are written", test_files) ]
+      new_unittest("which files are written", test_files), &
+      new_unittest("extreme numbers, times with ticks and logical arrays", test_extra) ]
 end subroutine collect_tests
 
 !> Delete the four files that the documentation of a base name can write
@@ -459,5 +460,64 @@ subroutine test_files(error)
   call remove_doc_files("doc_only_short") ; call remove_doc_files("doc_only_all")
   call remove_doc_files("doc_only_layout") ; call remove_doc_files("doc_defaults")
 end subroutine test_files
+
+!> Test the formats of numbers with many digits and large exponents, times with fractions of a second, and arrays
+!! of logicals with defaults
+subroutine test_extra(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(doc_type), pointer :: doc => NULL() ! The documentation structure
+  character(len=160), allocatable :: expect(:) ! The expected lines of a file
+  character(len=line_len) :: lines(max_lines) ! The lines of the file
+  real :: v(3), back ! The test values and a value that was read back [arbitrary]
+  integer :: i, n, ios, tps_old ! Indices and the ticks per second to restore
+  character(len=12) :: nm
+  character(len=12) :: pre
+
+  ! The first two numbers need 16 digits, which is more than the first format that is tried for large exponents has.
+  v = [1.234567890123457e150, -3.141592653589793e-120, 6.02214076e-130]
+  tps_old = get_ticks_per_second()
+  call set_ticks_per_second(1000)
+  call remove_doc_files("doc_extra")
+  call doc_init("doc_extra", doc, complete=.true., minimal=.false., layout=.false., debugging=.false.)
+  do i=1,3
+    write(nm,'("X",i0)') i
+    call doc_param(doc, trim(nm), "", "", v(i))
+  enddo
+  call doc_param(doc, "TICKS", "A time with ticks", set_time(5, 1, 250), default=set_time(0))
+  call doc_param(doc, "TIMEU", "A time with units", set_time(7, 0), units="s")
+  call doc_param(doc, "LOGS", "Logicals", "", [.true., .true.], default=.true.)
+  call doc_param(doc, "LOGF", "Logicals", "", [.false., .false.], default=.false.)
+  call doc_end(doc)
+  call set_ticks_per_second(tps_old)
+
+  call read_lines("doc_extra.all", lines, n)
+  do i=1,3
+    write(nm,'("X",i0)') i
+    pre = trim(nm)//" = "
+    back = 0.0
+    do n=1,max_lines
+      if (index(lines(n), trim(pre)) == 1) then
+        read(lines(n)(len_trim(pre)+1:), *, iostat=ios) back
+        exit
+      endif
+    enddo
+    call check(error, back == v(i), .true., more="the value of "//trim(nm)//" is read back exactly")
+  enddo
+  expect = [ character(len=160) :: &
+      'TICKS = 1:5:250/1000            !   [[days : seconds]] default = 0:0', &
+      '                                ! A time with ticks', &
+      'TIMEU = 0:7                     !   [s]', &
+      '                                ! A time with units', &
+      'LOGS = True, True               ! default = True', &
+      '                                ! Logicals', &
+      'LOGF = False, False             ! default = False', &
+      '                                ! Logicals' ]
+  call check(error, trim(lines(1)), "! This file was written by the model and records all non-layout or deb" // &
+             "ugging parameters used at run-time.", more="first line of doc_extra.all")
+  do i=1,size(expect)
+    call check(error, trim(lines(i+4)), trim(expect(i)), more="line of doc_extra.all that starts with "//trim(expect(i)(1:5)))
+  enddo
+  call remove_doc_files("doc_extra")
+end subroutine test_extra
 
 end module MOM_document_tests
