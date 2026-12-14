@@ -473,6 +473,15 @@ subroutine test_pseudo_salt(error)
   after = 0.0 ; do k=1,p%fx%GV%ke ; after = after + p%h(i,j,k)*tr(i,j,k) ; enddo
   call check_real(error, after - before, p%dt * (1000.0*p%fluxes%salt_flux(i,j)) * p%fx%GV%RZ_to_H, &
                   more="the tracer in a column grows by the integral of the salt flux", rel=.true., thr=1.0e-8)
+  ! Asking for no more than one specific stock that this package does not have gives none, and the checksums of a
+  ! step with debugging do not change the tracer.
+  call pkg_stocks(p, values, names, units, n, stock_index=1)
+  call check(error, n, 0, more="the package has no stock to select by its index")
+  tr = pkg_get(p, "pseudo_salt")
+  p%fluxes%salt_flux(:,:) = 0.0
+  call pkg_step(p, debug=.true.)
+  call pkg_check(error, p, pkg_get(p, "pseudo_salt"), tr, more="a step with checksums does not change the tracer", &
+                 thr=1.0e-12)
   call pkg_end(p)
 end subroutine test_pseudo_salt
 

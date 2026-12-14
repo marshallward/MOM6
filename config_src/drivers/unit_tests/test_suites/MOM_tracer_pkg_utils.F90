@@ -142,22 +142,25 @@ end subroutine pkg_end
 
 !> Apply the column physics of every selected package once, for a time step of one day.  The thicknesses are
 !! not changed.  If evap is true the entrainment limits that make the packages apply the surface fluxes are given.
-subroutine pkg_step(p, evap, h_BL)
+subroutine pkg_step(p, evap, h_BL, debug)
   type(pkg_type), target,     intent(inout) :: p    !< The setup, whose tracers are updated
   logical,          optional, intent(in)    :: evap !< If true, pass the arguments that select the surface fluxes
   real, pointer,    optional, intent(in)    :: h_BL(:,:) !< The boundary layer thickness [H ~> m or kg m-2]
+  logical,          optional, intent(in)    :: debug !< If true, the packages calculate checksums, by default false
   ! Local variables
   type(optics_type), pointer :: optics => NULL() ! No optics are needed by these packages
   logical :: use_evap ! True if the surface fluxes are applied
+  logical :: use_debug ! True if the packages calculate checksums
 
   use_evap = .false. ; if (present(evap)) use_evap = evap
+  use_debug = .false. ; if (present(debug)) use_debug = debug
   associate (G => p%fx%G, GV => p%fx%GV, US => p%fx%US)
     if (use_evap) then
       call call_tracer_column_fns(p%h, p%h, p%ea, p%eb, p%fluxes, p%mld, p%dt, G, GV, US, p%tv, optics, p%CS, &
-                                  .false., evap_CFL_limit=0.2, minimum_forcing_depth=1.0*GV%m_to_H, h_BL=h_BL)
+                                  use_debug, evap_CFL_limit=0.2, minimum_forcing_depth=1.0*GV%m_to_H, h_BL=h_BL)
     else
       call call_tracer_column_fns(p%h, p%h, p%ea, p%eb, p%fluxes, p%mld, p%dt, G, GV, US, p%tv, optics, p%CS, &
-                                  .false., h_BL=h_BL)
+                                  use_debug, h_BL=h_BL)
     endif
   end associate
 end subroutine pkg_step
