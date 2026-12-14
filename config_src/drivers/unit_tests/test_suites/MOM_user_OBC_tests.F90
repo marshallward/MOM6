@@ -35,7 +35,7 @@ use tidal_bay_initialization, only : tidal_bay_OBC_CS, register_tidal_bay_OBC, t
 
 implicit none ; private
 
-public :: collect_tests
+public :: collect_tests, collect_tests_meters
 
 real, parameter :: pi = 4.0*atan(1.0) !< The ratio of the circumference of a circle to its diameter [nondim]
 real, parameter :: unset = 7.0 !< A value that is put in the arrays that the configurations should not change [A]
@@ -58,8 +58,20 @@ subroutine collect_tests(tests)
     new_unittest("dyed channel flow oscillates around the mean flow and the dye marks a segment", test_dyed_channel), &
     new_unittest("dyed boundaries mark one segment with each tracer", test_dyed_obcs), &
     new_unittest("the boundary update calls the user configurations that are switched on", test_update_OBC_data), &
-    new_unittest("DOME inflow transport is the documented one and the dense dyed layers enter", test_DOME) ]
+    new_unittest("DOME inflow transport is the documented one and the dense dyed layers enter", test_DOME), &
+    new_unittest("DOME leaves the data of a two segment setup unset", test_DOME_two_segments) ]
 end subroutine collect_tests
+
+!> Collect the tests that run on a grid with axes in meters, which are those of the configurations that scale their
+!! lengths from km to the units of the axes.
+subroutine collect_tests_meters(tests)
+  type(unittest_type), allocatable, intent(out) :: tests(:) !< Named tests
+
+  tests = [ &
+    new_unittest("Kelvin wave amplitude decays offshore with the deformation radius", test_Kelvin_barotropic), &
+    new_unittest("Kelvin wave on a rotated coast with nudged and tangential boundary data", test_Kelvin_rotated), &
+    new_unittest("DOME inflow transport is the documented one and the dense dyed layers enter", test_DOME) ]
+end subroutine collect_tests_meters
 
 !> Add to the parameters of segments the data that each segment needs, which are zero values: the normal velocity,
 !! the SSH for Flather segments, and the tangential velocity for segments with tangential options.  The routines of
@@ -817,8 +829,9 @@ subroutine test_DOME(error)
   type(thermo_var_ptrs) :: tv ! The thermodynamic variables, with no temperature or salinity
   real, allocatable, target :: tr(:,:,:,:) ! The dye tracers [CU ~> conc]
   real :: D, gp, Rd, Q, x_in, flux_mks, tot, rc, vk, xc ! The thickness [m], reduced gravity [m s-2], deformation
-        ! radius [m], transport [m3 s-1], inner edge [km], transport conversion, sum, layer position [nondim],
+        ! radius [m], transport [m3 s-1 or kg s-1], inner edge [km], transport conversion, sum, layer position [nondim],
         ! velocity [m s-1] and the position of the face [km]
+  real :: rho_fac ! The density that multiplies the volume transport to give the transport [kg m-3 or 1]
   integer :: i, k, m, jo, io
   character(len=6) :: name
 
@@ -827,7 +840,6 @@ subroutine test_DOME(error)
       'DENSITY_RANGE = 2.0'], cs)
   OBC => cs%OBC
   io = fx%G%isc - 1 ; jo = fx%G%jsc - 1
-  call check(error, fx%GV%Boussinesq, .true., more="the expected inflow uses the Boussinesq approximation")
   allocate(tr(fx%G%isd:fx%G%ied, fx%G%jsd:fx%G%jed, 5, 3), source=0.0)
   call tracer_registry_init(fx%PF, Reg)
   do m=1,3
@@ -842,10 +854,19 @@ subroutine test_DOME(error)
   call DOME_set_OBC_data(OBC, tv, fx%G, fx%GV, fx%US, fx%PF, Reg)
 
   D = 300.0 ; x_in = 300.0
-  gp = g_mks(fx) * 2.0 / (fx%GV%Rho0 * fx%US%R_to_kg_m3)
+  if (fx%GV%Boussinesq) then
+    gp = g_mks(fx) * 2.0 / (fx%GV%Rho0 * fx%US%R_to_kg_m3)
+    flux_mks = fx%GV%H_to_m * fx%US%L_to_m**2 * fx%US%s_to_T
+    rho_fac = 1.0
+  else
+    ! The reduced gravity is based on the mean density of the layers, 1 kg m-3 above the lightest one, and the
+    ! transport is a mass transport of that density times the volume transport.
+    rho_fac = fx%GV%Rho0 * fx%US%R_to_kg_m3 + 1.0
+    gp = g_mks(fx) * 2.0 / rho_fac
+    flux_mks = fx%GV%H_to_kg_m2 * fx%US%L_to_m**2 * fx%US%s_to_T
+  endif
   Rd = sqrt(D*gp) / 1.0e-4
-  Q = -D * sqrt(D*gp) * 0.5 * Rd
-  flux_mks = fx%GV%H_to_m * fx%US%L_to_m**2 * fx%US%s_to_T
+  Q = -D * sqrt(D*gp) * 0.5 * Rd * rho_fac
   tot = 0.0
   associate (seg => OBC%segment(1))
     do i=1,8
@@ -962,5 +983,33 @@ subroutine test_update_OBC_data(error)
     call end_obc_state(fx, st)
   enddo
 end subroutine test_update_OBC_data
+
+!> The DOME configuration is for one segment, so that with two segments the routine warns and returns, and the
+!! boundary transports and velocities that were there are left as they were.
+subroutine test_DOME_two_segments(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type), target :: fx
+  type(obc_case) :: cs
+  type(ocean_OBC_type), pointer :: OBC
+  type(tracer_registry_type), pointer :: Reg => NULL() ! The tracer registry
+  type(thermo_var_ptrs) :: tv ! The thermodynamic variables, with no temperature or salinity
+  integer :: io, jo
+
+  call begin_case(fx, "user_DOME2", [character(len=100) :: 'OBC_NUMBER_OF_SEGMENTS = 2', &
+      'OBC_SEGMENT_001 = "J=5,I=N:0,SIMPLE"', 'OBC_SEGMENT_002 = "I=0,J=N:0,SIMPLE"', 'DOME_INFLOW_LON = 300.0', &
+      'F_0 = 1.0e-4', 'DENSITY_RANGE = 2.0'], cs)
+  OBC => cs%OBC
+  io = fx%G%isc - 1 ; jo = fx%G%jsc - 1
+  call tracer_registry_init(fx%PF, Reg)
+  OBC%segment(1)%normal_trans(:,:,:) = unset * fx%GV%m_to_H * fx%US%L_to_m**2 * fx%US%s_to_T
+  OBC%segment(1)%normal_vel(:,:,:) = unset * fx%US%m_s_to_L_T
+  call DOME_set_OBC_data(OBC, tv, fx%G, fx%GV, fx%US, fx%PF, Reg)
+  call check_real(error, OBC%segment(1)%normal_vel(3+io,5+jo,2)*fx%US%L_T_to_m_s, unset, thr=1.0e-12, &
+                  more="the velocity of the first segment is not set with two segments")
+  call check_real(error, OBC%segment(1)%normal_trans(3+io,5+jo,2)*fx%US%L_to_m**2*fx%US%s_to_T*fx%GV%H_to_m, &
+                  unset, thr=1.0e-12, more="the transport of the first segment is not set with two segments")
+  call tracer_registry_end(Reg)
+  call end_case(fx, cs)
+end subroutine test_DOME_two_segments
 
 end module MOM_user_OBC_tests
