@@ -20,8 +20,6 @@
 
 module MOM_array_transform
 
-use iso_fortran_env, only : stdout=>output_unit, stderr=>error_unit
-
 implicit none ; private
 
 public rotate_array
@@ -29,7 +27,6 @@ public rotate_array_pair
 public rotate_vector
 public allocate_rotated_array
 public symmetric_sum
-public symmetric_sum_unit_tests
 
 
 !> Rotate the elements of an array to the rotated set of indices.
@@ -476,101 +473,5 @@ recursive function symmetric_sum_2d(field) result(sum)
     sum = sum + ((quad_sum(1,1) + quad_sum(2,2)) + (quad_sum(2,1) + quad_sum(1,2)))
   endif
 end function symmetric_sum_2d
-
-
-!> Do a naive non-rotationally symmetric sum of a 2-d array.  This function is only here for testing.
-function naive_sum_2d(field, abs_val) result(sum)
-  real, dimension(1:,1:), intent(in) :: field !< The field to sum in arbitrary units [A ~> a]
-  logical, optional,      intent(in) :: abs_val !< If present and true, sum the absolute values
-  real :: sum !< The rotation dependent sum of the entries in field [A ~> a]
-
-  ! Local variables
-  logical :: sum_abs_val
-  integer :: i, j, szi, szj
-
-  szi = size(field, 1) ; szj = size(field, 2)
-  sum_abs_val = .false. ; if (present(abs_val)) sum_abs_val = abs_val
-  sum = 0.0
-  if (sum_abs_val) then
-    do j=1,szj ; do i=1,szi
-      sum = sum + abs(field(i,j))
-    enddo ; enddo
-  else
-    do j=1,szj ; do i=1,szi
-      sum = sum + field(i,j)
-    enddo ; enddo
-  endif
-end function naive_sum_2d
-
-
-!> Returns true if a unit test of the symmetric sums fails.
-logical function symmetric_sum_unit_tests(verbose)
-  ! Arguments
-  logical, intent(in) :: verbose !< If true, write results to stdout
-  ! Local variables
-  character(len=120) :: fail_message !< Blank or a description of the first failed test.
-  integer, parameter :: sz=13 ! The maximum size of the test arrays
-  real :: array(sz,sz)  ! An array of inexact real values for testing in arbitrary units [A]
-  real :: ar_90(sz,sz)  ! Array rotated by 90 degrees in arbitrary units [A]
-  real :: ar_180(sz,sz) ! Array rotated by 180 degrees in arbitrary units [A]
-  real :: ar_270(sz,sz) ! Array rotated by 270 degrees in arbitrary units [A]
-  real :: sum(5)        ! Different versions of sums over a sub-array [A]
-  real :: abs_sum       ! The sum of the absolute values of the array [A]
-  real :: tol           ! The tolerance for an inexact test [A]
-
-  character(len=120) :: mesg
-  integer :: i, j, n, m, r
-  logical :: fail
-
-  fail = .false.
-  fail_message = ""
-
-  if (verbose) write(stdout,*) '==== MOM_array_transform: symmetric_sum_unit_tests ===='
-
-  ! Fill the array with real numbers that can not be represented exactly.
-  do j=1,sz ; do i=1,sz
-    array(i,j) = 1.0 / (2.0*(j*sz + i) + 1.0)
-    ! Combining positive and negative numbers amplifies differences from the order of arithmetic.
-    if (modulo(i+j, 2) == 0) array(i,j) = -array(i,j)
-  enddo ; enddo
-  call rotate_array_real_2d(array, 1, ar_90)
-  call rotate_array_real_2d(array, 2, ar_180)
-  call rotate_array_real_2d(array, 3, ar_270)
-
-  do n = 1, sz ; do m = 1, sz
-    sum(1) = symmetric_sum(array(1:n,1:m))
-    sum(2) = symmetric_sum(ar_90(sz+1-m:sz,1:n))
-    sum(3) = symmetric_sum(ar_180(sz+1-n:sz,sz+1-m:sz))
-    sum(4) = symmetric_sum(ar_270(1:m,sz+1-n:sz))
-    sum(5) = naive_sum_2d(array(1:n,1:m))
-    abs_sum = naive_sum_2d(array(1:n,1:m), abs_val=.true.)
-    tol = 2.0 * abs_sum * epsilon(abs_sum)
-    if (abs(sum(1) - sum(5)) > tol) then
-      write(mesg,'(i0," x ",i0," symmetric vs naive sum, sum=",ES13.5," diff=",ES13.5)') &
-            n, m, sum(1), sum(5) - sum(1)
-      write(stdout,*) "Symmetric_sum_failure: "//trim(mesg)
-      write(stderr,*) "Symmetric_sum_failure: "//trim(mesg)
-      if (.not.fail) fail_message = mesg ! This is the first failed test.
-      fail = .true.
-    endif
-    do r = 2, 4 ; if (abs(sum(1) - sum(r)) > 0.0) then
-      write(mesg,'(i0," x ",i0," with ",i0," degree rotation, sum=",ES13.5," diff=",ES13.5)') &
-            n, m, 90*(r-1), sum(1), sum(r) - sum(1)
-      write(stdout,*) "Symmetric_sum_failure: "//trim(mesg)
-      write(stderr,*) "Symmetric_sum_failure: "//trim(mesg)
-      if (.not.fail) fail_message = mesg ! This is the first failed test.
-      fail = .true.
-    endif ; enddo
-  enddo ; enddo
-
-  if (fail) then
-    write(stdout,*) "MOM_array_transform: One or more symmetric sum tests has failed."
-    write(stderr,*) "MOM_array_transform: One or more symmetric sum tests has failed."
-  else
-    if (verbose) write(stdout,*) ("MOM_array_transform: All symmetric sum tests have passed.")
-  endif
-  symmetric_sum_unit_tests = fail
-
-end function symmetric_sum_unit_tests
 
 end module MOM_array_transform

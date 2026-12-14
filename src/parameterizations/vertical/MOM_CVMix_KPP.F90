@@ -79,7 +79,11 @@ integer, private, parameter :: LT_K_CONSTANT = 1,        & !< Constant enhance K
                                                            !! Li and Fox-Kemper, 2017
 
 !> Control structure for containing KPP parameters/data
+#ifdef MOM6_UNIT_TEST
+type, public :: KPP_CS ! The components are exposed only for the unit tests in config_src/drivers/unit_tests.
+#else
 type, public :: KPP_CS ; private
+#endif
 
   ! Parameters
   real    :: Ri_crit                   !< Critical bulk Richardson number (defines OBL depth) [nondim]
@@ -1167,9 +1171,9 @@ subroutine KPP_compute_BLD(CS, G, GV, US, h, Temp, Salt, u, v, tv, uStar, buoyFl
   call cpu_clock_begin(id_clock_KPP_compute_BLD)
 
   ! some constants
-  GoRho = US%Z_to_m*US%s_to_T**2 * (GV%g_Earth_Z_T2 / GV%Rho0)
+  GoRho = (US%Z_to_m*US%s_to_T**2) * (US%L_to_Z**2 * GV%g_Earth_rho_Bous)
   if (GV%Boussinesq) then
-    GoRho_Z_L2 = GV%Z_to_H * GV%g_Earth_Z_T2 / GV%Rho0
+    GoRho_Z_L2 = GV%Z_to_H * US%L_to_Z**2 * GV%g_Earth_rho_Bous
   else
     GoRho_Z_L2 = GV%g_Earth_Z_T2 * GV%RZ_to_H
   endif

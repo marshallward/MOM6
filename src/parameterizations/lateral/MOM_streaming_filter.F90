@@ -22,7 +22,11 @@ public Filt_register, Filt_init, Filt_accum
 #include <MOM_memory.h>
 
 !> Control structure for the MOM_streaming_filter module
+#ifdef MOM6_UNIT_TEST
+type, public :: Filter_CS ! The components are public only for the unit tests.
+#else
 type, public :: Filter_CS ; private
+#endif
   integer :: nf                        !< Number of filters to be used in the simulation
   !>@{ Lower and upper bounds of input data
   integer :: is, ie, js, je

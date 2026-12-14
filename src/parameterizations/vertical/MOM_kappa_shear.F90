@@ -27,13 +27,22 @@ implicit none ; private
 public Calculate_kappa_shear, Calc_kappa_shear_vertex, kappa_shear_init
 public kappa_shear_is_used, kappa_shear_at_vertex
 
+! These are exposed only for the unit tests in config_src/drivers/unit_tests.
+#ifdef MOM6_UNIT_TEST
+public :: kappa_shear_column, calculate_projected_state, find_kappa_tke
+#endif
+
 ! A note on unit descriptions in comments: MOM6 uses units that can be rescaled for dimensional
 ! consistency testing. These are noted in comments with units like Z, H, L, and T, along with
 ! their mks counterparts with notation like "a velocity [Z T-1 ~> m s-1]".  If the units
 ! vary with the Boussinesq approximation, the Boussinesq variant is given first.
 
 !> This control structure holds the parameters that regulate shear mixing
+#ifdef MOM6_UNIT_TEST
+type, public :: Kappa_shear_CS ! The components are exposed only for the unit tests in config_src/drivers/unit_tests.
+#else
 type, public :: Kappa_shear_CS ; private
+#endif
   real    :: RiNo_crit       !< The critical shear Richardson number for
                              !! shear-entrainment [nondim]. The theoretical value is 0.25.
                              !! The values found by Jackson et al. are 0.25-0.35.
@@ -1006,7 +1015,7 @@ subroutine kappa_shear_column(kappa, tke, dt, nzc, f2, surface_pres, hlay, dz_la
 
   Ri_crit = CS%Rino_crit
   gR0 = GV%H_to_RZ * GV%g_Earth
-  g_R0 = GV%g_Earth_Z_T2 / GV%Rho0
+  g_R0 = GV%g_Earth_rho_Bous * US%L_to_Z**2
   k0dt = dt*CS%kappa_0
 
   I_lz_rescale_sqr = 1.0 ; if (CS%lz_rescale > 0) I_lz_rescale_sqr = 1/(CS%lz_rescale*CS%lz_rescale)
@@ -2089,8 +2098,6 @@ function kappa_shear_init(Time, G, GV, US, param_file, diag, CS)
   logical :: merge_mixedlayer
   integer :: number_of_OBC_segments
   logical :: debug_shear
-  logical :: enable_bugs  ! If true, the defaults for recently added bug-fix flags are set to
-                          ! recreate the bugs, or if false bugs are only used if actively selected.
   logical :: just_read ! If true, this module is not used, so only read the parameters.
   ! This include declares and sets the variable "version".
 # include "version_variable.h"
@@ -2125,12 +2132,10 @@ function kappa_shear_init(Time, G, GV, US, param_file, diag, CS)
                  "If true, do the calculations of the shear-driven mixing "//&
                  "at the cell vertices (i.e., the vorticity points).", &
                  default=.false., do_not_log=just_read)
-  call get_param(param_file, mdl, "ENABLE_BUGS_BY_DEFAULT", enable_bugs, &
-                 default=.true., do_not_log=.true.)  ! This is logged from MOM.F90.
   call get_param(param_file, mdl, "VERTEX_SHEAR_VISCOSITY_BUG", CS%VS_viscosity_bug, &
                  "If true, use a bug in vertex shear that zeros out viscosities at "//&
                  "vertices on coastlines.", &
-                 default=enable_bugs, do_not_log=just_read.or.(.not.CS%KS_at_vertex))
+                 default=.false., do_not_log=just_read.or.(.not.CS%KS_at_vertex))
   call get_param(param_file, mdl, "OBC_NUMBER_OF_SEGMENTS", number_of_OBC_segments, &
                  default=0, do_not_log=.true.)
   call get_param(param_file, mdl, "VERTEX_SHEAR_OBC_BUG", CS%vertex_shear_OBC_bug, &
@@ -2138,9 +2143,8 @@ function kappa_shear_init(Time, G, GV, US, param_file, diag, CS)
                  "points for setting up the shear velocities at vertices to avoid using "//&
                  "external thicknesses at open boundaries.  When OBCs are not in use, "//&
                  "this parameter does not change answers, but true is more efficient.", &
-                 default=enable_bugs, &
+                 default=(number_of_OBC_segments<=0), &
                  do_not_log=just_read.or.(.not.CS%KS_at_vertex).or.(number_of_OBC_segments<=0))
-                 ! Use OBC settings to set the default for VERTEX_SHEAR_OBC_BUG?
   call get_param(param_file, mdl, "VERTEX_SHEAR_GEOMETRIC_MEAN", CS%VS_GeometricMean, &
                  "If true, use a geometric mean for moving diffusivity from "//&
                  "vertices to tracer points.  False uses algebraic mean.", &

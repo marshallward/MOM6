@@ -24,6 +24,9 @@ public Allocate_VBF_CS
 public Deallocate_VBF_CS
 public KdWork_init
 public KdWork_end
+#ifdef MOM6_UNIT_TEST
+public :: diagnoseKdWork
+#endif
 
 !> This structure has memory for used in calculating diagnostics of diffusivity
 !! many of the diffusivity diagnostics are copies of other 3d arrays.  It could

@@ -36,7 +36,7 @@ use MOM_variables,         only : thermo_var_ptrs, ocean_internal_state, p3d
 use MOM_variables,         only : accel_diag_ptrs, cont_diag_ptrs, surface
 use MOM_verticalGrid,      only : verticalGrid_type, get_thickness_units, get_flux_units
 use MOM_wave_speed,        only : wave_speed, wave_speed_CS, wave_speed_init
-use Recon1d_EPPM_CWK,      only : EPPM_CWK
+use Recon1d_factory,       only : EPPM_CWK
 
 implicit none ; private
 
@@ -46,6 +46,9 @@ public calculate_diagnostic_fields, register_time_deriv, write_static_fields
 public register_surface_diags, post_surface_dyn_diags, post_surface_thermo_diags
 public register_transport_diags, post_transport_diagnostics
 public MOM_diagnostics_init, MOM_diagnostics_end
+#ifdef MOM6_UNIT_TEST
+public :: find_weights
+#endif
 
 ! A note on unit descriptions in comments: MOM6 uses units that can be rescaled for dimensional
 ! consistency testing. These are noted in comments with units like Z, H, L, and T, along with

@@ -10,25 +10,23 @@
 !! The first and last cells are always limited to PCM.
 module Recon1d_MPLM_CWK
 
-use Recon1d_type, only : testing
 use Recon1d_PLM_CWK, only : PLM_CWK
 
 implicit none ; private
 
-public MPLM_CWK, testing
+public MPLM_CWK
 
 !> PLM reconstruction following Colella and Woodward, 1984
 !!
 !! Implemented by extending recon1d_plm_cwk.
 !!
 !! The source for the methods ultimately used by this class are:
-!! - init()                 -> recon1d_plm_cwk -> recon1d_plm_cw.init()
+!! - init()                    *locally defined
 !! - reconstruct()             *locally defined
 !! - average()              -> recon1d_plm_cwk -> recon1d_plm_cw.average()
 !! - f()                    -> recon1d_plm_cwk -> recon1d_plm_cw.f()
 !! - dfdx()                 -> recon1d_plm_cwk -> recon1d_plm_cw.dfdx()
-!! - check_reconstruction()    *locally defined
-!! - unit_tests()              *locally defined
+!! - check_reconstruction() -> recon1d_plm.check_reconstruction()
 !! - destroy()              -> recon1d_plm_cwk -> recon1d_plm_cw.destroy()
 !! - remap_to_sub_grid()    -> recon1d_type.remap_to_sub_grid()
 !! - init_parent()          -> init()
@@ -36,18 +34,30 @@ public MPLM_CWK, testing
 type, extends (PLM_CWK) :: MPLM_CWK
 
 contains
+  !> Implementation of the MPLM_CWK initialization
+  procedure :: init => init
   !> Implementation of the MPLM_CWK reconstruction
   procedure :: reconstruct => reconstruct
-  !> Implementation of check reconstruction for the MPLM_CWK reconstruction
-  procedure :: check_reconstruction => check_reconstruction
-  !> Implementation of unit tests for the MPLM_CWK reconstruction
-  procedure :: unit_tests => unit_tests
 
   !> Duplicate interface to reconstruct()
   procedure :: reconstruct_parent => reconstruct
 end type MPLM_CWK
 
 contains
+
+!> Initialize a 1D MPLM_CWK reconstruction for n cells
+subroutine init(this, n, h_neglect, check)
+  class(MPLM_CWK),   intent(out) :: this      !< This reconstruction
+  integer,           intent(in)  :: n         !< Number of cells in this column
+  real, optional,    intent(in)  :: h_neglect !< A negligibly small width used in cell reconstructions [H]
+  logical, optional, intent(in)  :: check     !< If true, enable some consistency checking
+
+  call this%PLM_CWK%init( n, h_neglect=h_neglect, check=check )
+
+  ! The monotonized slopes order the edge values across edges
+  this%check_edges_ordered = .true.
+
+end subroutine init
 
 !> Calculate a 1D PLM reconstructions based on h(:) and u(:)
 subroutine reconstruct(this, h, u)
@@ -168,125 +178,6 @@ subroutine reconstruct(this, h, u)
   enddo
 
 end subroutine reconstruct
-
-!> Checks the MPLM_CWK reconstruction for consistency
-logical function check_reconstruction(this, h, u)
-  class(MPLM_CWK), intent(in) :: this !< This reconstruction
-  real,            intent(in) :: h(*) !< Grid spacing (thickness) [typically H]
-  real,            intent(in) :: u(*) !< Cell mean values [A]
-  ! Local variables
-  integer :: k
-
-  check_reconstruction = .false.
-
-  do k = 1, this%n
-    if ( abs( this%u_mean(k) - u(k) ) > 0. ) check_reconstruction = .true.
-  enddo
-
-  ! Check the cell reconstruction is monotonic within each cell (it should be as a straight line)
-  do k = 1, this%n
-    if ( ( this%u_mean(k) - this%ul(k) ) * ( this%ur(k) - this%u_mean(k) ) < 0. ) check_reconstruction = .true.
-  enddo
-
-  ! Check the cell is a straight line (to within machine precision)
-  do k = 1, this%n
-    if ( abs(2. * this%u_mean(k) - ( this%ul(k) + this%ur(k) )) > epsilon(this%u_mean(1)) * &
-         max(abs(2. * this%u_mean(k)), abs(this%ul(k)), abs(this%ur(k))) ) check_reconstruction = .true.
-  enddo
-
-  ! Check bounding of right edges, w.r.t. the cell means
-  do K = 1, this%n-1
-    if ( ( this%ur(k) - this%u_mean(k) ) * ( this%u_mean(k+1) - this%ur(k) ) < 0. ) check_reconstruction = .true.
-  enddo
-
-  ! Check bounding of left edges, w.r.t. the cell means
-  do K = 2, this%n
-    if ( ( this%u_mean(k) - this%ul(k) ) * ( this%ul(k) - this%u_mean(k-1) ) < 0. ) check_reconstruction = .true.
-  enddo
-
-  ! Check bounding of right edges, w.r.t. this cell mean and the next cell left edge
-  do K = 1, this%n-1
-    if ( ( this%ur(k) - this%u_mean(k) ) * ( this%ul(k+1) - this%ur(k) ) < 0. ) check_reconstruction = .true.
-  enddo
-
-  ! Check bounding of left edges, w.r.t. this cell mean and the previous cell right edge
-  do K = 2, this%n
-    if ( ( this%u_mean(k) - this%ul(k) ) * ( this%ul(k) - this%ur(k-1) ) < 0. ) check_reconstruction = .true.
-  enddo
-
-end function check_reconstruction
-
-!> Runs PLM reconstruction unit tests and returns True for any fails, False otherwise
-logical function unit_tests(this, verbose, stdout, stderr)
-  class(MPLM_CWK), intent(inout) :: this    !< This reconstruction
-  logical,         intent(in)    :: verbose !< True, if verbose
-  integer,         intent(in)    :: stdout  !< I/O channel for stdout
-  integer,         intent(in)    :: stderr  !< I/O channel for stderr
-  ! Local variables
-  real, allocatable :: ul(:), ur(:), um(:) ! test values [A]
-  real, allocatable :: ull(:), urr(:) ! test values [A]
-  type(testing) :: test ! convenience functions
-  integer :: k
-
-  call test%set( stdout=stdout ) ! Sets the stdout channel in test
-  call test%set( stderr=stderr ) ! Sets the stderr channel in test
-  call test%set( verbose=verbose ) ! Sets the verbosity flag in test
-
-  call this%init(3)
-  call test%test( this%n /= 3, 'Setting number of levels')
-  allocate( um(3), ul(3), ur(3), ull(3), urr(3) )
-
-  call this%reconstruct( (/2.,2.,2./), (/1.,3.,5./) )
-  call test%real_arr(3, this%u_mean, (/1.,3.,5./), 'Setting cell values')
-
-  do k = 1, 3
-    ul(k) = this%f(k, 0.)
-    um(k) = this%f(k, 0.5)
-    ur(k) = this%f(k, 1.)
-  enddo
-  call test%real_arr(3, ul, (/1.,2.,5./), 'Evaluation on left edge')
-  call test%real_arr(3, um, (/1.,3.,5./), 'Evaluation in center')
-  call test%real_arr(3, ur, (/1.,4.,5./), 'Evaluation on right edge')
-
-  do k = 1, 3
-    ul(k) = this%dfdx(k, 0.)
-    um(k) = this%dfdx(k, 0.5)
-    ur(k) = this%dfdx(k, 1.)
-  enddo
-  call test%real_arr(3, ul, (/0.,2.,0./), 'dfdx on left edge')
-  call test%real_arr(3, um, (/0.,2.,0./), 'dfdx in center')
-  call test%real_arr(3, ur, (/0.,2.,0./), 'dfdx on right edge')
-
-  do k = 1, 3
-    um(k) = this%average(k, 0.5, 0.75) ! Average from x=0.25 to 0.75 in each cell
-  enddo
-  call test%real_arr(3, um, (/1.,3.25,5./), 'Return interval average')
-
-  call this%destroy()
-  deallocate( um, ul, ur, ull, urr )
-
-  allocate( um(4), ul(4), ur(4) )
-  call this%init(4)
-
-  ! These values lead to non-monotonic reconstuctions which are
-  ! valid for transport problems but not always appropriate for
-  ! remapping to arbitrary resolution grids.
-  ! The O(h^2) slopes are -, 2, 2, - and the limited
-  ! slopes are 0, 1, 1, 0 so the everywhere the reconstructions
-  ! are bounded by neighbors but ur(2) and ul(3) are out-of-order.
-  call this%reconstruct( (/1.,1.,1.,1./), (/0.,3.,4.,7./) )
-  do k = 1, 4
-    ul(k) = this%f(k, 0.)
-    ur(k) = this%f(k, 1.)
-  enddo
-  call test%real_arr(4, ul, (/0.,2.5,3.5,7./), 'Evaluation on left edge')
-  call test%real_arr(4, ur, (/0.,3.5,4.5,7./), 'Evaluation on right edge')
-
-  deallocate( um, ul, ur )
-
-  unit_tests = test%summarize('MPLM_CWK:unit_tests')
-
-end function unit_tests
 
 !> \namespace recon1d_mplm_cwk
 !!

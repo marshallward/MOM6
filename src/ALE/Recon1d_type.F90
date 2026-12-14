@@ -5,12 +5,9 @@
 !> A generic type for vertical 1D reconstructions
 module Recon1d_type
 
-use numerical_testing_type, only : testing
-
 implicit none ; private
 
 public Recon1d
-public testing
 
 !> The base class for implementations of 1D reconstructions
 type, abstract :: Recon1d
@@ -22,6 +19,19 @@ type, abstract :: Recon1d
   logical :: check = .false. !< If true, enable some consistency checking
 
   logical :: debug = .false. !< If true, dump info as calculations are made (do not enable)
+
+  logical :: is_initialized = .false. !< True once init() has been called. Since init() has
+                                      !! intent(out), every init() must set this.
+
+  ! The following declare which properties a reconstruction claims, and so which tests in
+  ! recon1d_properties::check_properties() are applied. They default to true, and a
+  ! reconstruction that does not have a property sets the claim to false in its init().
+  logical :: claims_reflection = .true. !< True if the reconstruction of a reflected column is
+                                        !! the reflection of the reconstruction
+  logical :: claims_h_scaling = .true. !< True if the reconstruction is unchanged when the
+                                       !! thicknesses, and h_neglect, are scaled
+  logical :: claims_u_scaling = .true. !< True if the reconstruction scales with the cell means,
+                                       !! including a change of sign
 contains
 
   ! The following functions/subroutines are deferred and must be provided specifically by each scheme
@@ -42,11 +52,6 @@ contains
   !! Checks are about internal, or inferred, state for arbitrary inputs.
   !! Checks should cover all the expected properties of a reconstruction.
   procedure(i_check_reconstruction), deferred :: check_reconstruction
-  !> Deferred implementation of unit tests for the reconstruction
-  !!
-  !! Returns True if a test fails. Returns False if all tests pass.
-  !! Tests in unit_tests() are usually checks against known (e.g. analytic) solutions.
-  procedure(i_unit_tests), deferred :: unit_tests
   !> Deferred implementation of deallocation
   procedure(i_destroy), deferred :: destroy
 
@@ -59,6 +64,9 @@ contains
   procedure :: remap_to_sub_grid => remap_to_sub_grid
   !> Set debugging
   procedure :: set_debug => a_set_debug
+
+  !> The fewest cells in a column that the reconstruction can be used for
+  procedure, nopass :: min_cells => one_cell
 
   ! The following functions usually point to the same implementation as above but
   ! for derived secondary children these allow invocation of the parent class function.
@@ -165,17 +173,6 @@ interface
     real,           intent(in)    :: h(*) !< Grid spacing (thickness), typically in [H]
     real,           intent(in)    :: u(*) !< Cell mean values [A]
   end subroutine i_reconstruct_parent
-
-  !> Runs reconstruction unit tests and returns True for any fails, False otherwise
-  !!
-  !! Assumes single process/thread context
-  logical function i_unit_tests(this, verbose, stdout, stderr)
-    import :: Recon1d
-    class(Recon1d), intent(inout) :: this    !< This reconstruction
-    logical,        intent(in)    :: verbose !< True, if verbose
-    integer,        intent(in)    :: stdout  !< I/O channel for stdout
-    integer,        intent(in)    :: stderr  !< I/O channel for stderr
-  end function i_unit_tests
 
 end interface
 
@@ -376,6 +373,13 @@ subroutine a_set_debug(this)
   this%debug = .true.
 
 end subroutine a_set_debug
+
+!> Returns 1, the fewest cells that most reconstructions can be used for, as the default min_cells()
+integer function one_cell()
+
+  one_cell = 1
+
+end function one_cell
 
 !> \namespace recon1d_type
 !!

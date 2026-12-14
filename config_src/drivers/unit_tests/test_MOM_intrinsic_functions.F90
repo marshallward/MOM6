@@ -6,13 +6,12 @@
 program test_MOM_intrinsic_functions
 
 use MOM_error_handler, only : set_skip_mpi
-use MOM_intrinsic_functions, only : intrinsic_functions_unit_tests
-use MOM_intrinsic_functions_tests, only : run_intrinsic_functions_tests
+use MOM_intrinsic_functions_tests, only : collect_tests
+use MOM_testdrive_utils, only : run_unit_test_driver
+
+implicit none
 
 call set_skip_mpi(.true.)
-
-if (intrinsic_functions_unit_tests(.true.)) stop 1
-
-call run_intrinsic_functions_tests
+call run_unit_test_driver(collect_tests, "test_MOM_intrinsic_functions")
 
 end program test_MOM_intrinsic_functions

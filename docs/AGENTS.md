@@ -112,7 +112,7 @@ make -C .testing -j run.unit               # Run unit tests
 
 ### Test Configurations
 
-- `tc0` -- Unit tests
+- `tc0` -- Minimal single-layer adiabatic configuration
 - `tc1` / `tc1.a` / `tc1.b` -- Benchmark (split RK2, unsplit RK3, unsplit RK2)
 - `tc2` / `tc2.a` -- ALE with tides / sigma-coordinate PPM_H4
 - `tc3` -- Open boundary conditions

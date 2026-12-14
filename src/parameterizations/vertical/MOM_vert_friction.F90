@@ -44,6 +44,9 @@ public vertvisc, vertvisc_remnant, vertvisc_coef
 public vertvisc_limit_vel, vertvisc_init, vertvisc_end
 public updateCFLtruncationValue
 public vertFPmix
+#ifdef MOM6_UNIT_TEST
+public :: find_coupling_coef, find_coupling_coef_gl90
+#endif
 
 ! A note on unit descriptions in comments: MOM6 uses units that can be rescaled for dimensional
 ! consistency testing. These are noted in comments with units like Z, H, L, and T, along with
@@ -51,7 +54,11 @@ public vertFPmix
 ! vary with the Boussinesq approximation, the Boussinesq variant is given first.
 
 !> The control structure with parameters and memory for the MOM_vert_friction module
+#ifdef MOM6_UNIT_TEST
+type, public :: vertvisc_CS
+#else
 type, public :: vertvisc_CS ; private
+#endif
   logical :: initialized = .false. !< True if this control structure has been initialized.
   real    :: Hmix            !< The mixed layer thickness [Z ~> m].
   real    :: Hmix_stress     !< The mixed layer thickness over which the wind

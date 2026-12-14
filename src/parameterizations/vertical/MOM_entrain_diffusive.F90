@@ -29,7 +29,11 @@ public entrainment_diffusive, entrain_diffusive_init
 ! vary with the Boussinesq approximation, the Boussinesq variant is given first.
 
 !> The control structure holding parametes for the MOM_entrain_diffusive module
+#ifdef MOM6_UNIT_TEST
+type, public :: entrain_diffusive_CS ! The components are exposed only for the unit tests.
+#else
 type, public :: entrain_diffusive_CS ; private
+#endif
   logical :: initialized = .false. !< True if this control structure has been initialized.
   logical :: bulkmixedlayer  !< If true, a refined bulk mixed layer is used with
                              !! GV%nk_rho_varies variable density mixed & buffer layers.

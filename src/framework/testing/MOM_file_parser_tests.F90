@@ -42,6 +42,7 @@ character(len=*), parameter :: netcdf_param_filename = 'TEST_input.nc'
 
 character(len=*), parameter :: sample_param_name = 'SAMPLE_PARAMETER'
 character(len=*), parameter :: missing_param_name = 'MISSING_PARAMETER'
+character(len=*), parameter :: old_param_name = 'OLD_SAMPLE_PARAMETER'
 
 character(len=*), parameter :: module_name = "SAMPLE_module"
 character(len=*), parameter :: module_version = "SAMPLE_version"
@@ -1712,6 +1713,150 @@ end subroutine test_get_param_time_no_read_no_log
 ! Utility functions
 ! TODO: Move to a generic testing module
 
+!> Test that a parameter is read via an archaic name, and that setting it by both names is allowed if they agree
+subroutine test_get_param_old_name_int
+  type(param_file_type) :: param, param2
+  integer :: sample
+  type(string) :: lines(2)
+
+  lines(1) = string(old_param_name // ' = 7')
+  call create_test_file(param_filename, lines(1:1))
+  call open_param_file(param_filename, param)
+  call get_param(param, module_name, sample_param_name, sample, default=1, old_name=old_param_name)
+  call close_param_file(param)
+  call assert(sample == 7, 'The integer is not read via its old name')
+
+  lines(2) = string(sample_param_name // ' = 7')
+  call create_test_file(param_filename, lines)
+  call open_param_file(param_filename, param2)
+  call get_param(param2, module_name, sample_param_name, sample, default=1, old_name=old_param_name)
+  call close_param_file(param2)
+  call assert(sample == 7, 'The integer is not read when it is set by both names')
+end subroutine test_get_param_old_name_int
+
+
+subroutine test_get_param_old_name_int_array
+  type(param_file_type) :: param, param2
+  integer :: sample(3)
+  type(string) :: lines(2)
+
+  lines(1) = string(old_param_name // ' = 4, 5, 6')
+  call create_test_file(param_filename, lines(1:1))
+  call open_param_file(param_filename, param)
+  call get_param(param, module_name, sample_param_name, sample, old_name=old_param_name)
+  call close_param_file(param)
+  call assert(all(sample == [4, 5, 6]), 'The integer array is not read via its old name')
+
+  lines(2) = string(sample_param_name // ' = 4, 5, 6')
+  call create_test_file(param_filename, lines)
+  call open_param_file(param_filename, param2)
+  call get_param(param2, module_name, sample_param_name, sample, old_name=old_param_name)
+  call close_param_file(param2)
+  call assert(all(sample == [4, 5, 6]), 'The integer array is not read when it is set by both names')
+end subroutine test_get_param_old_name_int_array
+
+
+subroutine test_get_param_old_name_real
+  type(param_file_type) :: param, param2
+  real :: sample  ! A test value [arbitrary]
+  type(string) :: lines(2)
+
+  lines(1) = string(old_param_name // ' = 2.5')
+  call create_test_file(param_filename, lines(1:1))
+  call open_param_file(param_filename, param)
+  call get_param(param, module_name, sample_param_name, sample, units="", default=1.0, old_name=old_param_name)
+  call close_param_file(param)
+  call assert(sample == 2.5, 'The real is not read via its old name')
+
+  lines(2) = string(sample_param_name // ' = 2.5')
+  call create_test_file(param_filename, lines)
+  call open_param_file(param_filename, param2)
+  call get_param(param2, module_name, sample_param_name, sample, units="", default=1.0, old_name=old_param_name)
+  call close_param_file(param2)
+  call assert(sample == 2.5, 'The real is not read when it is set by both names')
+end subroutine test_get_param_old_name_real
+
+
+subroutine test_get_param_old_name_real_array
+  type(param_file_type) :: param, param2
+  real :: sample(2)  ! An array of test values [arbitrary]
+  type(string) :: lines(2)
+
+  lines(1) = string(old_param_name // ' = 1.5, -2.25')
+  call create_test_file(param_filename, lines(1:1))
+  call open_param_file(param_filename, param)
+  call get_param(param, module_name, sample_param_name, sample, units="", old_name=old_param_name)
+  call close_param_file(param)
+  call assert(all(sample == [1.5, -2.25]), 'The real array is not read via its old name')
+
+  lines(2) = string(sample_param_name // ' = 1.5, -2.25')
+  call create_test_file(param_filename, lines)
+  call open_param_file(param_filename, param2)
+  call get_param(param2, module_name, sample_param_name, sample, units="", old_name=old_param_name)
+  call close_param_file(param2)
+  call assert(all(sample == [1.5, -2.25]), 'The real array is not read when it is set by both names')
+end subroutine test_get_param_old_name_real_array
+
+
+subroutine test_get_param_old_name_char
+  type(param_file_type) :: param, param2
+  character(len=8) :: sample
+  type(string) :: lines(2)
+
+  lines(1) = string(old_param_name // ' = "abc"')
+  call create_test_file(param_filename, lines(1:1))
+  call open_param_file(param_filename, param)
+  call get_param(param, module_name, sample_param_name, sample, default="zzz", old_name=old_param_name)
+  call close_param_file(param)
+  call assert(trim(sample) == "abc", 'The string is not read via its old name')
+
+  lines(2) = string(sample_param_name // ' = "abc"')
+  call create_test_file(param_filename, lines)
+  call open_param_file(param_filename, param2)
+  call get_param(param2, module_name, sample_param_name, sample, default="zzz", old_name=old_param_name)
+  call close_param_file(param2)
+  call assert(trim(sample) == "abc", 'The string is not read when it is set by both names')
+end subroutine test_get_param_old_name_char
+
+
+subroutine test_get_param_old_name_char_array
+  type(param_file_type) :: param
+  character(len=3) :: sample(2)
+  type(string) :: lines(1)
+
+  lines(1) = string(old_param_name // ' = "abc", "def"')
+  call create_test_file(param_filename, lines)
+  call open_param_file(param_filename, param)
+  call get_param(param, module_name, sample_param_name, sample, old_name=old_param_name)
+  call close_param_file(param)
+  call assert(all(sample == ["abc", "def"]), 'The string array is not read via its old name')
+
+  ! NOTE: setting the parameter by both names is not tested for arrays of strings, because get_param then stops with
+  ! an error about inconsistent values (MOM_file_parser.F90, new_name_value is not allocated before it is read).
+end subroutine test_get_param_old_name_char_array
+
+
+subroutine test_get_param_old_name_logical
+  type(param_file_type) :: param, param2
+  logical :: sample
+  type(string) :: lines(2)
+
+  lines(1) = string(old_param_name // ' = True')
+  call create_test_file(param_filename, lines(1:1))
+  call open_param_file(param_filename, param)
+  call get_param(param, module_name, sample_param_name, sample, default=.false., old_name=old_param_name)
+  call close_param_file(param)
+  call assert(sample, 'The logical is not read via its old name')
+
+  lines(2) = string(sample_param_name // ' = True')
+  call create_test_file(param_filename, lines)
+  call open_param_file(param_filename, param2)
+  call get_param(param2, module_name, sample_param_name, sample, default=.false., old_name=old_param_name)
+  call close_param_file(param2)
+  call assert(sample, 'The logical is not read when it is set by both names')
+end subroutine test_get_param_old_name_logical
+
+
 subroutine cleanup_file_parser
   integer :: i
 
@@ -2025,6 +2170,20 @@ subroutine run_file_parser_tests
 
   call suite%add(test_get_param_time_no_read_no_log, &
       "test_get_param_time_np_read_no_log")
+
+  call suite%add(test_get_param_old_name_int, "test_get_param_old_name_int")
+
+  call suite%add(test_get_param_old_name_int_array, "test_get_param_old_name_int_array")
+
+  call suite%add(test_get_param_old_name_real, "test_get_param_old_name_real")
+
+  call suite%add(test_get_param_old_name_real_array, "test_get_param_old_name_real_array")
+
+  call suite%add(test_get_param_old_name_char, "test_get_param_old_name_char")
+
+  call suite%add(test_get_param_old_name_char_array, "test_get_param_old_name_char_array")
+
+  call suite%add(test_get_param_old_name_logical, "test_get_param_old_name_logical")
 
   call suite%run()
 end subroutine run_file_parser_tests

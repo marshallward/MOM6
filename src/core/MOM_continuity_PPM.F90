@@ -28,6 +28,9 @@ public continuity_zonal_convergence, continuity_merdional_convergence
 public zonal_flux_thickness, meridional_flux_thickness
 public zonal_BT_mass_flux, meridional_BT_mass_flux
 public set_continuity_loop_bounds
+#ifdef MOM6_UNIT_TEST
+public :: PPM_limit_pos, PPM_limit_CW84, flux_elem, ratio_max
+#endif
 
 !>@{ CPU time clock IDs
 integer :: id_clock_reconstruct, id_clock_update, id_clock_correct
@@ -75,7 +78,11 @@ type, public :: continuity_PPM_CS ; private
 end type continuity_PPM_CS
 
 !> A container for loop bounds
+#ifdef MOM6_UNIT_TEST
+type, public :: cont_loop_bounds_type
+#else
 type, public :: cont_loop_bounds_type ; private
+#endif
   !>@{ Loop bounds
   integer :: ish, ieh, jsh, jeh
   !>@}

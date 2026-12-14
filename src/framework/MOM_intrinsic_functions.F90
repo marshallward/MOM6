@@ -6,13 +6,11 @@
 !! by some compilers.
 module MOM_intrinsic_functions
 
-use iso_fortran_env, only : stdout => output_unit, stderr => error_unit
 use iso_fortran_env, only : int32, int64
 
 implicit none ; private
 
 public :: invcosh, cuberoot, exp_repro, log_repro
-public :: intrinsic_functions_unit_tests
 
 interface
   !> Reproducible exponential function
@@ -253,57 +251,5 @@ pure function descale(x, e_a, s_a) result(a)
   call mvbits(s_a, 0, 1, xb, signbit)
   a = transfer(xb, 1.)
 end function descale
-
-
-!> Returns true if any unit test of intrinsic_functions fails, or false if they all pass.
-function intrinsic_functions_unit_tests(verbose) result(fail)
-  logical, intent(in) :: verbose !< If true, write results to stdout
-  logical :: fail !< True if any of the unit tests fail
-
-  ! Local variables
-  real :: testval  ! A test value for self-consistency testing [nondim]
-  logical :: v
-  integer :: n
-
-  fail = .false.
-  v = verbose
-  write(stdout,*) '==== MOM_intrinsic_functions: intrinsic_functions_unit_tests ==='
-
-  fail = fail .or. Test_cuberoot(v, 1.2345678901234e9)
-  fail = fail .or. Test_cuberoot(v, -9.8765432109876e-21)
-  fail = fail .or. Test_cuberoot(v, 64.0)
-  fail = fail .or. Test_cuberoot(v, -0.5000000000001)
-  fail = fail .or. Test_cuberoot(v, 0.0)
-  fail = fail .or. Test_cuberoot(v, 1.0)
-  fail = fail .or. Test_cuberoot(v, 0.125)
-  fail = fail .or. Test_cuberoot(v, 0.965)
-  fail = fail .or. Test_cuberoot(v, 1.0 - epsilon(1.0))
-  fail = fail .or. Test_cuberoot(v, 1.0 - 0.5*epsilon(1.0))
-
-  testval = 1.0e-99
-  v = .false.
-  do n=-160,160
-    fail = fail .or. Test_cuberoot(v, testval)
-    testval = (-2.908 * (1.414213562373 + 1.2345678901234e-5*n)) * testval
-  enddo
-end function intrinsic_functions_unit_tests
-
-!> True if the cube of cuberoot(val) does not closely match val. False otherwise.
-logical function Test_cuberoot(verbose, val)
-  logical, intent(in) :: verbose !< If true, write results to stdout
-  real, intent(in) :: val  !< The real value to test, in arbitrary units [A]
-  ! Local variables
-  real :: diff ! The difference between val and the cube root of its cube [A].
-
-  diff = val - cuberoot(val)**3
-  Test_cuberoot = (abs(diff) > 2.0e-15*abs(val))
-
-  if (Test_cuberoot) then
-    write(stdout, '("For val = ",ES22.15,", (val - cuberoot(val**3))) = ",ES9.2," <-- FAIL")') val, diff
-  elseif (verbose) then
-    write(stdout, '("For val = ",ES22.15,", (val - cuberoot(val**3))) = ",ES9.2)') val, diff
-
-  endif
-end function Test_cuberoot
 
 end module MOM_intrinsic_functions

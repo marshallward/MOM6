@@ -86,13 +86,23 @@ public adjust_ice_sheet_frazil
 public initialize_ice_SMB
 public update_ice_smb
 
+! These are exposed only for the unit tests in config_src/drivers/unit_tests.
+#ifdef MOM6_UNIT_TEST
+public :: change_thickness_using_melt, add_shelf_pressure, change_thickness_using_precip
+public :: integrate_over_ice_sheet_area, update_shelf_mass, add_shelf_flux, initialize_shelf_mass
+#endif
+
 ! A note on unit descriptions in comments: MOM6 uses units that can be rescaled for dimensional
 ! consistency testing. These are noted in comments with units like Z, H, L, and T, along with
 ! their mks counterparts with notation like "a velocity [Z T-1 ~> m s-1]".  If the units
 ! vary with the Boussinesq approximation, the Boussinesq variant is given first.
 
 !> Control structure that contains ice shelf parameters and diagnostics handles
+#ifdef MOM6_UNIT_TEST
+type, public :: ice_shelf_CS ! The components are exposed only for the unit tests in config_src/drivers/unit_tests.
+#else
 type, public :: ice_shelf_CS ; private
+#endif
   ! Parameters
   type(MOM_restart_CS), pointer :: restart_CSp => NULL() !< A pointer to the restart control
                                                   !! structure for the ice shelves

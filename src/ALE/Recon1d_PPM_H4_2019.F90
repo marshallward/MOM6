@@ -12,11 +12,11 @@
 !! The first and last cells are always limited to PCM.
 module Recon1d_PPM_H4_2019
 
-use Recon1d_type, only : Recon1d, testing
+use Recon1d_PPM, only : PPM
 
 implicit none ; private
 
-public PPM_H4_2019, testing
+public PPM_H4_2019
 
 !> PPM reconstruction following White and Adcroft, 2008
 !!
@@ -26,16 +26,12 @@ public PPM_H4_2019, testing
 !! - average()                 *locally defined
 !! - f()                       *locally defined
 !! - dfdx()                    *locally defined
-!! - check_reconstruction()    *locally defined
-!! - unit_tests()              *locally defined
+!! - check_reconstruction() -> recon1d_ppm.check_reconstruction()
 !! - destroy()                 *locally defined
 !! - remap_to_sub_grid()    -> recon1d_type.remap_to_sub_grid()
 !! - init_parent()          -> init()
 !! - reconstruct_parent()   -> reconstruct()
-type, extends (Recon1d) :: PPM_H4_2019
-
-  real, allocatable :: ul(:) !< Left edge value [A]
-  real, allocatable :: ur(:) !< Right edge value [A]
+type, extends (PPM) :: PPM_H4_2019
 
 contains
   !> Implementation of the PPM_H4_2019 initialization
@@ -50,10 +46,8 @@ contains
   procedure :: dfdx => dfdx
   !> Implementation of deallocation for PPM_H4_2019
   procedure :: destroy => destroy
-  !> Implementation of check reconstruction for the PPM_H4_2019 reconstruction
-  procedure :: check_reconstruction => check_reconstruction
-  !> Implementation of unit tests for the PPM_H4_2019 reconstruction
-  procedure :: unit_tests => unit_tests
+  !> The fewest cells in a column that PPM_H4_2019 can be used for, which is four
+  procedure, nopass :: min_cells => four_cells
 
   !> Duplicate interface to init()
   procedure :: init_parent => init
@@ -63,6 +57,13 @@ contains
 end type PPM_H4_2019
 
 contains
+
+!> Returns 4, the fewest cells that the h4 edge-value estimates can use
+integer function four_cells()
+
+  four_cells = 4
+
+end function four_cells
 
 !> Initialize a 1D PPM_H4_2019 reconstruction for n cells
 subroutine init(this, n, h_neglect, check)
@@ -81,6 +82,12 @@ subroutine init(this, n, h_neglect, check)
   if (present(h_neglect)) this%h_neglect = h_neglect
   this%check = .false.
   if (present(check)) this%check = check
+
+  ! Not reflection symmetric because, to reproduce PPM_H4, f() at x=1/2, and
+  ! average() over intervals centered on x=1/2, use the form based on the right edge value
+  this%claims_reflection = .false.
+
+  this%is_initialized = .true.
 
 end subroutine init
 
@@ -431,6 +438,13 @@ real function average(this, k, xa, xb)
   real :: xa2pxb2,  xa2b2ab, Ya2b2ab  ! Sums of squared fractional positions [nondim]
   real :: a_L, a_R, u_c, a_c    ! Values of the polynomial at various locations [A]
 
+  if (xb <= xa) then
+    ! For a vanishing interval, use the point value. The expressions in f() are the same as
+    ! those used for this case in the OM4-era average_value_ppoly().
+    average = this%f(k, xa)
+    return
+  endif
+
   mx = 0.5 * ( xa + xb )
   a_L = this%ul(k)
   a_R = this%ur(k)
@@ -460,126 +474,6 @@ subroutine destroy(this)
   deallocate( this%u_mean, this%ul, this%ur )
 
 end subroutine destroy
-
-!> Checks the PPM_H4_2019 reconstruction for consistency
-logical function check_reconstruction(this, h, u)
-  class(PPM_H4_2019), intent(in) :: this !< This reconstruction
-  real,          intent(in) :: h(*) !< Grid spacing (thickness) [typically H]
-  real,          intent(in) :: u(*) !< Cell mean values [A]
-  ! Local variables
-  integer :: k
-
-  check_reconstruction = .false.
-
-  ! Simply checks the internal copy of "u" is exactly equal to "u"
-  do k = 1, this%n
-    if ( abs( this%u_mean(k) - u(k) ) > 0. ) check_reconstruction = .true.
-  enddo
-
-  ! If (u - ul) has the opposite sign from (ur - u), then this cell has an interior extremum
-  do k = 1, this%n
-    if ( ( this%u_mean(k) - this%ul(k) ) * ( this%ur(k) - this%u_mean(k) ) < 0. ) check_reconstruction = .true.
-  enddo
-
-  ! Check bounding of right edges, w.r.t. the cell means
-  do K = 1, this%n-1
-    if ( ( this%ur(k) - this%u_mean(k) ) * ( this%u_mean(k+1) - this%ur(k) ) < 0. ) check_reconstruction = .true.
-  enddo
-
-  ! Check bounding of left edges, w.r.t. the cell means
-  do K = 2, this%n
-    if ( ( this%u_mean(k) - this%ul(k) ) * ( this%ul(k) - this%u_mean(k-1) ) < 0. ) check_reconstruction = .true.
-  enddo
-
-  ! Check bounding of right edges, w.r.t. this cell mean and the next cell left edge
-  do K = 1, this%n-1
-    if ( ( this%ur(k) - this%u_mean(k) ) * ( this%ul(k+1) - this%ur(k) ) < 0. ) check_reconstruction = .true.
-  enddo
-
-  ! Check bounding of left edges, w.r.t. this cell mean and the previous cell right edge
-  do K = 2, this%n
-    if ( ( this%u_mean(k) - this%ul(k) ) * ( this%ul(k) - this%ur(k-1) ) < 0. ) check_reconstruction = .true.
-  enddo
-
-end function check_reconstruction
-
-!> Runs PPM_H4_2019 reconstruction unit tests and returns True for any fails, False otherwise
-logical function unit_tests(this, verbose, stdout, stderr)
-  class(PPM_H4_2019), intent(inout) :: this    !< This reconstruction
-  logical,       intent(in)    :: verbose !< True, if verbose
-  integer,       intent(in)    :: stdout  !< I/O channel for stdout
-  integer,       intent(in)    :: stderr  !< I/O channel for stderr
-  ! Local variables
-  real, allocatable :: ul(:), ur(:), um(:) ! test values [A]
-  real, allocatable :: ull(:), urr(:) ! test values [A]
-  type(testing) :: test ! convenience functions
-  integer :: k
-
-  call test%set( stdout=stdout ) ! Sets the stdout channel in test
-  call test%set( stderr=stderr ) ! Sets the stderr channel in test
-  call test%set( verbose=verbose ) ! Sets the verbosity flag in test
-
-  if (verbose) write(stdout,'(a)') 'PPM_H4_2019:unit_tests testing with linear fn'
-
-  call this%init(5)
-  call test%test( this%n /= 5, 'Setting number of levels')
-  allocate( um(5), ul(5), ur(5), ull(5), urr(5) )
-
-  ! Straight line, f(x) = x , or  f(K) = 2*K
-  call this%reconstruct( (/2.,2.,2.,2.,2./), (/1.,3.,5.,7.,9./) )
-  call test%real_arr(5, this%u_mean, (/1.,3.,5.,7.,9./), 'Setting cell values')
-  call test%real_arr(5, this%ul, (/1.,2.,4.,6.,9./), 'Left edge values', robits=2)
-  call test%real_arr(5, this%ur, (/1.,4.,6.,8.,9./), 'Right edge values')
-  do k = 1, 5
-    um(k) = this%u_mean(k)
-  enddo
-  call test%real_arr(5, um, (/1.,3.,5.,7.,9./), 'Return cell mean')
-
-  do k = 1, 5
-    ul(k) = this%f(k, 0.)
-    um(k) = this%f(k, 0.5)
-    ur(k) = this%f(k, 1.)
-  enddo
-  call test%real_arr(5, ul, this%ul, 'Evaluation on left edge')
-  call test%real_arr(5, um, (/1.,3.,5.,7.,9./), 'Evaluation in center')
-  call test%real_arr(5, ur, this%ur, 'Evaluation on right edge')
-
-  do k = 1, 5
-    ul(k) = this%dfdx(k, 0.)
-    um(k) = this%dfdx(k, 0.5)
-    ur(k) = this%dfdx(k, 1.)
-  enddo
-  call test%real_arr(5, ul, (/0.,2.,2.,2.,0./), 'dfdx on left edge', robits=3)
-  call test%real_arr(5, um, (/0.,2.,2.,2.,0./), 'dfdx in center', robits=2)
-  call test%real_arr(5, ur, (/0.,2.,2.,2.,0./), 'dfdx on right edge', robits=6)
-
-  do k = 1, 5
-    um(k) = this%average(k, 0.5, 0.75) ! Average from x=0.25 to 0.75 in each cell
-  enddo
-  call test%real_arr(5, um, (/1.,3.25,5.25,7.25,9./), 'Return interval average')
-
-  if (verbose) write(stdout,'(a)') 'PPM_H4_2019:unit_tests testing with parabola'
-
-  ! x = 3 i   i=0 at origin
-  ! f(x) = x^2 / 3   = 3 i^2
-  ! f[i] = [ ( 3 i )^3 - ( 3 i - 3 )^3 ]    i=1,2,3,4,5
-  ! means:   1, 7, 19, 37, 61
-  ! edges:  0, 3, 12, 27, 48, 75
-  call this%reconstruct( (/3.,3.,3.,3.,3./), (/1.,7.,19.,37.,61./) )
-  do k = 1, 5
-    ul(k) = this%f(k, 0.)
-    um(k) = this%f(k, 0.5)
-    ur(k) = this%f(k, 1.)
-  enddo
-  call test%real_arr(5, ul, (/1.,3.,12.,27.,61./), 'Return left edge', robits=2)
-  call test%real_arr(5, ur, (/1.,12.,27.,48.,61./), 'Return right edge', robits=1)
-
-  call this%destroy()
-  deallocate( um, ul, ur, ull, urr )
-
-  unit_tests = test%summarize('PPM_H4_2019:unit_tests')
-
-end function unit_tests
 
 !> \namespace recon1d_ppm_c4_2019
 !!

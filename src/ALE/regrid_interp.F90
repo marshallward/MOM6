@@ -42,6 +42,11 @@ end type interp_CS_type
 public regridding_set_ppolys, build_and_interpolate_grid
 public set_interp_scheme, set_interp_extrap, set_interp_answer_date
 
+! These are exposed only for the unit tests in config_src/drivers/unit_tests.
+#ifdef MOM6_UNIT_TEST
+public :: get_polynomial_coordinate
+#endif
+
 ! List of interpolation schemes
 integer, parameter :: INTERPOLATION_P1M_H2     = 0 !< O(h^2)
 integer, parameter :: INTERPOLATION_P1M_H4     = 1 !< O(h^2)

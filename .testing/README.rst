@@ -11,10 +11,23 @@ Usage
 =====
 
 ``make -j``
-   Build the FMS library and test executables.
+   Build the FMS library, test executables, and test inputs.
+
+``make inputs``
+   Generate all test inputs.  Use ``make inputs.tc4`` for tc4 alone.
+   The serial generators run directly, without an MPI launcher.
 
 ``make -j test``
-   Run the test suite, defined in the ``tc`` directores.
+   Run the test suite, defined in the ``tc`` directories.  Inputs must already
+   exist; tests do not configure, compile, or run the input generators.
+
+   On clusters, run ``make`` on the build node before submitting tests to compute
+   nodes.  When building specific executable targets, also run ``make inputs``.
+   Artifact-based CI must transfer the generated ``tc4/*.nc`` files along with
+   the executables.
+
+``make clean.inputs``
+   Delete the generated inputs and their generator executables.
 
 ``make clean.build``
 	Delete only the MOM6 test executables.
@@ -27,6 +40,25 @@ Usage
 
 ``make -j run.unit``
    Run the unit test programs from config_src/drivers/unit_tests in $(WORKSPACE)/work/unit
+
+Some unit tests use test-drive, built with CMake using the MOM6 unit-test
+compiler and flags (except coverage instrumentation). Initialize the test-only
+dependency before building unit tests::
+
+   git submodule update --init pkg/test-drive
+
+The unit-test build (and only it) is compiled with ``-DMOM6_UNIT_TEST``, which
+exposes otherwise-private procedures of MOM6 modules to the test suites.
+
+Each test-drive program runs its whole suite by default. It also accepts a
+test name, to run only that test, or ``--list``, to print the test names one
+per line::
+
+   build/unit/test_MOM_mixedlayer_restrat --list
+   build/unit/test_MOM_mixedlayer_restrat "mu shape function"
+
+Normal MOM6 builds do not require test-drive or CMake. The former
+``DO_UNIT_TESTS`` model-startup checks have all moved into these programs.
 
 ``make -j build.timing``
    Build the timing test programs in config_src/drivers/timing_tests
@@ -256,7 +288,7 @@ For each group, we test each of the following configurations, which represent
 idealizations of various production experiments.
 
 ``tc0``
-   Unit testing of various model components, based on ``unit_tests``
+   A minimal single-layer adiabatic configuration on a 4x4 grid
 
 ``tc1``
    A low-resolution version of the ``benchmark`` configuration

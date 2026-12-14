@@ -43,13 +43,22 @@ public set_viscous_BBL, set_viscous_ML, set_visc_init, set_visc_end
 public set_visc_register_restarts, set_u_at_v, set_v_at_u
 public remap_vertvisc_aux_vars
 
+#ifdef MOM6_UNIT_TEST
+public :: find_L_open_uniform_slope, find_L_open_concave_trigonometric, find_L_open_concave_iterative
+public :: find_L_open_convex, test_L_open_concave
+#endif
+
 ! A note on unit descriptions in comments: MOM6 uses units that can be rescaled for dimensional
 ! consistency testing. These are noted in comments with units like Z, H, L, and T, along with
 ! their mks counterparts with notation like "a velocity [Z T-1 ~> m s-1]".  If the units
 ! vary with the Boussinesq approximation, the Boussinesq variant is given first.
 
 !> Control structure for MOM_set_visc
+#ifdef MOM6_UNIT_TEST
+type, public :: set_visc_CS ! The components are public so that unit tests can read them
+#else
 type, public :: set_visc_CS ; private
+#endif
   logical :: initialized = .false. !< True if this control structure has been initialized.
   real    :: Hbbl           !< The static bottom boundary layer thickness [H ~> m or kg m-2].
                             !! Runtime parameter `HBBL`.
@@ -2138,7 +2147,12 @@ subroutine set_viscous_ML(u, v, h, tv, forces, visc, dt, G, GV, US, CS)
   h_neglect = GV%H_subroundoff
   h_tiny = 2.0*GV%Angstrom_H + h_neglect
   dz_neglect = GV%dZ_subroundoff
-  g_H_Rho0 = (GV%g_Earth*GV%H_to_Z) / (GV%Rho0)
+  if (GV%Boussinesq) then
+    g_H_Rho0 = GV%g_Earth_rho_Bous * GV%H_to_Z
+  elseif (GV%semi_Boussinesq .or. (.not.use_EOS)) then
+    ! This is mathematically equivalent to GV%H_to_RZ * GV%g_Earth / GV%Rho0**2
+    g_H_Rho0 = GV%g_Earth * GV%H_to_Z / GV%Rho0
+  endif
 
   if (associated(forces%frac_shelf_u) .neqv. associated(forces%frac_shelf_v)) &
     call MOM_error(FATAL, "set_viscous_ML: one of forces%frac_shelf_u and "//&

@@ -11,11 +11,11 @@
 !! This does not yield monotonic profiles for the general remapping problem.
 module Recon1d_PLM_CW
 
-use Recon1d_type, only : Recon1d, testing
+use Recon1d_PLM, only : PLM
 
 implicit none ; private
 
-public PLM_CW, testing
+public PLM_CW
 
 !> PLM reconstruction following Colella and Woodward, 1984
 !!
@@ -26,16 +26,12 @@ public PLM_CW, testing
 !! - f()                       *locally defined
 !! - dfdx()                    *locally defined
 !! - x()                       *locally defined
-!! - check_reconstruction()    *locally defined
-!! - unit_tests()              *locally defined
+!! - check_reconstruction() -> recon1d_plm.check_reconstruction()
 !! - destroy()                 *locally defined
 !! - remap_to_sub_grid()    -> recon1d_type.remap_to_sub_grid()
 !! - init_parent()          -> init()
 !! - reconstruct_parent()   -> reconstruct()
-type, extends (Recon1d) :: PLM_CW
-
-  real, allocatable :: ul(:) !< Left edge value [A]
-  real, allocatable :: ur(:) !< Right edge value [A]
+type, extends (PLM) :: PLM_CW
 
 contains
   !> Implementation of the PLM_CW initialization
@@ -52,10 +48,6 @@ contains
   procedure :: x => x
   !> Implementation of deallocation for PLM_CW
   procedure :: destroy => destroy
-  !> Implementation of check reconstruction for the PLM_CW reconstruction
-  procedure :: check_reconstruction => check_reconstruction
-  !> Implementation of unit tests for the PLM_CW reconstruction
-  procedure :: unit_tests => unit_tests
 
   !> Duplicate interface to init()
   procedure :: init_parent => init
@@ -84,6 +76,11 @@ subroutine init(this, n, h_neglect, check)
   this%check = .false.
   if (present(check)) this%check = check
 
+  this%is_initialized = .true.
+
+  ! PLM is not globally monotonic, so the edge values are not ordered across edges
+  this%check_edges_ordered = .false.
+
 end subroutine init
 
 !> Calculate a 1D PLM reconstructions based on h(:) and u(:)
@@ -95,6 +92,7 @@ subroutine reconstruct(this, h, u)
   real :: slp ! The PLM slopes (difference across cell) [A]
   real :: sigma_l, sigma_c, sigma_r ! Left, central and right slope estimates as
                                     ! differences across the cell [A]
+  real :: wsig_l, wsig_r ! Weighted left and right differences used in sigma_c [A]
   real :: u_min, u_max ! Minimum and maximum value across cell [A]
   real :: u_l, u_r, u_c ! Left, right, and center values [A]
   real :: h_l, h_c, h_r ! Thickness of left, center and right cells [H]
@@ -119,22 +117,27 @@ subroutine reconstruct(this, h, u)
     u_r = u(k+1)
 
     ! Side differences
-    sigma_r = u_r - u_c
-    sigma_l = u_c - u_l
+    sigma_r = ( u_r - u_c )
+    sigma_l = ( u_c - u_l )
 
     h_l = h(k-1)
     h_c = h(k)
     h_r = h(k+1)
     ! Avoids division by zero
-    h_c0 = h_c + this%h_neglect
+    h_c0 = ( h_c + this%h_neglect )
 
     ! This is the second order slope given by equation 1.7 of
     ! Piecewise Parabolic Method, Colella and Woodward (1984),
     ! http://dx.doi.org/10.1016/0021-991(84)90143-8.
     ! For uniform resolution it simplifies to ( u_r - u_l )/2 .
-    sigma_c = ( h_c / ( h_c0 + ( h_l + h_r ) ) ) * ( &
-                  ( 2.*h_l + h_c ) / ( h_r + h_c0 ) * sigma_r &
-                + ( 2.*h_r + h_c ) / ( h_l + h_c0 ) * sigma_l )
+    ! The two weighted differences are evaluated in separate statements so that neither product
+    ! can be fused with the sum (FMA), which would make the slope of a reflected column differ
+    ! from the negated slope. Some compilers fuse products with sums despite parentheses.
+    ! Each right-hand side is also enclosed in parentheses so that compilers that inline
+    ! statements into later expressions keep them intact.
+    wsig_r = ( ( ( ( 2.*h_l ) + h_c ) / ( h_r + h_c0 ) ) * sigma_r )
+    wsig_l = ( ( ( ( 2.*h_r ) + h_c ) / ( h_l + h_c0 ) ) * sigma_l )
+    sigma_c = ( ( h_c / ( h_c0 + ( h_l + h_r ) ) ) * ( wsig_r + wsig_l ) )
 
     ! Limit slope so that reconstructions are bounded by neighbors
     u_min = min( u_l, u_c, u_r )
@@ -273,137 +276,6 @@ subroutine destroy(this)
   deallocate( this%u_mean, this%ul, this%ur )
 
 end subroutine destroy
-
-!> Checks the PLM_CW reconstruction for consistency
-logical function check_reconstruction(this, h, u)
-  class(PLM_CW), intent(in) :: this !< This reconstruction
-  real,          intent(in) :: h(*) !< Grid spacing (thickness) [typically H]
-  real,          intent(in) :: u(*) !< Cell mean values [A]
-  ! Local variables
-  integer :: k
-
-  check_reconstruction = .false.
-
-  do k = 1, this%n
-    if ( abs( this%u_mean(k) - u(k) ) > 0. ) check_reconstruction = .true.
-  enddo
-
-  ! Check the cell reconstruction is monotonic within each cell (it should be as a straight line)
-  do k = 1, this%n
-    if ( ( this%u_mean(k) - this%ul(k) ) * ( this%ur(k) - this%u_mean(k) ) < 0. ) check_reconstruction = .true.
-  enddo
-
-  ! Check the cell is a straight line (to within machine precision)
-  do k = 1, this%n
-    if ( abs(2. * this%u_mean(k) - ( this%ul(k) + this%ur(k) )) > epsilon(this%u_mean(1)) * &
-         max(abs(2. * this%u_mean(k)), abs(this%ul(k)), abs(this%ur(k))) ) check_reconstruction = .true.
-  enddo
-
-  ! Check bounding of right edges, w.r.t. the cell means
-  do K = 1, this%n-1
-    if ( ( this%ur(k) - this%u_mean(k) ) * ( this%u_mean(k+1) - this%ur(k) ) < 0. ) check_reconstruction = .true.
-  enddo
-
-  ! Check bounding of left edges, w.r.t. the cell means
-  do K = 2, this%n
-    if ( ( this%u_mean(k) - this%ul(k) ) * ( this%ul(k) - this%u_mean(k-1) ) < 0. ) check_reconstruction = .true.
-  enddo
-
-  ! PLM is not globally monotonic (expected)
-
-! ! Check bounding of right edges, w.r.t. this cell mean and the next cell left edge
-! do K = 1, this%n-1
-!   if ( ( this%ur(k) - this%u_mean(k) ) * ( this%ul(k+1) - this%ur(k) ) < 0. ) check_reconstruction = .true.
-! enddo
-
-! ! Check bounding of left edges, w.r.t. this cell mean and the previous cell right edge
-! do K = 2, this%n
-!   if ( ( this%u_mean(k) - this%ul(k) ) * ( this%ul(k) - this%ur(k-1) ) < 0. ) check_reconstruction = .true.
-! enddo
-
-end function check_reconstruction
-
-!> Runs PLM reconstruction unit tests and returns True for any fails, False otherwise
-logical function unit_tests(this, verbose, stdout, stderr)
-  class(PLM_CW), intent(inout) :: this    !< This reconstruction
-  logical,       intent(in)    :: verbose !< True, if verbose
-  integer,       intent(in)    :: stdout  !< I/O channel for stdout
-  integer,       intent(in)    :: stderr  !< I/O channel for stderr
-  ! Local variables
-  real, allocatable :: ul(:), ur(:), um(:) ! test values [A]
-  real, allocatable :: ull(:), urr(:) ! test values [A]
-  type(testing) :: test ! convenience functions
-  integer :: k
-
-  call test%set( stdout=stdout ) ! Sets the stdout channel in test
-  call test%set( stderr=stderr ) ! Sets the stderr channel in test
-  call test%set( verbose=verbose ) ! Sets the verbosity flag in test
-
-  call this%init(3)
-  call test%test( this%n /= 3, 'Setting number of levels')
-  allocate( um(3), ul(3), ur(3), ull(3), urr(3) )
-
-  call this%reconstruct( (/2.,2.,2./), (/1.,3.,5./) )
-  call test%real_arr(3, this%u_mean, (/1.,3.,5./), 'Setting cell values')
-
-  do k = 1, 3
-    ul(k) = this%f(k, 0.)
-    um(k) = this%f(k, 0.5)
-    ur(k) = this%f(k, 1.)
-  enddo
-  call test%real_arr(3, ul, (/1.,2.,5./), 'Evaluation on left edge')
-  call test%real_arr(3, um, (/1.,3.,5./), 'Evaluation in center')
-  call test%real_arr(3, ur, (/1.,4.,5./), 'Evaluation on right edge')
-
-  do k = 1, 3
-    ul(k) = this%dfdx(k, 0.)
-    um(k) = this%dfdx(k, 0.5)
-    ur(k) = this%dfdx(k, 1.)
-  enddo
-  call test%real_arr(3, ul, (/0.,2.,0./), 'dfdx on left edge')
-  call test%real_arr(3, um, (/0.,2.,0./), 'dfdx in center')
-  call test%real_arr(3, ur, (/0.,2.,0./), 'dfdx on right edge')
-
-  call test%real_scalar( this%x(1,0.), 0., 'f-1(1,0)=0')
-  call test%real_scalar( this%x(1,1.), 0.5, 'f-1(1,1)=0.5')
-  call test%real_scalar( this%x(1,3.), 1., 'f-1(1,3)=1')
-  call test%real_scalar( this%x(2,1.), 0., 'f-1(2,1)=0')
-  call test%real_scalar( this%x(2,3.), 0.5, 'f-1(2,3)=0.5')
-  call test%real_scalar( this%x(2,5.), 1., 'f-1(2,5)=1')
-  call test%real_scalar( this%x(3,3.), 0., 'f-1(3,3)=0')
-  call test%real_scalar( this%x(3,5.), 0.5, 'f-1(3,5)=0.5')
-  call test%real_scalar( this%x(3,7.), 1., 'f-1(3,7)=1')
-
-  do k = 1, 3
-    um(k) = this%average(k, 0.5, 0.75) ! Average from x=0.25 to 0.75 in each cell
-  enddo
-  call test%real_arr(3, um, (/1.,3.25,5./), 'Return interval average')
-
-  call this%destroy()
-  deallocate( um, ul, ur, ull, urr )
-
-  allocate( um(4), ul(4), ur(4) )
-  call this%init(4)
-
-  ! These values lead to non-monotonic reconstuctions which are
-  ! valid for transport problems but not always appropriate for
-  ! remapping to arbitrary resolution grids.
-  ! The O(h^2) slopes are -, 2, 2, - and the limited
-  ! slopes are 0, 1, 1, 0 so the everywhere the reconstructions
-  ! are bounded by neighbors but ur(2) and ul(3) are out-of-order.
-  call this%reconstruct( (/1.,1.,1.,1./), (/0.,3.,4.,7./) )
-  do k = 1, 4
-    ul(k) = this%f(k, 0.)
-    ur(k) = this%f(k, 1.)
-  enddo
-  call test%real_arr(4, ul, (/0.,2.,3.,7./), 'Evaluation on left edge')
-  call test%real_arr(4, ur, (/0.,4.,5.,7./), 'Evaluation on right edge')
-
-  deallocate( um, ul, ur )
-
-  unit_tests = test%summarize('PLM_CW:unit_tests')
-
-end function unit_tests
 
 !> \namespace recon1d_plm_cw
 !!

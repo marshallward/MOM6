@@ -16,7 +16,7 @@ use MOM_hor_index,       only : hor_index_type
 use MOM_grid,            only : ocean_grid_type
 use MOM_CVMix_KPP,       only : KPP_NonLocalTransport, KPP_CS
 use MOM_io,              only : file_exists, MOM_read_data, slasher
-use MOM_io,              only : vardesc, var_desc, query_vardesc, stdout
+use MOM_io,              only : vardesc, var_desc, query_vardesc
 use MOM_tracer_registry, only : tracer_type
 use MOM_open_boundary,   only : ocean_OBC_type
 use MOM_restart,         only : query_initialized, set_initialized, MOM_restart_CS
@@ -35,9 +35,14 @@ implicit none ; private
 
 #include <MOM_memory.h>
 
-public register_CFC_cap, initialize_CFC_cap, CFC_cap_unit_tests
+public register_CFC_cap, initialize_CFC_cap
 public CFC_cap_column_physics, CFC_cap_set_forcing
 public CFC_cap_stock, CFC_cap_end
+
+#ifdef MOM6_UNIT_TEST
+! These are exposed only for the unit tests in config_src/drivers/unit_tests.
+public get_solubility, comp_CFC_schmidt
+#endif
 
 integer, parameter :: NTR = 2 !< the number of tracers in this module.
 
@@ -666,81 +671,6 @@ subroutine CFC_cap_end(CS)
     deallocate(CS)
   endif
 end subroutine CFC_cap_end
-
-!> Unit tests for the CFC cap module.
-logical function CFC_cap_unit_tests(verbose)
-  logical, intent(in) :: verbose !< If true, output additional
-                                 !! information for debugging unit tests
-
-  ! Local variables
-  real :: dummy1, dummy2 ! Test values of Schmidt numbers [nondim] or solubilities [mol kg-1 atm-1] for CFC11 and CFC12
-  real :: ta  ! A test value of temperature [hectoKelvin]
-  real :: sal ! A test value of salinity [ppt]
-  character(len=120) :: test_name ! Title of the unit test
-
-  CFC_cap_unit_tests = .false.
-  write(stdout,*) '==== MOM_CFC_cap ======================='
-
-  ! test comp_CFC_schmidt, Table 1 in Wanninkhof (2014); doi:10.4319/lom.2014.12.351
-  test_name = 'Schmidt number calculation'
-  call comp_CFC_schmidt(20.0, dummy1, dummy2)
-  CFC_cap_unit_tests = CFC_cap_unit_tests .or. &
-                       compare_values(verbose, test_name, dummy1, 1179.0, 0.5)
-  CFC_cap_unit_tests = CFC_cap_unit_tests .or. &
-                       compare_values(verbose, test_name, dummy2, 1188.0, 0.5)
-
-  if (.not. CFC_cap_unit_tests) write(stdout,'(2x,a)') "Passed "//test_name
-
-  test_name = 'Solubility function, SST = 1.0 C, and SSS = 10 psu'
-  ta = max(0.01, (1.0 + 273.15) * 0.01) ; sal = 10.
-  ! cfc1 = 3.238 10-2 mol kg-1 atm-1
-  ! cfc2 = 7.943 10-3 mol kg-1 atm-1
-  call get_solubility(dummy1, dummy2, ta, sal , 1.0)
-  CFC_cap_unit_tests = CFC_cap_unit_tests .or. &
-                       compare_values(verbose, test_name, dummy1, 3.238e-2, 5.0e-6)
-  CFC_cap_unit_tests = CFC_cap_unit_tests .or. &
-                       compare_values(verbose, test_name, dummy2, 7.943e-3, 5.0e-6)
-
-  if (.not. CFC_cap_unit_tests) write(stdout,'(2x,a)')"Passed "//test_name
-
-  test_name = 'Solubility function, SST = 20.0 C, and SSS = 35 psu'
-  ta = max(0.01, (20.0 + 273.15) * 0.01) ; sal = 35.
-  ! cfc1 = 0.881 10-2 mol kg-1 atm-1
-  ! cfc2 = 2.446 10-3 mol kg-1 atm-1
-  call get_solubility(dummy1, dummy2, ta, sal , 1.0)
-  CFC_cap_unit_tests = CFC_cap_unit_tests .or. &
-                       compare_values(verbose, test_name, dummy1, 8.8145e-3, 5.0e-8)
-  CFC_cap_unit_tests = CFC_cap_unit_tests .or. &
-                       compare_values(verbose, test_name, dummy2, 2.4462e-3, 5.0e-8)
-  if (.not. CFC_cap_unit_tests) write(stdout,'(2x,a)')"Passed "//test_name
-
-end function CFC_cap_unit_tests
-
-!> Test that ans and calc are approximately equal by computing the difference
-!! and comparing it against limit.
-logical function compare_values(verbose, test_name, calc, ans, limit)
-  logical,             intent(in) :: verbose   !< If true, write results to stdout
-  character(len=80),   intent(in) :: test_name !< Brief description of the unit test
-  real,                intent(in) :: calc      !< computed value in arbitrary units [A]
-  real,                intent(in) :: ans       !< correct value [A]
-  real,                intent(in) :: limit     !< value above which test fails [A]
-
-  ! Local variables
-  real :: diff  ! Difference in values [A]
-
-  diff = ans - calc
-
-  compare_values = .false.
-  if (diff > limit ) then
-    compare_values = .true.
-    write(stdout,*) "CFC_cap_unit_tests, UNIT TEST FAILED: ", test_name
-    write(stdout,10) calc, ans
-  elseif (verbose) then
-    write(stdout,10) calc, ans
-  endif
-
-10 format("calc=",f22.16," ans",f22.16)
-end function compare_values
 
 !> \namespace mom_CFC_cap
 !!

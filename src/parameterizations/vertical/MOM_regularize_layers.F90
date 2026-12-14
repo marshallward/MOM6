@@ -24,7 +24,11 @@ implicit none ; private
 public regularize_layers, regularize_layers_init
 
 !> This control structure holds parameters used by the MOM_regularize_layers module
+#ifdef MOM6_UNIT_TEST
+type, public :: regularize_layers_CS ! The components are exposed only for the unit tests.
+#else
 type, public :: regularize_layers_CS ; private
+#endif
   logical :: initialized = .false. !< True if this control structure has been initialized.
   logical :: regularize_surface_layers !< If true, vertically restructure the
                              !! near-surface layers when they have too much

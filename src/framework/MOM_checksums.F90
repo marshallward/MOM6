@@ -24,6 +24,11 @@ public :: hchksum, Bchksum, uchksum, vchksum, qchksum, is_NaN, chksum
 public :: hchksum_pair, uvchksum, Bchksum_pair
 public :: MOM_checksums_init
 
+#ifdef MOM6_UNIT_TEST
+! These are exposed only for the unit tests in config_src/drivers/unit_tests.
+public :: chksum_error, chk_sum_msg
+#endif
+
 ! A note on unit descriptions in comments: MOM6 uses units that can be rescaled for dimensional
 ! consistency testing. These are noted in comments with units like Z, H, L, and T, along with
 ! their mks counterparts with notation like "a velocity [Z T-1 ~> m s-1]".  If the units
@@ -252,17 +257,20 @@ subroutine zchksum(array, mesg, scale, logunit, unscale)
     real, intent(out) :: aMin !< Array minimum [a]
     real, intent(out) :: aMax !< Array maximum [a]
 
+    real :: aSum ! The sum of the elements of the array [a]
     integer :: k, n
 
     aMin = array(1)
     aMax = array(1)
+    aSum = 0.0
     n = 0
     do k=LBOUND(array,1), UBOUND(array,1)
       aMin = min(aMin, array(k))
       aMax = max(aMax, array(k))
+      aSum = aSum + array(k)
       n = n + 1
     enddo
-    aMean = sum(array(:)) / real(n)
+    aMean = aSum / real(n)
   end subroutine subStats
 end subroutine zchksum
 

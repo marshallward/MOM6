@@ -34,6 +34,11 @@ implicit none ; private
 
 public stochastics_init, update_stochastics, apply_skeb
 
+#ifdef MOM6_UNIT_TEST
+! These are exposed only for the unit tests in config_src/drivers/unit_tests.
+public :: smooth_x9_uv
+#endif
+
 !> This control structure holds parameters for the MOM_stochastics module
 type, public:: stochastic_CS
   logical :: do_sppt         !< If true, stochastically perturb the diabatic

@@ -2,13 +2,14 @@
 ! See the LICENSE file for licensing information.
 ! SPDX-License-Identifier: Apache-2.0
 
+!> Driver for the string-function unit tests.
 program test_MOM_string_functions
 
-use MOM_string_functions, only : string_functions_unit_tests
-use MOM_error_handler, only : set_skip_mpi
+use MOM_string_functions_tests, only : collect_tests
+use MOM_testdrive_utils, only : run_unit_test_driver
 
-call set_skip_mpi(.true.) ! This unit tests is not expecting MPI to be used
+implicit none
 
-if ( string_functions_unit_tests(.true.) ) stop 1
+call run_unit_test_driver(collect_tests, "test_MOM_string_functions")
 
 end program test_MOM_string_functions

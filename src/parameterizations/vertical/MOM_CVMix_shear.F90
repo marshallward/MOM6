@@ -31,7 +31,11 @@ public calculate_CVMix_shear, CVMix_shear_init, CVMix_shear_is_used, CVMix_shear
 ! vary with the Boussinesq approximation, the Boussinesq variant is given first.
 
 !> Control structure including parameters for CVMix interior shear schemes.
+#ifdef MOM6_UNIT_TEST
+type, public :: CVMix_shear_cs ! The components are exposed only for the unit tests in config_src/drivers/unit_tests.
+#else
 type, public :: CVMix_shear_cs ; private
+#endif
   logical :: use_LMD94                      !< Flags to use the LMD94 scheme
   logical :: use_PP81                       !< Flags to use Pacanowski and Philander (JPO 1981)
   integer :: n_smooth_ri                    !< Number of times to smooth Ri using a 1-2-1 filter
@@ -98,7 +102,7 @@ subroutine calculate_CVMix_shear(u_H, v_H, h, tv, kd, kv, G, GV, US, CS )
   real :: epsln  !< Threshold to identify vanished layers [H ~> m or kg m-2]
 
   ! some constants
-  GoRho = GV%g_Earth_Z_T2 / GV%Rho0
+  GoRho = GV%g_Earth_rho_Bous * US%L_to_Z**2
   epsln = 1.e-10 * GV%m_to_H
 
   do j = G%jsc, G%jec
@@ -232,7 +236,7 @@ logical function CVMix_shear_init(Time, G, GV, US, param_file, diag, CS)
   type(diag_ctrl), target, intent(inout) :: diag !< Diagnostics control structure.
   type(CVMix_shear_cs),    pointer       :: CS !< This module's control structure.
   ! Local variables
-  integer :: NumberTrue=0
+  integer :: NumberTrue ! The number of shear-driven mixing schemes that are selected
   logical :: use_JHL
   logical :: use_LMD94
   logical :: use_PP81
@@ -247,6 +251,7 @@ logical function CVMix_shear_init(Time, G, GV, US, param_file, diag, CS)
   endif
 
 ! Set default, read and log parameters
+  NumberTrue = 0
   call get_param(param_file, mdl, "USE_LMD94", use_LMD94, default=.false., do_not_log=.true.)
   call get_param(param_file, mdl, "USE_PP81", use_PP81, default=.false., do_not_log=.true.)
   call log_version(param_file, mdl, version, &

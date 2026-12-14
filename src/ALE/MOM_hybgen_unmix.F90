@@ -22,7 +22,11 @@ implicit none ; private
 #include <MOM_memory.h>
 
 !> Control structure containing required parameters for the hybgen coordinate generator
+#ifdef MOM6_UNIT_TEST
+type, public :: hybgen_unmix_CS ! The components are exposed only for the unit tests in config_src/drivers/unit_tests.
+#else
 type, public :: hybgen_unmix_CS ; private
+#endif
 
   integer :: nsigma  !< Number of sigma levels used by HYBGEN
   real :: hybiso     !< Hybgen uses PCM if layer is within hybiso of target density [R ~> kg m-3]
@@ -51,6 +55,11 @@ end type hybgen_unmix_CS
 
 public hybgen_unmix, init_hybgen_unmix, end_hybgen_unmix
 public set_hybgen_unmix_params
+
+! These are exposed only for the unit tests in config_src/drivers/unit_tests.
+#ifdef MOM6_UNIT_TEST
+public :: hybgen_column_unmix
+#endif
 
 contains
 

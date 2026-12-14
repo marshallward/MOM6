@@ -21,10 +21,19 @@ implicit none ; private
 
 public HA_init, HA_accum
 
+! These are exposed only for the unit tests in config_src/drivers/unit_tests.
+#ifdef MOM6_UNIT_TEST
+public :: HA_register, HA_solver
+#endif
+
 #include <MOM_memory.h>
 
 !> The private control structure for storing the HA info of a particular field
+#ifdef MOM6_UNIT_TEST
+type, public :: HA_type ! This type is public only for the unit tests.
+#else
 type, private :: HA_type
+#endif
   character(len=16) :: key = "none"          !< Name of the field of which harmonic analysis is to be performed
   character(len=1)  :: grid                  !< The grid on which the field is defined ('h', 'q', 'u', or 'v')
   real :: old_time = -1.0                    !< The time of the previous accumulating step [T ~> s]
@@ -37,13 +46,21 @@ type, private :: HA_type
 end type HA_type
 
 !> A linked list of control structures that store the HA info of different fields
+#ifdef MOM6_UNIT_TEST
+type, public :: HA_node ! This type is public only for the unit tests.
+#else
 type, private :: HA_node
+#endif
   type(HA_type)          :: this             !< Control structure of the current field in the list
   type(HA_node), pointer :: next             !< The list of other fields
 end type HA_node
 
 !> The public control structure of the MOM_harmonic_analysis module
+#ifdef MOM6_UNIT_TEST
+type, public :: harmonic_analysis_CS ! The components are public only for the unit tests.
+#else
 type, public :: harmonic_analysis_CS ; private
+#endif
   logical :: HAready = .false.               !< If true, perform harmonic analysis
   type(time_type) :: &
     time_start, &                            !< Start time of harmonic analysis
@@ -102,16 +119,16 @@ subroutine HA_init(Time, US, param_file, nc, CS)
       "If true, apply tidal momentum forcing.", default=.false., do_not_log=.true.)
   call get_param(param_file, mdl, "TIDE_USE_EQ_PHASE", use_eq_phase, &
       "If true, add the equilibrium phase argument to the specified tidal phases.", &
-      old_name="OBC_TIDE_ADD_EQ_PHASE", default=.false., do_not_log=tides)
+      default=.false., do_not_log=tides)
   call get_param(param_file, mdl, "TIDE_ADD_NODAL", add_nodal_terms, &
       "If true, include 18.6 year nodal modulation in the boundary tidal forcing.", &
-      old_name="OBC_TIDE_ADD_NODAL", default=.false., do_not_log=tides)
+      default=.false., do_not_log=tides)
   call get_param(param_file, mdl, "TIDE_REF_DATE", tide_ref_date, &
       "Reference date to use for tidal calculations and equilibrium phase.", &
-      old_name="OBC_TIDE_REF_DATE", defaults=(/0, 0, 0/), do_not_log=tides)
+      defaults=(/0, 0, 0/), do_not_log=tides)
   call get_param(param_file, mdl, "TIDE_NODAL_REF_DATE", nodal_ref_date, &
       "Fixed reference date to use for nodal modulation.", &
-      old_name="OBC_TIDE_NODAL_REF_DATE", defaults=(/0, 0, 0/), do_not_log=tides)
+      defaults=(/0, 0, 0/), do_not_log=tides)
   call get_param(param_file, mdl, "HA_CONSTITUENTS", const_name, &
       "Names of tidal constituents to be harmonically analyzed. "//&
       "They don't have to be the same as those used in MOM_tidal_forcing.", &

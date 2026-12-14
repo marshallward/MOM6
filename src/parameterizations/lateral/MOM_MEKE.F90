@@ -42,6 +42,11 @@ implicit none ; private
 
 public step_forward_MEKE, MEKE_init, MEKE_alloc_register_restart, MEKE_end
 
+#ifdef MOM6_UNIT_TEST
+! These are exposed only for the unit tests in config_src/drivers/unit_tests.
+public :: vertical_average_interface
+#endif
+
 ! Constants for this module
 integer, parameter :: NUM_FEATURES = 4 !< How many features used to predict EKE
 integer, parameter :: MKE_IDX = 1     !< Index of mean kinetic energy in the feature array
@@ -54,7 +59,11 @@ integer, parameter :: EKE_FILE = 2     !< Read in EKE from a file
 integer, parameter :: EKE_DBCLIENT = 3 !< Infer EKE using a neural network
 
 !> Control structure that contains MEKE parameters and diagnostics handles
+#ifdef MOM6_UNIT_TEST
+type, public :: MEKE_CS ! The components are public only for the unit tests.
+#else
 type, public :: MEKE_CS ; private
+#endif
   logical :: initialized = .false. !< True if this control structure has been initialized.
   ! Parameters
   real :: MEKE_FrCoeff  !< Efficiency of conversion of ME into MEKE [nondim]

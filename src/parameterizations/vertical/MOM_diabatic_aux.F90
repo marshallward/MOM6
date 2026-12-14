@@ -42,7 +42,11 @@ public find_uv_at_h, applyBoundaryFluxesInOut, set_pen_shortwave
 ! vary with the Boussinesq approximation, the Boussinesq variant is given first.
 
 !> Control structure for diabatic_aux
+#ifdef MOM6_UNIT_TEST
+type, public :: diabatic_aux_CS ! The components are exposed only for the unit tests in config_src/drivers/unit_tests.
+#else
 type, public :: diabatic_aux_CS ; private
+#endif
   logical :: do_rivermix = .false. !< Provide additional TKE to mix river runoff at the
                                    !! river mouths to a depth of "rivermix_depth"
   real    :: rivermix_depth = 0.0  !< The depth to which rivers are mixed if do_rivermix = T [Z ~> m].
@@ -839,7 +843,7 @@ subroutine applyBoundaryFluxesInOut(CS, G, GV, US, dt, fluxes, optics, nsw, h, t
 
   if (calculate_buoyancy) then
     SurfPressure(:) = 0.0
-    GoRho = GV%g_Earth_Z_T2 / GV%Rho0
+    GoRho = GV%g_Earth_rho_Bous * US%L_to_Z**2
   endif
 
   if (CS%do_brine_plume .and. .not.present(MLD_h)) then

@@ -130,6 +130,29 @@ subroutine find_obsolete_params(param_file)
 
   call obsolete_logical(param_file, "SMOOTH_RI", hint="Instead use N_SMOOTH_RI.")
 
+  call obsolete_logical(param_file, "KELVIN_SET_OBC_INDEXING_BUGS", .false.)
+  call obsolete_logical(param_file, "CHANNEL_FLOW_OBC_TRANSPORT_BUG", .false.)
+  call obsolete_logical(param_file, "SHELFWAVE_CORRECT_AMPLITUDE", .true.)
+  call obsolete_logical(param_file, "SLOSHING_IC_BUG", .false.)
+  call obsolete_logical(param_file, "LA_MISALIGNMENT_BUG", .false.)
+  call obsolete_logical(param_file, "DETERMINE_TEMP_CONVERGENCE_BUG", .false.)
+  call obsolete_real(param_file, "DETERMINE_TEMP_T_TOLERANCE")
+  call obsolete_real(param_file, "DETERMINE_TEMP_S_TOLERANCE")
+  call obsolete_logical(param_file, "NDIFF_USE_UNMASKED_TRANSPORT_BUG", .false.)
+  call obsolete_logical(param_file, "LAYER_Z_INIT_IC_EXTRAP_BUG", .false.)
+  call obsolete_logical(param_file, "MASS_WEIGHT_IN_PGF_NONBOUS_BUG", .false.)
+  call obsolete_logical(param_file, "USE_WRIGHT_2ND_DERIV_BUG", .false.)
+  call obsolete_logical(param_file, "INTERFACE_FILTER_DT_BUG", .false.)
+  call obsolete_logical(param_file, "MEKE_GM_SRC_ALT_SLOPE_BUG", .false.)
+  call obsolete_logical(param_file, "OBC_TS_RESERVOIR_INIT_BUG", .false.)
+  call obsolete_logical(param_file, "IDL_HURR_SCM_EDGE_TAPER_BUG", .false.)
+  call obsolete_char(param_file, "OBC_TIDE_ADD_EQ_PHASE")
+  call obsolete_char(param_file, "OBC_TIDE_ADD_NODAL")
+  call obsolete_char(param_file, "OBC_TIDE_REF_DATE")
+  call obsolete_char(param_file, "OBC_TIDE_NODAL_REF_DATE")
+
+
+
   call obsolete_logical(param_file, "INTERNAL_TIDE_CORNER_ADVECT", .false.)
   call obsolete_logical(param_file, "TIDE_USE_SAL_SCALAR", hint="Use SAL_SCALAR_APPROX instead.")
   call obsolete_logical(param_file, "TIDAL_SAL_SHT", hint="Use SAL_HARMONICS instead.")
@@ -171,6 +194,11 @@ subroutine find_obsolete_params(param_file)
 
   call obsolete_logical(param_file, "USE_GRID_SPACE_DIAGNOSTIC_AXES", &
                         hint="Instead use USE_INDEX_DIAGNOSTIC_AXIS.")
+
+  ! The unit tests are now separate programs, so DO_UNIT_TESTS only warns, whatever its value.
+  test_logic = .false. ; call read_param(param_file, "DO_UNIT_TESTS", test_logic)
+  call obsolete_logical(param_file, "DO_UNIT_TESTS", warning_val=test_logic, &
+                        hint="The unit tests are in config_src/drivers/unit_tests; use 'make -C .testing run.unit'.")
 
   ! Write the file version number to the model log.
   call log_version(param_file, mdl, version)

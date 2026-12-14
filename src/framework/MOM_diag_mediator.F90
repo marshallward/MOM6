@@ -47,6 +47,10 @@ implicit none ; private
 
 public set_axes_info, post_data, register_diag_field, time_type
 public post_data_3d_by_column, post_data_3d_final
+#ifdef MOM6_UNIT_TEST
+! These are exposed only for the unit tests in config_src/drivers/unit_tests.
+public :: post_data_3d_by_point
+#endif
 public post_product_u, post_product_sum_u, post_product_v, post_product_sum_v
 public set_masks_for_axes, MOM_diag_send_complete
 ! post_data_1d_k is a deprecated interface that can be replaced by a call to post_data, but

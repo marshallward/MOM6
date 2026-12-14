@@ -37,6 +37,11 @@ end type rho_CS
 
 public init_coord_rho, set_rho_params, build_rho_column, old_inflate_layers_1d, end_coord_rho
 
+! These are exposed only for the unit tests in config_src/drivers/unit_tests.
+#ifdef MOM6_UNIT_TEST
+public :: copy_finite_thicknesses, build_rho_column_iteratively
+#endif
+
 contains
 
 !> Initialise a rho_CS with pointers to parameters

@@ -17,6 +17,11 @@ implicit none ; private
 
 public check_scaling_uniqueness, scales_to_powers
 
+! These are exposed only for the unit tests in config_src/drivers/unit_tests.
+#ifdef MOM6_UNIT_TEST
+public :: encode_dim_powers, non_unique_scales, int_array_msg
+#endif
+
 contains
 
 !> This subroutine does a checks whether the provided dimensional scaling factors give a unique

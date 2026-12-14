@@ -26,8 +26,16 @@ implicit none ; private
 
 public ZB2020_lateral_stress, ZB2020_init, ZB2020_end, ZB2020_copy_gradient_and_thickness
 
+#ifdef MOM6_UNIT_TEST
+public :: filter_3D
+#endif
+
 !> Control structure for Zanna-Bolton-2020 parameterization.
+#ifdef MOM6_UNIT_TEST
+type, public :: ZB2020_CS ! The components are public so that unit tests can read the stress and gradients
+#else
 type, public :: ZB2020_CS ; private
+#endif
   ! Parameters
   real      :: amplitude      !< The nondimensional scaling factor in ZB model,
                               !! typically 0.1 - 10 [nondim].
@@ -164,7 +172,7 @@ subroutine ZB2020_init(Time, G, GV, US, param_file, diag, CS, use_ZB2020)
 
   call get_param(param_file, mdl, "ZB_SCALING", CS%amplitude, &
                  "The nondimensional scaling factor in ZB model, " //&
-                 "typically 0.5-2.5", units="nondim", default=0.5)
+                 "typically 0.5-2.5", units="nondim", default=1.0)
 
   call get_param(param_file, mdl, "ZB_TRACE_MODE", CS%ZB_type, &
                  "Select how to compute the trace part of ZB model:\n" //&

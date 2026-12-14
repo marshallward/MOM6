@@ -13,11 +13,11 @@
 !! not preferred but was the form used in OM4.
 module Recon1d_MPLM_WA_poly
 
-use Recon1d_MPLM_WA, only : MPLM_WA, testing
+use Recon1d_MPLM_WA, only : MPLM_WA
 
 implicit none ; private
 
-public MPLM_WA_poly, testing
+public MPLM_WA_poly
 
 !> Limited Monotonic PLM reconstruction following White and Adcroft, 2008
 !!
@@ -27,8 +27,7 @@ public MPLM_WA_poly, testing
 !! - average()                 *locally defined
 !! - f()                    -> recon1d_mplm_wa   -> recon1d_plm_cw.f()
 !! - dfdx()                 -> recon1d_mplm_wa   -> recon1d_plm_cw.dfdx()
-!! - check_reconstruction()    *locally defined
-!! - unit_tests()              *locally defined
+!! - check_reconstruction() -> recon1d_plm.check_reconstruction()
 !! - destroy()              -> recon1d_mplm_wa   -> recon1d_plm_cw.destroy()
 !! - remap_to_sub_grid()       *locally defined
 !! - init_parent()          -> init()
@@ -46,10 +45,6 @@ contains
   procedure :: reconstruct => reconstruct
   !> Implementation of the MPLM_WA_poly average over an interval [A]
   procedure :: average => average
-  !> Implementation of check reconstruction for the MPLM_WA_poly reconstruction
-  procedure :: check_reconstruction => check_reconstruction
-  !> Implementation of unit tests for the MPLM_WA_poly reconstruction
-  procedure :: unit_tests => unit_tests
 
   !> Duplicate interface to init()
   procedure :: init_parent => init
@@ -88,6 +83,14 @@ subroutine init(this, n, h_neglect, check)
 
   this%degree = 2
   allocate( this%poly_coef(n,2) )
+
+  ! Not reflection symmetric because this scheme reproduces the OM4-era PLM
+  this%claims_reflection = .false.
+
+  this%is_initialized = .true.
+
+  ! The polynomial representation passes this check, unlike MPLM_WA
+  this%check_mean_of_edges = .true.
 
 end subroutine init
 
@@ -249,8 +252,16 @@ real function average(this, k, xa, xb)
   real,           intent(in) :: xa   !< Start of averaging interval on element (0 to 1) [nondim]
   real,           intent(in) :: xb   !< End of averaging interval on element (0 to 1) [nondim]
 
-  average = this%poly_coef(k,1) &
-          + this%poly_coef(k,2) * 0.5 * ( xb + xa )
+  if (xb > xa) then
+    average = this%poly_coef(k,1) &
+            + this%poly_coef(k,2) * 0.5 * ( xb + xa )
+  else ! Point value, using the same expressions as the OM4-era average_value_ppoly()
+    if (xa < 0.5) then
+      average = this%ul(k) + xa * ( this%ur(k) - this%ul(k) )
+    else
+      average = this%ur(k) + ( 1. - xa ) * ( this%ul(k) - this%ur(k) )
+    endif
+  endif
 
 end function average
 
@@ -390,101 +401,6 @@ subroutine remap_to_sub_grid(this, h0, u0, n1, h_sub, &
 
 end subroutine remap_to_sub_grid
 #endif
-
-!> Checks the MPLM_WA_poly reconstruction for consistency
-logical function check_reconstruction(this, h, u)
-  class(MPLM_WA_poly), intent(in) :: this !< This reconstruction
-  real,                intent(in) :: h(*) !< Grid spacing (thickness) [typically H]
-  real,                intent(in) :: u(*) !< Cell mean values [A]
-  ! Local variables
-  integer :: k
-
-  check_reconstruction = .false.
-
-  do k = 1, this%n
-    if ( abs( this%u_mean(k) - u(k) ) > 0. ) check_reconstruction = .true.
-  enddo
-
-  ! Check the cell reconstruction is monotonic within each cell (it should be as a straight line)
-  do k = 1, this%n
-    if ( ( this%u_mean(k) - this%ul(k) ) * ( this%ur(k) - this%u_mean(k) ) < 0. ) check_reconstruction = .true.
-  enddo
-
-  ! Check the cell is a straight line (to within machine precision)
-  do k = 1, this%n
-    if ( abs(2. * this%u_mean(k) - ( this%ul(k) + this%ur(k) )) > epsilon(this%u_mean(1)) * &
-         max(abs(2. * this%u_mean(k)), abs(this%ul(k)), abs(this%ur(k))) ) check_reconstruction = .true.
-  enddo
-
-  ! Check bounding of right edges, w.r.t. the cell means
-  do K = 1, this%n-1
-    if ( ( this%ur(k) - this%u_mean(k) ) * ( this%u_mean(k+1) - this%ur(k) ) < 0. ) check_reconstruction = .true.
-  enddo
-
-  ! Check bounding of left edges, w.r.t. the cell means
-  do K = 2, this%n
-    if ( ( this%u_mean(k) - this%ul(k) ) * ( this%ul(k) - this%u_mean(k-1) ) < 0. ) check_reconstruction = .true.
-  enddo
-
-  ! Check bounding of left edges, w.r.t. this cell mean and the previous cell right edge
-  ! Check order of u, ur, ul
-  ! Note that in OM4 implementation, we were not consistent for top and bottom layers due
-  ! extrapolation using cell means rather than edge values
-  do K = 2, this%n-2
-    if ( ( this%ur(k) - this%u_mean(k) ) * ( this%ul(k+1) - this%ur(k) ) < 0. ) check_reconstruction = .true.
-  enddo
-
-end function check_reconstruction
-
-!> Runs PLM reconstruction unit tests and returns True for any fails, False otherwise
-logical function unit_tests(this, verbose, stdout, stderr)
-  class(MPLM_WA_poly), intent(inout) :: this    !< This reconstruction
-  logical,             intent(in)    :: verbose !< True, if verbose
-  integer,             intent(in)    :: stdout  !< I/O channel for stdout
-  integer,             intent(in)    :: stderr  !< I/O channel for stderr
-  ! Local variables
-  real, allocatable :: ul(:), ur(:), um(:) ! test values [A]
-  real, allocatable :: ull(:), urr(:) ! test values [A]
-  type(testing) :: test ! convenience functions
-  integer :: k
-
-  call test%set( stdout=stdout ) ! Sets the stdout channel in test
-  call test%set( stderr=stderr ) ! Sets the stderr channel in test
-  call test%set( verbose=verbose ) ! Sets the verbosity flag in test
-
-  call this%init(3)
-  call test%test( this%n /= 3, 'Setting number of levels')
-  allocate( um(3), ul(3), ur(3), ull(3), urr(3) )
-
-  call this%reconstruct( (/2.,2.,2./), (/1.,3.,5./) )
-  call test%real_arr(3, this%u_mean, (/1.,3.,5./), 'Setting cell values')
-
-  do k = 1, 3
-    ul(k) = this%f(k, 0.)
-    um(k) = this%f(k, 0.5)
-    ur(k) = this%f(k, 1.)
-  enddo
-  call test%real_arr(3, ul, (/1.,2.,5./), 'Evaluation on left edge')
-  call test%real_arr(3, um, (/1.,3.,5./), 'Evaluation in center')
-  call test%real_arr(3, ur, (/1.,4.,5./), 'Evaluation on right edge')
-
-  do k = 1, 3
-    ul(k) = this%dfdx(k, 0.)
-    um(k) = this%dfdx(k, 0.5)
-    ur(k) = this%dfdx(k, 1.)
-  enddo
-  call test%real_arr(3, ul, (/0.,2.,0./), 'dfdx on left edge')
-  call test%real_arr(3, um, (/0.,2.,0./), 'dfdx in center')
-  call test%real_arr(3, ur, (/0.,2.,0./), 'dfdx on right edge')
-
-  do k = 1, 3
-    um(k) = this%average(k, 0.5, 0.75) ! Average from x=0.25 to 0.75 in each cell
-  enddo
-  call test%real_arr(3, um, (/1.,3.25,5./), 'Return interval average')
-
-  unit_tests = test%summarize('MPLM_WA_poly:unit_tests')
-
-end function unit_tests
 
 !> \namespace recon1d_mplm_wa_poly
 !!

@@ -30,6 +30,9 @@ public :: vec_chksum, vec_chksum_C, vec_chksum_B, vec_chksum_A
 public :: MOM_debugging_init, totalStuff, totalTandS
 public :: check_column_integral, check_column_integrals
 public :: query_debugging_checks
+#ifdef MOM6_UNIT_TEST
+public :: redundant_prints
+#endif
 
 ! These interfaces come from MOM_checksums.
 public :: hchksum, Bchksum, qchksum, is_NaN, chksum, uvchksum, hchksum_pair

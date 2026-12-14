@@ -41,7 +41,11 @@ type, public :: p2d
 end type p2d
 
 !> This control structure holds memory and parameters for the MOM_sponge module
+#ifdef MOM6_UNIT_TEST
+type, public :: sponge_CS ! The components are public to unit tests
+#else
 type, public :: sponge_CS ; private
+#endif
   logical :: bulkmixedlayer  !< If true, a refined bulk mixed layer is used with
                        !! nkml sublayers and nkbl buffer layer.
   integer :: nz        !< The total number of layers.

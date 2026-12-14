@@ -39,7 +39,11 @@ public get_input_TKE, get_barotropic_tidal_vel
 ! vary with the Boussinesq approximation, the Boussinesq variant is given first.
 
 !> This control structure holds parameters that regulate internal tide energy inputs.
+#ifdef MOM6_UNIT_TEST
+type, public :: int_tide_input_CS ! The components are exposed only for the unit tests.
+#else
 type, public :: int_tide_input_CS ; private
+#endif
   logical :: initialized = .false. !< True if this control structure has been initialized.
   logical :: debug      !< If true, write verbose checksums for debugging.
   type(diag_ctrl), pointer :: diag => NULL() !< A structure that is used to
