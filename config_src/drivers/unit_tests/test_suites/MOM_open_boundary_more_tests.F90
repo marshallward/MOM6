@@ -80,7 +80,8 @@ character(len=140), parameter :: file_segments(11) = [ character(len=140) :: &
 character(len=140), parameter :: brush_segments(10) = [ character(len=140) :: &
     'OBC_NUMBER_OF_SEGMENTS = 3', 'ENABLE_BUGS_BY_DEFAULT = False', 'OBC_REMAPPING_SCHEME = "PCM"', &
     'BRUSHCUTTER_MODE = True', &
-    'OBC_SEGMENT_001 = "I=0,J=N:0,SIMPLE"', 'OBC_SEGMENT_001_DATA = "U=file:obc_brush.nc(u),TEMP=value:10.0,SALT=value:35.0"', &
+    'OBC_SEGMENT_001 = "I=0,J=N:0,SIMPLE"', &
+    'OBC_SEGMENT_001_DATA = "U=file:obc_brush.nc(u),TEMP=value:10.0,SALT=value:35.0"', &
     'OBC_SEGMENT_002 = "I=N,J=0:N,SIMPLE,SIMPLE_TAN"', &
     'OBC_SEGMENT_002_DATA = "U=file:obc_brush.nc(u),V=file:obc_brush.nc(v),TEMP=value:12.0,SALT=value:34.0"', &
     'OBC_SEGMENT_003 = "J=2,I=0:N,SIMPLE,SIMPLE_GRAD"', &
@@ -902,6 +903,8 @@ subroutine test_restart_reservoirs(error)
         endif
       enddo
     end associate
+    call check_rotated_config(error, fx, st, 1)
+    call check_rotated_config(error, fx, st, 2)
     call end_obc_state(fx, st)
   enddo
 end subroutine test_restart_reservoirs
@@ -1114,6 +1117,7 @@ subroutine test_tides(error)
       call check_real(error, OBC%segment(1)%SSH(io,5+jo)*US%Z_to_m, 0.05 + fn*0.3*cos(arg), thr=1.0e-12, &
                       more="steady plus tidal SSH on the west six hours later")
     end associate
+    if (pass == 4) call check_rotated_config(error, fx, st, 1)
     call end_obc_state(fx, st)
   enddo
 end subroutine test_tides
@@ -1341,6 +1345,62 @@ subroutine test_file_data(error)
   call end_obc_state(fx, st)
 end subroutine test_file_data
 
+!> The configuration of the open boundaries that is rotated by a number of quarter turns keeps the number of tracers,
+!! exchanges the flags of the tracers that have reservoirs on the east-west and the north-south segments for an odd
+!! number of turns, and copies the flags of the reservoirs as they are for an even one.  The tidal constituents
+!! (their names, frequencies, equilibrium phases and nodal modulations) and the lunar and solar longitudes are copied.
+subroutine check_rotated_config(error, fx, st, turns)
+  type(error_type), allocatable, intent(inout) :: error !< All failures, if any
+  type(test_fixture_type), target, intent(inout) :: fx !< The model setup
+  type(obc_state), target, intent(in) :: st !< The state with the open boundaries to rotate
+  integer, intent(in) :: turns !< The number of quarter turns
+  type(dyn_horgrid_type), pointer :: dG2 => NULL() ! The rotated grid
+  type(hor_index_type), target :: HI2 ! The rotated horizontal indices
+  type(ocean_OBC_type), pointer :: OBC2 => NULL() ! The rotated open boundaries
+  type(ocean_OBC_type), pointer :: OBC ! The original open boundaries
+  integer :: n
+
+  OBC => st%cs%OBC
+  call rotate_hor_index(fx%G%HI, turns, HI2)
+  call create_dyn_horgrid(dG2, HI2)
+  call clone_MOM_domain(fx%G%Domain, dG2%Domain)
+  allocate(OBC2)
+  call rotate_OBC_config(OBC, st%cs%dG, OBC2, dG2, turns)
+  call check(error, OBC2%ntr, OBC%ntr, more="the number of tracers is kept when rotated")
+  if (OBC%ntr > 0) then
+    do n=1,OBC%ntr
+      if (modulo(turns, 2) == 1) then
+        call check(error, OBC2%tracer_x_reservoirs_used(n) .eqv. OBC%tracer_y_reservoirs_used(n), .true., &
+                   more="the x reservoir flag of the rotated is the y flag of the original")
+        call check(error, OBC2%tracer_y_reservoirs_used(n) .eqv. OBC%tracer_x_reservoirs_used(n), .true., &
+                   more="the y reservoir flag of the rotated is the x flag of the original")
+      else
+        call check(error, OBC2%tracer_x_reservoirs_used(n) .eqv. OBC%tracer_x_reservoirs_used(n), .true., &
+                   more="the x reservoir flag is kept for an even number of turns")
+        call check(error, OBC2%tracer_y_reservoirs_used(n) .eqv. OBC%tracer_y_reservoirs_used(n), .true., &
+                   more="the y reservoir flag is kept for an even number of turns")
+      endif
+    enddo
+  endif
+  call check(error, OBC2%n_tide_constituents, OBC%n_tide_constituents, more="the number of constituents is kept")
+  if (OBC%add_tide_constituents .and. (OBC%n_tide_constituents > 0)) then
+    call check(error, OBC2%tide_names(1), OBC%tide_names(1), more="the name of the constituent is kept")
+    call check_real(error, OBC2%tide_frequencies(1), OBC%tide_frequencies(1), thr=0.0, &
+                    more="the frequency of the constituent is kept")
+    call check_real(error, OBC2%tide_eq_phases(1), OBC%tide_eq_phases(1), thr=0.0, &
+                    more="the equilibrium phase of the constituent is kept")
+    call check_real(error, OBC2%tide_fn(1), OBC%tide_fn(1), thr=0.0, more="the nodal factor is kept")
+    call check_real(error, OBC2%tide_un(1), OBC%tide_un(1), thr=0.0, more="the nodal phase is kept")
+    if (OBC%add_eq_phase .or. OBC%add_nodal_terms) &
+      call check_real_array(error, [OBC2%tidal_longitudes%s, OBC2%tidal_longitudes%h, OBC2%tidal_longitudes%p, &
+                                    OBC2%tidal_longitudes%N], &
+                            [OBC%tidal_longitudes%s, OBC%tidal_longitudes%h, OBC%tidal_longitudes%p, &
+                             OBC%tidal_longitudes%N], thr=0.0, more="the longitudes of the moon and sun are kept")
+  endif
+  call open_boundary_end(OBC2)
+  call destroy_dyn_horgrid(dG2)
+end subroutine check_rotated_config
+
 !> Write the netCDF file of the data of the segments of brush_segments on the supergrid, with 13 entries along the
 !! western and eastern segments and 17 along the southern one, and two records at 0 and 10 days.
 subroutine write_brush_file(filename)
@@ -1497,17 +1557,18 @@ subroutine test_obgc_segments(error)
       call open_boundary_register_restarts(G%HI, fx%GV, US, OBC, st%Reg, fx%PF, st%restart_CS, .true.)
       call initialize_segment_data(GV, US, OBC, fx%PF, 0, .true.)
       do n=1,4
-        call check(error, OBC%segment(n)%num_fields, 14, more="the segment has one more field than the 13 physical ones")
+        call check(error, OBC%segment(n)%num_fields, 14, more="one more field than the 13 physical ones")
         call check(error, trim(OBC%segment(n)%field(14)%name), "dye", more="the name of the tracer from outside")
-        call check(error, OBC%segment(n)%field(14)%bgc_tracer, .true., more="the field is marked as a tracer from outside")
+        call check(error, OBC%segment(n)%field(14)%bgc_tracer, .true., more="the field is marked as an external tracer")
         call check(error, OBC%segment(n)%field(14)%tr_index, 3, more="the dye is the third tracer of the segment")
         call check(error, OBC%segment(n)%field(14)%use_IO, .false., more="the source file none is not read")
         call check_real(error, OBC%segment(n)%field(14)%resrv_lfac_in, 2.0, thr=0.0, more="inward length scale factor")
-        call check_real(error, OBC%segment(n)%field(14)%resrv_lfac_out, 3.0, thr=0.0, more="outward length scale factor")
+        call check_real(error, OBC%segment(n)%field(14)%resrv_lfac_out, 3.0, thr=0.0, &
+                        more="outward length scale factor")
         call check(error, OBC%segment(n)%tr_Reg%ntseg, 3, more="three tracers are registered on the segment")
       enddo
-      call check(error, all(OBC%tracer_x_reservoirs_used(1:3)), .true., more="the dye has a reservoir on the x segments")
-      call check(error, all(OBC%tracer_y_reservoirs_used(1:3)), .true., more="the dye has a reservoir on the y segments")
+      call check(error, all(OBC%tracer_x_reservoirs_used(1:3)), .true., more="reservoirs of the dye on x segments")
+      call check(error, all(OBC%tracer_y_reservoirs_used(1:3)), .true., more="reservoirs of the dye on y segments")
       dye_ptr => dye
       call fill_obgc_segments(G, GV, OBC, dye_ptr, "dye")
       ! The first face of each segment: j=1 for west and east, i=1 for south and north; the next faces add 1 to j or i.
