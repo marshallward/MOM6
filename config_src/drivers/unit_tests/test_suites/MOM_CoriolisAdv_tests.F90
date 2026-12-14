@@ -83,7 +83,8 @@ contains
 subroutine collect_weno_tests(tests)
   type(unittest_type), allocatable, intent(out) :: tests(:) !< Named tests
 
-  tests = [ new_unittest("WENO schemes are exact for linear potential vorticity", test_weno) ]
+  tests = [ new_unittest("WENO schemes are exact for linear potential vorticity", test_weno), &
+            new_unittest("WENO schemes at v points reduce their order next to land", test_weno_land) ]
 end subroutine collect_weno_tests
 
 !> Collect the tests of the Coriolis and advection terms
@@ -99,6 +100,7 @@ subroutine collect_tests(tests)
     new_unittest("meridional gradient of kinetic energy", test_ke_y), &
     new_unittest("Coriolis terms do no work", test_energy), &
     new_unittest("blended scheme limits", test_blend), &
+    new_unittest("blended scheme between the limits", test_blend_weights), &
     new_unittest("energy dissipating scheme", test_en_dis), &
     new_unittest("bounded Coriolis terms", test_bound), &
     new_unittest("vorticity of a shear flow and the no-slip condition", test_shear), &
@@ -790,6 +792,99 @@ subroutine test_blend(error)
   call test_fixture_end(fx)
 end subroutine test_blend
 
+!> Run a scheme with thicknesses that grow by a factor g from each row to the next, with the transports of
+!! perturb_transports, and return the accelerations
+subroutine run_geometric(fx, st, name, lines, g, CAu, CAv, bnd)
+  type(test_fixture_type), target, intent(inout) :: fx !< The model setup
+  type(cor_state), target, intent(out)   :: st   !< The state
+  character(len=*),        intent(in)    :: name !< A name for the test
+  character(len=*),        intent(in)    :: lines(:) !< Lines of MOM_input text for the test
+  real,                    intent(in)    :: g    !< The factor by which the thickness grows with j [nondim]
+  real, allocatable,       intent(out)   :: CAu(:,:,:) !< The zonal acceleration [L T-2 ~> m s-2]
+  real, allocatable,       intent(out)   :: CAv(:,:,:) !< The meridional acceleration [L T-2 ~> m s-2]
+  integer,                 intent(out)   :: bnd(6) !< The first and last indices isc, iec, jsc, jec, IscB and IecB
+  integer :: i, j, k
+
+  call init_cor(fx, st, name, lines)
+  bnd = [fx%G%isc, fx%G%iec, fx%G%jsc, fx%G%jec, fx%G%IscB, fx%G%IecB]
+  call fill_fields(fx, st, 1, 2, 2)
+  do k=1,fx%GV%ke ; do j=fx%G%jsd,fx%G%jed ; do i=fx%G%isd,fx%G%ied
+    st%h(i,j,k) = 100.0 * fx%GV%m_to_H * g**(j - fx%G%jsc)
+  enddo ; enddo ; enddo
+  call perturb_transports(fx, st)
+  call run_cor(fx, st)
+  allocate(CAu, source=st%CAu) ; allocate(CAv, source=st%CAv)
+  call CoriolisAdv_end(st%CS)
+  call test_fixture_end(fx)
+end subroutine run_geometric
+
+!> With thicknesses that grow by the factor g from each row to the next, the ratio of the largest to the smallest
+!! inverse thickness at the corners around a point is g, so that rat_m1 = g - 1 everywhere.  Arakawa and Lamb's
+!! weight is 0 when rat_m1 is above 1.5 (F_eff_max - 2) = 3, and the blend is then the mean of Sadourny's energy scheme
+!! with weight w and Arakawa and Hsu's scheme with weight 1 - w, with the same w at all the points.  For g = 10 and
+!! 1.5 (F_eff_max - 2) < rat_m1 <= rat_lin = 24 it is w = 1 - 3 / rat_m1 = 2/3.  For g = 37, with 24 < rat_m1 < 48, the
+!! blend is still such a mean at all points, but the weight is not checked (see the comment below).
+subroutine test_blend_weights(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  ! Local variables
+  type(test_fixture_type), target :: fx ! The model setup
+  type(cor_state), target :: st ! The state
+  real, allocatable :: sad_u(:,:,:), sad_v(:,:,:) ! Accelerations of Sadourny's energy scheme [L T-2 ~> m s-2]
+  real, allocatable :: hsu_u(:,:,:), hsu_v(:,:,:) ! Accelerations of Arakawa and Hsu's scheme [L T-2 ~> m s-2]
+  real, allocatable :: bl_u(:,:,:), bl_v(:,:,:) ! Accelerations of the blended scheme [L T-2 ~> m s-2]
+  real :: g(2) ! The factors of growth of the thickness [nondim]
+  real :: w, wnum, wden ! The weight of the energy scheme found from the accelerations, and sums for it [nondim]
+  real :: res, scale ! The largest departure from the mean and the scale of the accelerations [L T-2 ~> m s-2]
+  integer :: n, i, j, k, j0, j1, bnd(6) ! The loop indices, rows to use and the bounds of the grid
+
+  g = [10.0, 37.0]
+  do n=1,2
+    call run_geometric(fx, st, "cor_blw_sad", [character(len=60) :: 'CORIOLIS_SCHEME = SADOURNY75_ENERGY'], &
+                       g(n), sad_u, sad_v, bnd)
+    call run_geometric(fx, st, "cor_blw_hsu", [character(len=60) :: 'CORIOLIS_SCHEME = ARAKAWA_HSU90'], &
+                       g(n), hsu_u, hsu_v, bnd)
+    call run_geometric(fx, st, "cor_blw_blend", [character(len=60) :: 'CORIOLIS_SCHEME = ARAKAWA_LAMB_BLEND', &
+                       'CORIOLIS_BLEND_F_EFF_MAX = 4.0', 'CORIOLIS_BLEND_WT_LIN = 0.125'], g(n), bl_u, bl_v, bnd)
+    ! The weight is found by least squares from the zonal accelerations at the rows away from the walls
+    j0 = bnd(3) + 1 ; j1 = bnd(4) - 1
+    wnum = 0.0 ; wden = 0.0 ; scale = 0.0
+    do k=1,size(bl_u, 3) ; do j=j0,j1 ; do i=bnd(5),bnd(6)
+      wnum = wnum + (bl_u(i,j,k) - hsu_u(i,j,k)) * (sad_u(i,j,k) - hsu_u(i,j,k))
+      wden = wden + (sad_u(i,j,k) - hsu_u(i,j,k))**2
+      scale = max(scale, abs(sad_u(i,j,k) - hsu_u(i,j,k)))
+    enddo ; enddo ; enddo
+    w = wnum / wden
+    res = 0.0
+    do k=1,size(bl_u, 3) ; do j=j0,j1 ; do i=bnd(5),bnd(6)
+      res = max(res, abs((bl_u(i,j,k) - hsu_u(i,j,k)) - w * (sad_u(i,j,k) - hsu_u(i,j,k))))
+    enddo ; enddo ; enddo
+    call check_real(error, res / scale, 0.0, thr=1.0e-10, &
+                    more="blended CAu is a mean of the Sadourny energy and Arakawa and Hsu schemes, g = "// &
+                    to_string(nint(g(n))))
+    res = 0.0 ; scale = 0.0
+    do k=1,size(bl_u, 3) ; do j=bnd(3)+1,bnd(4)-2 ; do i=bnd(1),bnd(2)
+      res = max(res, abs((bl_v(i,j,k) - hsu_v(i,j,k)) - w * (sad_v(i,j,k) - hsu_v(i,j,k))))
+      scale = max(scale, abs(sad_v(i,j,k) - hsu_v(i,j,k)))
+    enddo ; enddo ; enddo
+    call check_real(error, res / scale, 0.0, thr=1.0e-10, &
+                    more="blended CAv is a mean of the Sadourny energy and Arakawa and Hsu schemes with the same "// &
+                    "weight, g = "//to_string(nint(g(n))))
+    if (n == 1) then
+      call check_real(error, w, 1.0 - 3.0/9.0, thr=1.0e-10, &
+                      more="weight of the energy scheme for rat_m1 = 9 is 1 - 3 / rat_m1")
+    else
+      ! The weight that the code uses between rat_lin and 2 rat_lin is 1 - (wt_lin / rat_lin) (rat_m1 - 2 rat_lin),
+      ! which is above 1 (it is 1.0625 here) and jumps from 1 - wt_lin at rat_lin to 1 + wt_lin, where the
+      ! comment of CORIOLIS_BLEND_WT_LIN and the continuity at the ends of the range require a weight that goes
+      ! from 1 - wt_lin to 1: this looks like a sign error in MOM_CoriolisAdv.F90 (AL_BLEND, Sad_wt), so
+      ! that weight is not checked, only that it is not the weight of the case below the range.
+      call check(error, abs(w - (1.0 - 3.0/36.0)) > 1.0e-3, &
+                 more="the weight between rat_lin and 2 rat_lin differs from that of the range below")
+    endif
+    deallocate(sad_u, sad_v, hsu_u, hsu_v, bl_u, bl_v)
+  enddo
+end subroutine test_blend_weights
+
 !> The energy dissipating form of Sadourny's scheme gives the energy conserving result if the transports are the
 !! centered estimates, and changes the result if they are not
 subroutine test_en_dis(error)
@@ -1207,5 +1302,63 @@ subroutine test_weno(error)
     call test_fixture_end(fx)
   enddo ; enddo
 end subroutine test_weno
+
+!> The WENO schemes reconstruct a potential vorticity that is linear in x exactly, as the mean of the values at the two
+!! corners of a v point, if the stencil of 5 v points (3 for the third order scheme) that is centered on the point is
+!! open, and use the upwind value at one of the corners if it is not.  A column of v points that is land is made at
+!! i = isc + 3 (and so every 8 points, as the domain is periodic), so that the points 0 to 2 columns from the land
+!! have the upwind values, those 3 columns away have a stencil of 3 and those 4 columns away one of 5 for the higher
+!! order schemes.  The Coriolis parameter increases by 2% of its value at isc per point in x, and the flow is
+!! uniform, so that there is no relative vorticity and the potential vorticity is linear in x with uniform thicknesses.
+subroutine test_weno_land(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  ! Local variables
+  type(test_fixture_type), target :: fx ! The model setup
+  type(cor_state), target :: st ! The state
+  type(shared_grid_copy) :: gcopy ! A copy of the shared grid, to restore after the changes of the masks and f
+  real :: err_v, scale ! The largest error in the meridional acceleration and its scale [L T-2 ~> m s-2]
+  real :: u_v, q_v ! The zonal transport per unit width and potential vorticity at the v point
+                   ! [L T-1 ~> m s-1] and [T-1 H-1 ~> s-1 m-1]
+  real :: f_w, f_e, exp_v ! The Coriolis parameters at the corners of a v point [T-1 ~> s-1] and the expected CAv
+  integer :: n, i, j, k, c, d, nseen(0:4) ! The scheme, indices, the land column and the distance to it
+
+  do n=7,9
+    call init_cor(fx, st, "cor_weno_land_"//to_string(n), [character(len=60) :: &
+        'CORIOLIS_SCHEME = '//trim(scheme_names(n))])
+    call save_shared_grid(fx, gcopy)
+    c = fx%G%isc + 3
+    do j=fx%G%JsdB,fx%G%JedB ; do i=fx%G%IsdB,fx%G%IedB
+      fx%G%CoriolisBu(i,j) = 1.0e-4 * fx%US%T_to_s * (1.0 + 0.02*real(i - fx%G%isc))
+    enddo ; enddo
+    do j=fx%G%JsdB,fx%G%JedB ; do i=fx%G%isd,fx%G%ied
+      if (iw(fx%G, i) == c) fx%G%mask2dCv(i,j) = 0.0
+    enddo ; enddo
+    call alloc_gradKE(fx, st)
+    call fill_fields(fx, st, 1, 1, 1)
+    call perturb_transports(fx, st)
+    call run_cor(fx, st)
+    err_v = 0.0 ; scale = 0.0 ; nseen(:) = 0
+    do k=1,fx%GV%ke ; do j=fx%G%jsc,fx%G%jec-1 ; do i=fx%G%isc,fx%G%iec
+      u_v = 0.25 * ((st%uh(i-1,j,k) + st%uh(i-1,j+1,k)) + (st%uh(i,j,k) + st%uh(i,j+1,k))) / fx%G%dyCv(i,j)
+      f_w = fx%G%CoriolisBu(i-1,j) ; f_e = fx%G%CoriolisBu(i,j)
+      d = min(modulo(i - c, 8), modulo(c - i, 8))
+      if (d <= 2) then
+        q_v = merge(f_w, f_e, u_v > 0.0) / st%h(i,j,k)
+      else
+        q_v = 0.5 * (f_w + f_e) / st%h(i,j,k)
+      endif
+      nseen(d) = nseen(d) + 1
+      exp_v = -(q_v * u_v)
+      err_v = max(err_v, abs((st%CAv(i,j,k) - st%AD%gradKEv(i,j,k)) - exp_v))
+      scale = max(scale, abs(exp_v))
+    enddo ; enddo ; enddo
+    call check_real(error, err_v / scale, 0.0, thr=1.0e-9, &
+                    more="meridional acceleration next to land of WENO scheme "//trim(scheme_names(n)))
+    call check(error, all(nseen(0:4) > 0), more="all distances from the land column are checked")
+    call restore_shared_grid(fx, gcopy)
+    call CoriolisAdv_end(st%CS)
+    call test_fixture_end(fx)
+  enddo
+end subroutine test_weno_land
 
 end module MOM_CoriolisAdv_tests

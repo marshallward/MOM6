@@ -24,8 +24,9 @@ use testdrive, only : error_type, new_unittest, unittest_type
 
 implicit none ; private
 
-public :: collect_tests, diag_scheme
+public :: collect_tests, diag_scheme, diag_no_slip
 
+logical :: diag_no_slip = .false. !< If true, the no-slip boundary condition is used, which a driver may change
 character(len=30) :: diag_scheme = 'SADOURNY75_ENERGY' !< The Coriolis scheme of the test, which a driver may change
 real, parameter :: dt_s = 1800.0 !< The time step used for the test [s]
 
@@ -49,7 +50,8 @@ subroutine test_diags(error)
   real :: err, scale ! The largest error and the scale of the accelerations [L T-2 ~> m s-2]
   integer :: i, j, k
 
-  call init_cor(fx, st, "cor_diags", [character(len=60) :: 'CORIOLIS_SCHEME = '//trim(diag_scheme)])
+  call init_cor(fx, st, "cor_diags", [character(len=60) :: 'CORIOLIS_SCHEME = '//trim(diag_scheme), &
+                'NOSLIP = '//merge('True ', 'False', diag_no_slip)])
   call check(error, associated(st%AD%gradKEu) .and. associated(st%AD%gradKEv), &
              more="the gradient of kinetic energy diagnostics are allocated")
   call check(error, associated(st%AD%rv_x_u) .and. associated(st%AD%rv_x_v), &
