@@ -17,6 +17,7 @@
 !! so these tests also check the dimensional consistency of the module when run with rescaled units.
 module MOM_neutral_diffusion_3d_tests
 
+use MOM_CVMix_KPP, only : KPP_CS
 use MOM_diabatic_driver, only : diabatic_CS
 use MOM_EOS, only : EOS_type, EOS_init
 use MOM_neutral_diffusion, only : neutral_diffusion_CS, neutral_diffusion_init, neutral_diffusion_end
@@ -74,6 +75,7 @@ subroutine collect_tests(testsuite)
       new_unittest("vertical structure of the diffusivity", test_vert_struct), &
       new_unittest("forms of the density difference", test_delta_rho_form), &
       new_unittest("tapering in the boundary layer", test_tapering_step), &
+      new_unittest("interior-only diffusion with a boundary layer scheme", test_interior_only), &
       new_unittest("underflow of the tracer concentration", test_underflow), &
       new_unittest("neutral diffusion end", test_end) &
       ]
@@ -121,7 +123,7 @@ end function config_name
 !! parameters of configuration ic and any extra parameters, and allocate the model state.
 !! The thicknesses, temperature, salinity and tracer are filled with the default state, which has
 !! uniform layer thicknesses of 20 m, T = 20 - 2*k degC, S = 35 ppt and no tracer.
-subroutine case_init(nc, name, ic, extra, ok, underflow)
+subroutine case_init(nc, name, ic, extra, ok, underflow, diab)
   type(ndiff_case_type), target, intent(inout) :: nc !< The test case
   character(len=*),           intent(in)  :: name  !< A name for the test, used for the parameter file
   integer,                    intent(in)  :: ic    !< The configuration number
@@ -129,8 +131,10 @@ subroutine case_init(nc, name, ic, extra, ok, underflow)
   logical,                    intent(out) :: ok    !< The value returned by neutral_diffusion_init
   real,             optional, intent(in)  :: underflow !< A concentration below which the tracer is
                                                    !! set to zero, by default 0 [conc]
+  type(diabatic_CS), optional, target, intent(in) :: diab !< A diabatic control structure that gives the boundary
+                                                   !! layer scheme, by default there is none
   ! Local variables
-  type(diabatic_CS), pointer :: diabatic_CSp => NULL() ! No diabatic control structure is needed
+  type(diabatic_CS), pointer :: diabatic_CSp => NULL() ! No diabatic control structure is needed by default
   character(len=60), allocatable :: lines(:) ! The run-time parameters for this test
   character(len=60) :: full_name ! The name of the test and configuration
   integer :: isd, ied, jsd, jed, IsdB, IedB, JsdB, JedB, nk, i, j, k ! Array bounds and indices
@@ -142,6 +146,7 @@ subroutine case_init(nc, name, ic, extra, ok, underflow)
   write(full_name, '(a,"_",i0)') trim(name), ic
   call test_fixture_init(nc%fx, trim(full_name), lines)
   call EOS_init(nc%fx%PF, nc%EOS, nc%fx%US)
+  if (present(diab)) diabatic_CSp => diab
   ok = neutral_diffusion_init(nc%fx%Time, nc%fx%G, nc%fx%GV, nc%fx%US, nc%fx%PF, nc%fx%diag, nc%EOS, &
                               diabatic_CSp, nc%CS)
 
@@ -714,6 +719,58 @@ subroutine test_tapering_step(error)
     call case_end(nc)
   enddo ; enddo ; enddo
 end subroutine test_tapering_step
+
+!> If the diffusion is only for the ocean interior, the initialization needs the boundary layer scheme of the diabatic
+!! control structure, which is KPP or ePBL, and keeps an array of the boundary layer depth, which is also used for the
+!! coefficients of the tapering if the tapering is asked for.  With a boundary layer 30 m deep, an anomaly in the top
+!! layer stays put and one in layer 4 diffuses as it does without the boundary layer.
+subroutine test_interior_only(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(ndiff_case_type), target :: nc ! The test case
+  type(diabatic_CS), target :: diab ! The diabatic control structure that has the boundary layer scheme
+  real, allocatable :: expected(:,:,:) ! The expected tracer [conc]
+  logical :: ok ! The value returned by neutral_diffusion_init
+  integer :: n, kb, i0, j0, nk ! The variant, the layer of the anomaly and the central point
+  character(len=:), allocatable :: what ! The description
+  character(len=60) :: extra(2) ! Parameters of the variant
+
+  do n=1,2
+    ! Variant 1 has ePBL and the tapering, variant 2 has KPP and no tapering
+    extra(1) = 'NDIFF_INTERIOR_ONLY = True'
+    extra(2) = merge('NDIFF_TAPERING = True ', 'NDIFF_TAPERING = False', n == 1)
+    diab%use_energetic_PBL = (n == 1)
+    if (n == 2) allocate(diab%KPP_CSp)
+    what = merge("ePBL and tapering", "KPP, no tapering ", n == 1)
+    do kb = 1, 4, 3
+      call case_init(nc, "ndiff_interior", 2, extra, ok, diab=diab)
+      nk = nc%fx%GV%ke ; i0 = nc%fx%G%isc + 1 ; j0 = nc%fx%G%jsc + 1
+      call check(error, ok, .true., more="neutral_diffusion_init returns true with "//what)
+      call check(error, nc%CS%interior_only, .true., more="the diffusion is for the interior only with "//what)
+      call check(error, nc%CS%tapering, n == 1, more="the tapering is as asked with "//what)
+      call check(error, allocated(nc%CS%hbl), .true., more="the boundary layer depth is allocated with "//what)
+      call check(error, allocated(nc%CS%coeff_l), n == 1, more="the left tapering coefficients with "//what)
+      call check(error, allocated(nc%CS%coeff_r), n == 1, more="the right tapering coefficients with "//what)
+      if (allocated(nc%CS%coeff_l)) call check(error, size(nc%CS%coeff_l), nk+1, more="size of the coefficients")
+      call check(error, associated(nc%CS%energetic_PBL_CSp), n == 1, more="the ePBL scheme is found with "//what)
+      call check(error, associated(nc%CS%KPP_CSp), n == 2, more="the KPP scheme is found with "//what)
+      allocate(nc%visc%h_ML(nc%fx%G%isd:nc%fx%G%ied, nc%fx%G%jsd:nc%fx%G%jed), source=30.0*nc%fx%GV%m_to_H)
+      call set_state(nc, 1, 1)
+      nc%tr(i0, j0, kb) = 1.0
+      if (kb == 1) then
+        expected = nc%tr
+      else
+        expected = nc%tr + bump_change(nc, kb, [kb, kb, kb, kb])
+      endif
+      call case_step(nc)
+      call check_real_array(error, domain_values(nc, nc%tr), domain_values(nc, expected), thr=1.0e-12, &
+                            more="tracer with interior-only diffusion, boundary layer 30 m, anomaly in layer "// &
+                            merge("1", "4", kb == 1)//", "//what)
+      deallocate(nc%visc%h_ML)
+      call case_end(nc)
+    enddo
+    if (n == 2) deallocate(diab%KPP_CSp)
+  enddo
+end subroutine test_interior_only
 
 !> Tracer concentrations that are smaller in magnitude than the underflow concentration of the tracer are set
 !! to zero.  With an anomaly of 1 in a cell, each neighbor gains alpha = 0.01 and the cell keeps 1 - 4*alpha.
