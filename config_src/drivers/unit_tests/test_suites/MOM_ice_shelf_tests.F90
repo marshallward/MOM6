@@ -93,21 +93,36 @@ end subroutine collect_diag_tests
 
 !> Set up a shelf with the thicknesses and areas of the module description, which are read from a file, plus extra
 !! parameters, and allocate the forcing and the ocean surface state.
-subroutine setup_shelf(fx, name, extra, S, with_mask, dyn_files)
+subroutine setup_shelf(fx, name, extra, S, with_mask, dyn_files, area_scale, thermo, solo, bergs)
   type(test_fixture_type), target, intent(inout) :: fx !< The model setup
   character(len=*),        intent(in)    :: name  !< A name for the test
   character(len=*),        intent(in)    :: extra(:) !< Extra lines of MOM_input text
   type(shelf_setup),       intent(inout) :: S !< The shelf, its forcing and ocean state
   logical,       optional, intent(in)    :: with_mask !< If true, the file has the shelf mask h_mask
   logical,       optional, intent(in)    :: dyn_files !< If true, write the files that the shelf dynamics reads
+  real,          optional, intent(in)    :: area_scale !< A factor by which the area of the shelf in the file is
+                                                       !! multiplied, which is 1 by default [nondim]
+  logical,       optional, intent(in)    :: thermo !< If false, the shelf has no thermodynamics (it is true by default)
+  logical,       optional, intent(in)    :: solo !< If true, the shelf is initialized as a solo ice sheet, without
+                                                 !! the ocean surface state
+  logical,       optional, intent(in)    :: bergs !< If true, the shelf calves icebergs into the ocean
   ! Local variables
   character(len=60), allocatable :: lines(:) ! All of the lines of MOM_input text
+  real :: ascale ! The factor by which the area in the file is multiplied [nondim]
+  logical :: do_solo ! If true, the shelf is a solo ice sheet
+  logical :: do_bergs ! If true, the shelf calves icebergs
   real, allocatable :: data(:,:,:) ! The fields of the thickness file [various]
   type(time_type) :: Time0 ! The model time [s]
+  logical :: thermo_on ! If true, the shelf has thermodynamics
   integer :: i, j, n ! Indices
 
+  thermo_on = .true. ; if (present(thermo)) thermo_on = thermo
+  ascale = 1.0 ; if (present(area_scale)) ascale = area_scale
+  do_solo = .false. ; if (present(solo)) do_solo = solo
+  do_bergs = .false. ; if (present(bergs)) do_bergs = bergs
   lines = [ character(len=60) :: 'ICE_PROFILE_CONFIG = "FILE"', 'ICE_THICKNESS_FILE = "'//name//'_thick.nc"', &
-      'SHELF_THERMO = True', 'REENTRANT_X = False', 'DENSITY_ICE = 900.0', 'DRAG_BG_VEL_SHELF = 0.0' ]
+      'SHELF_THERMO = '//merge('True ', 'False', thermo_on), 'REENTRANT_X = False', 'DENSITY_ICE = 900.0', &
+      'DRAG_BG_VEL_SHELF = 0.0' ]
   lines = [ lines, [ character(len=60) :: extra ] ]
   S%thick_file = name//"_thick.nc"
   call test_fixture_init(fx, name, lines)
@@ -116,7 +131,7 @@ subroutine setup_shelf(fx, name, extra, S, with_mask, dyn_files)
     n = i - fx%G%isc + 1
     if ((n >= 1) .and. (n <= 3)) then
       data(i,j,1) = h_cell(n)
-      data(i,j,2) = f_cell(n) * fx%G%areaT(i,j) * fx%US%L_to_m**2
+      data(i,j,2) = ascale * f_cell(n) * fx%G%areaT(i,j) * fx%US%L_to_m**2
       data(i,j,3) = merge(1.0, 2.0, n < 3)
     endif
   enddo ; enddo
@@ -132,7 +147,13 @@ subroutine setup_shelf(fx, name, extra, S, with_mask, dyn_files)
   endif ; endif
   Time0 = set_time(0)
   ! As in the drivers, the shelf is initialized and then the forcing is set up from it.
-  call initialize_ice_shelf(fx%PF, fx%G, Time0, S%CS, fx%diag, Time0, "./", sfc_state_in=S%sfc)
+  if (do_solo) then
+    call initialize_ice_shelf(fx%PF, fx%G, Time0, S%CS, fx%diag, Time0, "./", solo_ice_sheet_in=.true., &
+                              calve_ice_shelf_bergs=do_bergs)
+  else
+    call initialize_ice_shelf(fx%PF, fx%G, Time0, S%CS, fx%diag, Time0, "./", sfc_state_in=S%sfc, &
+                              calve_ice_shelf_bergs=do_bergs)
+  endif
   call initialize_ice_shelf_fluxes(S%CS, fx%G, fx%US, S%fluxes)
   call initialize_ice_shelf_forces(S%CS, fx%G, fx%US, S%forces)
 end subroutine setup_shelf
