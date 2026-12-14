@@ -550,6 +550,7 @@ subroutine test_bfb_forcing(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
   type(test_fixture_type), target :: fx ! The model setup
   type(BFB_surface_forcing_CS), pointer :: CS => NULL() ! The BFB forcing
+  type(BFB_surface_forcing_CS), pointer :: CS_kept => NULL() ! The BFB forcing before it is initialized again
   type(surface) :: sfc ! The surface state
   type(forcing) :: fluxes, fluxes2, fluxes3 ! The surface fluxes with restoring, without it, and with thermodynamics
   real :: rho_t(3), g_mks, want ! The target densities [kg m-3], gravity [m s-2] and an expected flux [m2 s-3]
@@ -587,6 +588,10 @@ subroutine test_bfb_forcing(error)
              more="BFB: the heat and fresh water fluxes are allocated with thermodynamics")
   call check(error, all(fluxes3%sw(fx%G%isc:fx%G%iec,fx%G%jsc:fx%G%jec) == 0.0) .and. &
              all(fluxes3%sens(fx%G%isc:fx%G%iec,fx%G%jsc:fx%G%jec) == 0.0), more="BFB: the heat fluxes are zero")
+  ! Initializing again with the control structure in place only warns and leaves the structure as it is
+  CS_kept => CS
+  call BFB_surface_forcing_init(fx%Time, fx%G, fx%US, fx%PF, fx%diag, CS)
+  call check(error, associated(CS, CS_kept), more="BFB: a second initialization keeps the control structure")
   call test_fixture_end(fx)
 end subroutine test_bfb_forcing
 
