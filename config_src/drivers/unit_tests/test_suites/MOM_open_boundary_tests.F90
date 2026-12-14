@@ -428,6 +428,21 @@ subroutine test_options(error)
   call check(error, cs%OBC%strain_config, OBC_STRAIN_FREESLIP, more="obsolete free-slip strain")
   call end_case(fx, cs)
 
+  call begin_case(fx, "obc_obsolete4", [character(len=100) :: 'OBC_NUMBER_OF_SEGMENTS = 1', &
+                  'OBC_SEGMENT_001 = "I=N,J=0:N,GRADIENT"', 'OBC_FREESLIP_VORTICITY = True', &
+                  'OBC_ZERO_STRAIN = True', 'OBC_FREESLIP_STRAIN = False'], cs)
+  call check(error, cs%OBC%vorticity_config, OBC_VORTICITY_FREESLIP, more="obsolete free-slip vorticity")
+  call check(error, cs%OBC%strain_config, OBC_STRAIN_ZERO, more="obsolete zero strain")
+  call end_case(fx, cs)
+  call begin_case(fx, "obc_obsolete5", [character(len=100) :: 'OBC_NUMBER_OF_SEGMENTS = 1', &
+                  'OBC_SEGMENT_001 = "I=N,J=0:N,GRADIENT"', 'OBC_FREESLIP_VORTICITY = False', &
+                  'OBC_FREESLIP_STRAIN = False', 'OBC_SPECIFIED_STRAIN = True'], cs)
+  call check(error, cs%OBC%vorticity_config, OBC_VORTICITY_NONE, more="obsolete options with no vorticity option set")
+  call check(error, cs%OBC%strain_config, OBC_STRAIN_SPECIFIED, more="obsolete specified strain")
+  call check(error, allocated(cs%OBC%segment(1)%tangential_grad), .true., &
+             more="a specified strain needs the tangential gradient")
+  call end_case(fx, cs)
+
   ! The segments are stored in the reverse of the order in which they are given, and the parameters of a segment
   ! are those of the segment number it was given.
   call begin_case(fx, "obc_reverse", [character(len=100) :: 'OBC_NUMBER_OF_SEGMENTS = 2', &

@@ -21,6 +21,7 @@ use MOM_open_boundary, only : read_OBC_dynamics_data, update_OBC_dynamics_data, 
 use MOM_open_boundary, only : open_boundary_halo_update, copy_OBC_radiation_coefs
 use MOM_open_boundary, only : set_initialized_OBC_tracer_reservoirs, setup_OBC_tracer_reservoirs
 use MOM_open_boundary, only : rotate_OBC_config, initialize_segment_data, rotate_OBC_segment_direction
+use MOM_open_boundary, only : open_boundary_setup_vert
 use MOM_hor_index, only : hor_index_type, rotate_hor_index
 use MOM_restart, only : set_initialized
 use MOM_open_boundary, only : update_OBC_tracer_data, initialize_OBC_tracer_reservoirs, fill_temp_salt_segments
@@ -34,6 +35,7 @@ use MOM_tidal_forcing, only : astro_longitudes, astro_longitudes_init, eq_phase,
 use netcdf, only : nf90_create, nf90_def_dim, nf90_def_var, nf90_put_att, nf90_enddef, nf90_put_var, nf90_close
 use netcdf, only : nf90_strerror, NF90_CLOBBER, NF90_DOUBLE, NF90_NOERR, NF90_UNLIMITED
 use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end
+use MOM_test_fixture, only : shared_grid_copy, save_shared_grid, restore_shared_grid
 use MOM_testdrive_utils, only : check, check_real, check_real_array
 use testdrive, only : error_type, new_unittest, unittest_type
 
@@ -94,6 +96,8 @@ subroutine collect_tests(testsuite)
     new_unittest("cells outside a box of boundaries are masked", test_mask_box), &
     new_unittest("segment data are rotated by single quarter turns", test_rotated_data), &
     new_unittest("tidal constituents given by value", test_tides), &
+    new_unittest("the negligible thicknesses of the remapping depend on the vertical coordinate", &
+                 test_remap_neglect), &
     new_unittest("segment data from a file is interpolated in time and remapped", test_file_data) ]
 end subroutine collect_tests
 
@@ -1011,7 +1015,7 @@ subroutine test_tides(error)
 
   call set_calendar_type(GREGORIAN)
   day = 86400.0
-  do pass=1,2
+  do pass=1,4
     lines = [ character(len=220) :: 'OBC_NUMBER_OF_SEGMENTS = 3', 'OBC_TEMP_SALT_NEEDED_BUG = True', &
       'OBC_TIDE_N_CONSTITUENTS = 1', 'OBC_TIDE_CONSTITUENTS = "M2"', 'TIDE_M2_FREQ = 1.0e-4', &
       'OBC_SEGMENT_001 = "I=0,J=N:0,FLATHER"', &
@@ -1028,6 +1032,12 @@ subroutine test_tides(error)
                                     'TIDE_REF_DATE = 0, 0, 0', 'TIDE_NODAL_REF_DATE = 0, 0, 0']
     if (pass == 2) extra = [ character(len=60) :: 'TIDES = False', 'TIDE_USE_EQ_PHASE = True', &
                             'TIDE_ADD_NODAL = True', 'TIDE_REF_DATE = 2000, 1, 1', 'TIDE_NODAL_REF_DATE = 2010, 6, 1']
+    ! The nodal terms are found at the reference date if there is no date for them, and without the equilibrium
+    ! phase the phases of the input are taken to be relative to the reference time.
+    if (pass == 3) extra = [ character(len=60) :: 'TIDES = False', 'TIDE_USE_EQ_PHASE = False', &
+                            'TIDE_ADD_NODAL = True', 'TIDE_REF_DATE = 2000, 1, 1', 'TIDE_NODAL_REF_DATE = 0, 0, 0']
+    if (pass == 4) extra = [ character(len=60) :: 'TIDES = False', 'TIDE_USE_EQ_PHASE = True', &
+                            'TIDE_ADD_NODAL = True', 'TIDE_REF_DATE = 2000, 1, 1', 'TIDE_NODAL_REF_DATE = 0, 0, 0']
     call setup_obc_state(fx, st, "obc_tides"//char(ichar('0')+pass), [character(len=220) :: lines, extra])
     OBC => st%cs%OBC
     io = fx%G%isc - 1 ; jo = fx%G%jsc - 1
@@ -1044,12 +1054,14 @@ subroutine test_tides(error)
       else
         Time = set_date(2000, 1, 3, 0, 0, 0) ; t_s = 2.0*day
         t_ref = set_date(2000, 1, 1, 0, 0, 0) ; t_nodal = set_date(2010, 6, 1, 0, 0, 0)
+        if (pass >= 3) t_nodal = t_ref
         call astro_longitudes_init(t_ref, lon_ref) ; call astro_longitudes_init(t_nodal, lon_nodal)
         eq = eq_phase("M2", lon_ref) ; call nodal_fu("M2", lon_nodal%N, fn, un)
+        if (pass == 3) eq = 0.0
         call check_real(error, OBC%tide_eq_phases(1), eq, thr=1.0e-14, more="equilibrium phase of M2")
         call check_real(error, OBC%tide_fn(1), fn, thr=1.0e-14, more="nodal amplitude factor of M2")
         call check_real(error, OBC%tide_un(1), un, thr=1.0e-14, more="nodal phase of M2")
-        call check(error, abs(fn - 1.0) > 1.0e-3, .true., more="the nodal amplitude factor is not one in 2010")
+        call check(error, abs(fn - 1.0) > 1.0e-3, .true., more="the nodal amplitude factor is not one")
       endif
       call read_OBC_dynamics_data(G, GV, US, OBC, st%tv, st%h, Time)
       call update_OBC_dynamics_data(G, GV, US, OBC, st%h, Time)
@@ -1087,6 +1099,41 @@ subroutine test_tides(error)
     call end_obc_state(fx, st)
   enddo
 end subroutine test_tides
+
+!> The negligible thickness of the vertical remapping of the open boundaries depends on the vertical coordinate for the
+!! earlier answers: it is 1e-30 m for a Boussinesq model, 1e-30 kg m-2 (as a height) for a semi-Boussinesq one and the
+!! roundoff thickness of the grid for the later answers.
+subroutine test_remap_neglect(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type), target :: fx
+  type(obc_case) :: cs
+  type(shared_grid_copy) :: gcopy ! A copy of the shared grids
+  real :: dz_expected ! The expected negligible thickness [Z ~> m]
+  integer :: pass
+  character(len=20) :: dates(3)
+
+  dates = [ character(len=20) :: '20181231', '20181231', '20230101' ]
+  do pass=1,3
+    call begin_case(fx, "obc_neglect"//char(ichar('0')+pass), [character(len=100) :: &
+         'OBC_NUMBER_OF_SEGMENTS = 1', 'OBC_SEGMENT_001 = "I=0,J=N:0,ORLANSKI"', &
+         'OBC_SEGMENT_001_DATA = "TEMP=value:10.0,SALT=value:35.0"', 'OBC_TEMP_SALT_NEEDED_BUG = False', &
+         'REMAPPING_ANSWER_DATE = '//trim(dates(pass))], cs)
+    call save_shared_grid(fx, gcopy)
+    associate (GV => fx%GV, US => fx%US, OBC => cs%OBC)
+      GV%Boussinesq = (pass == 1) ; GV%semi_Boussinesq = (pass <= 2)
+      call open_boundary_setup_vert(GV, US, cs%OBC)
+      if (pass == 1) then ; dz_expected = US%m_to_Z * 1.0e-30
+      elseif (pass == 2) then ; dz_expected = GV%kg_m2_to_H*GV%H_to_Z * 1.0e-30
+      else ; dz_expected = GV%dZ_subroundoff ; endif
+      call check_real(error, OBC%remap_z_CS%h_neglect, dz_expected, rel=.true., thr=1.0e-14, &
+                      more="the negligible thickness of the remapping in height units")
+      call check_real(error, OBC%remap_h_CS%h_neglect, GV%H_subroundoff, rel=.true., thr=1.0e-14, &
+                      more="the negligible thickness of the remapping of the layers")
+    end associate
+    call restore_shared_grid(fx, gcopy)
+    call end_case(fx, cs)
+  enddo
+end subroutine test_remap_neglect
 
 !> The value of the data of the test file, which increases by 0.01 for each point along the segment (entry m), by 0.1
 !! for each level in the source column and by 0.5 between the two records, which are at times 0 and 10 days.
