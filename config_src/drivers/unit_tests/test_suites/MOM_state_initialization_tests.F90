@@ -100,6 +100,8 @@ subroutine collect_tests(tests)
     new_unittest("the surface pressure of ice trims the top of the column", test_trim_for_ice), &
     new_unittest("trimming with ALE edge values and remapping", test_trim_for_ice_ale), &
     new_unittest("the mass of an ice shelf displaces the top of the column", test_shelf_displacement), &
+    new_unittest("the shelf displacement is found by iteration across two layers", test_shelf_iterate), &
+    new_unittest("trimming for the surface pressure in non-Boussinesq mass units", test_trim_nonbous), &
     new_unittest("a circular velocity has no divergence", test_circular_velocity), &
     new_unittest("a layered sponge from a file", test_sponge_layered), &
     new_unittest("an ALE sponge from a file with velocity sponges", test_sponge_ale), &
@@ -1048,10 +1050,28 @@ subroutine test_depress_surface(error)
   do j=fx%G%jsd,fx%G%jed ; do i=fx%G%isd,fx%G%ied
     if (modulo(i - fx%G%isc, 4) == 0) a(i,j,1,1) = 10.0
     if (modulo(i - fx%G%isc, 4) == 1) a(i,j,1,1) = -150.0
+    ! A surface that is more than ten times the depth above the bottom, and one that is below the first layer
+    if ((i - fx%G%isc == 2) .and. (j - fx%G%jsc == 1)) a(i,j,1,1) = 5.0e4
+    if ((i - fx%G%isc == 2) .and. (j - fx%G%jsc == 2)) a(i,j,1,1) = -250.0
   enddo ; enddo
   call write_grid_file(fx, "state_ssh.nc", [character(len=8) :: "SSH"], 'h', '1', a)
   call run_init(fx, st, ALE_CSp)
   do k=1,fx%GV%ke ; do j=fx%G%jsc,fx%G%jec ; do i=fx%G%isc,fx%G%iec
+    if ((i - fx%G%isc == 2) .and. (j - fx%G%jsc == 1)) then
+      call check_real(error, st%h(i,j,k) * fx%GV%H_to_m, 2000.0, thr=1.0e-9, rel=.true., &
+                      more="the dilation of a column is limited to ten times its thickness")
+      cycle
+    endif
+    if ((i - fx%G%isc == 2) .and. (j - fx%G%jsc == 2)) then
+      if (k == 1) then
+        call check_real(error, st%h(i,j,k) * fx%GV%H_to_m, 0.0, thr=1.0e-6, &
+                        more="a layer that is above a lowered surface is vanished")
+      else
+        call check_real(error, st%h(i,j,k) * fx%GV%H_to_m, merge(150.0, 200.0, k == 2), thr=1.0e-9, rel=.true., &
+                        more="the layer that holds a lowered surface loses its top")
+      endif
+      cycle
+    endif
     select case (i - fx%G%isc)
       case (0) ; call check_real(error, st%h(i,j,k) * fx%GV%H_to_m, 202.0, thr=1.0e-9, rel=.true., &
                                  more="a column below a raised surface is dilated")
@@ -1087,6 +1107,98 @@ subroutine test_trim_for_ice(error)
   call end_init(st)
   call test_fixture_end(fx)
 end subroutine test_trim_for_ice
+
+!> If the mass of an ice shelf is that of 200 m of the top layer and 50 m of the second layer, the first guess of the
+!! displacement, which uses the density of the top layer alone, is 4 kg m-2 off, and the iteration that moves the
+!! top of the water by the residual finds the base of the shelf within the tolerance of 1 mm of the mass.  The top
+!! layer then vanishes and the second layer is 150 m thick, to within the iterative error.
+subroutine test_shelf_iterate(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type) :: fx ! The test fixture
+  type(init_state) :: st ! The state
+  type(ALE_CS), pointer :: ALE_CSp => NULL() ! No ALE
+  real, allocatable :: frac(:,:), mass(:,:) ! The shelf fraction [nondim] and mass [R Z ~> kg m-2]
+  real :: rho1, rho2 ! The densities of the top two layers [kg m-3]
+  integer :: i, j, k
+
+  call start_test(fx, "state_shelf_iter", [character(len=100) :: 'THICKNESS_CONFIG = "uniform"', &
+      'TS_CONFIG = "linear"', 'T_TOP = 20.0', 'T_RANGE = 10.0', 'S_TOP = 35.0', 'S_RANGE = 2.0', &
+      'VELOCITY_CONFIG = "zero"'])
+  rho1 = 1000.0 - 0.2*19.0 + 0.8*34.8
+  rho2 = 1000.0 - 0.2*17.0 + 0.8*34.4
+  allocate(frac(fx%G%isd:fx%G%ied, fx%G%jsd:fx%G%jed), source=0.0)
+  allocate(mass(fx%G%isd:fx%G%ied, fx%G%jsd:fx%G%jed), source=0.0)
+  do j=fx%G%jsd,fx%G%jed ; do i=fx%G%isd,fx%G%ied
+    if (modulo(i - fx%G%isc, 4) == 0) then
+      frac(i,j) = 1.0
+      mass(i,j) = (200.0*rho1 + 50.0*rho2) * (fx%US%kg_m3_to_R * fx%US%m_to_Z)
+    endif
+  enddo ; enddo
+  call run_init(fx, st, ALE_CSp, frac_shelf_h=frac, mass_shelf=mass)
+  do k=1,fx%GV%ke ; do j=fx%G%jsc,fx%G%jec ; do i=fx%G%isc,fx%G%iec
+    if (i == fx%G%isc) then
+      if (k == 1) then
+        call check_real(error, st%h(i,j,k) * fx%GV%H_to_m, 0.0, thr=1.0e-6, &
+                        more="the top layer below a thick ice shelf vanishes")
+      else
+        call check_real(error, st%h(i,j,k) * fx%GV%H_to_m, merge(150.0, 200.0, k == 2), thr=1.0e-4, rel=.true., &
+                        more="the second layer below an ice shelf is displaced to match its mass")
+      endif
+    else
+      call check_real(error, st%h(i,j,k) * fx%GV%H_to_m, 200.0, thr=1.0e-9, rel=.true., &
+                      more="the columns away from the ice shelf are unchanged")
+    endif
+  enddo ; enddo ; enddo
+  call end_init(st)
+  call test_fixture_end(fx)
+end subroutine test_shelf_iterate
+
+!> In mass units, the surface pressure of ice removes the mass that it divides by gravity from the top of the column,
+!! layer by layer: the top layer is thinned to its minimum thickness and the rest of the mass is taken from the second
+!! layer.  The columns without ice are unchanged.
+subroutine test_trim_nonbous(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type) :: fx ! The test fixture
+  type(init_state) :: st ! The state
+  type(ALE_CS), pointer :: ALE_CSp => NULL() ! No ALE
+  real :: mass_kg ! The mass per unit area of the ice [kg m-2]
+  real :: dh2 ! The thickness that is removed from the second layer [m]
+  real :: h0(5) ! The thicknesses of a column without ice [m]
+  logical :: bous ! The saved Boussinesq flag
+  logical :: semi ! The saved semi-Boussinesq flag
+  integer :: i, j, k
+
+  call start_test(fx, "state_trim_nb", [character(len=100) :: 'THICKNESS_CONFIG = "uniform"', &
+      'TS_CONFIG = "linear"', 'T_TOP = 20.0', 'T_RANGE = 10.0', 'S_TOP = 35.0', 'S_RANGE = 2.0', &
+      'VELOCITY_CONFIG = "zero"', 'TRIM_IC_FOR_P_SURF = True', 'SURFACE_PRESSURE_FILE = "state_p.nc"', &
+      'SURFACE_PRESSURE_VAR = "p"'])
+  call write_pressure_file(fx, "state_p.nc")
+  bous = fx%GV%Boussinesq ; semi = fx%GV%semi_Boussinesq
+  fx%GV%Boussinesq = .false. ; fx%GV%semi_Boussinesq = .false.
+  call run_init(fx, st, ALE_CSp)
+  fx%GV%Boussinesq = bous ; fx%GV%semi_Boussinesq = semi
+  mass_kg = 200.0*(1000.0 - 0.2*19.0 + 0.8*34.8) + 50.0*(1000.0 - 0.2*17.0 + 0.8*34.4)
+  do j=fx%G%jsc,fx%G%jec
+    ! The thicknesses of the column without ice next to the one with it, which are not 200 m in units of mass
+    do k=1,fx%GV%ke ; h0(k) = st%h(fx%G%isc+1,j,k) * fx%GV%H_to_m ; enddo
+    ! The mass in thickness units, less the thickness that the first layer loses before it reaches its minimum of 1 mm
+    dh2 = (mass_kg * fx%GV%RZ_to_H * fx%GV%H_to_m) - (h0(1) - 0.001)
+    do k=1,fx%GV%ke
+      call check_real(error, st%h(fx%G%isc+2,j,k) * fx%GV%H_to_m, h0(k), thr=1.0e-9, rel=.true., &
+                      more="the columns without ice are the same in mass units")
+      select case (k)
+        case (1) ; call check_real(error, st%h(fx%G%isc,j,k) * fx%GV%H_to_m, 0.001, thr=1.0e-9, rel=.true., &
+                                   more="the top layer is thinned to its minimum below the ice, in mass units")
+        case (2) ; call check_real(error, st%h(fx%G%isc,j,k) * fx%GV%H_to_m, h0(2) - dh2, thr=1.0e-9, rel=.true., &
+                                   more="the rest of the mass of the ice is taken from the second layer")
+        case default ; call check_real(error, st%h(fx%G%isc,j,k) * fx%GV%H_to_m, h0(k), thr=1.0e-9, rel=.true., &
+                                       more="the layers below the ice are unchanged in mass units")
+      end select
+    enddo
+  enddo
+  call end_init(st)
+  call test_fixture_end(fx)
+end subroutine test_trim_nonbous
 
 !> Write the surface pressure of ice to a file.  The column at the western edge of the domain has the load
 !! that is g (200 rho1 + 50 rho2) [Pa] and the other columns have none.
