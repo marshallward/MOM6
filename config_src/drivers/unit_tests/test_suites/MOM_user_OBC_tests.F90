@@ -1001,7 +1001,7 @@ subroutine test_DOME_two_segments(error)
   OBC => cs%OBC
   io = fx%G%isc - 1 ; jo = fx%G%jsc - 1
   call tracer_registry_init(fx%PF, Reg)
-  OBC%segment(1)%normal_trans(:,:,:) = unset * fx%GV%m_to_H * fx%US%L_to_m**2 * fx%US%s_to_T
+  OBC%segment(1)%normal_trans(:,:,:) = unset * fx%GV%m_to_H * fx%US%m_to_L**2 * fx%US%T_to_s
   OBC%segment(1)%normal_vel(:,:,:) = unset * fx%US%m_s_to_L_T
   call DOME_set_OBC_data(OBC, tv, fx%G, fx%GV, fx%US, fx%PF, Reg)
   call check_real(error, OBC%segment(1)%normal_vel(3+io,5+jo,2)*fx%US%L_T_to_m_s, unset, thr=1.0e-12, &
