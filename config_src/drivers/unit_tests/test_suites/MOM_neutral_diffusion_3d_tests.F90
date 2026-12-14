@@ -72,6 +72,7 @@ subroutine collect_tests(testsuite)
       new_unittest("conservation of tracer content", test_conservation), &
       new_unittest("surface pressure with a linear equation of state", test_surface_pressure), &
       new_unittest("vertical structure of the diffusivity", test_vert_struct), &
+      new_unittest("forms of the density difference", test_delta_rho_form), &
       new_unittest("tapering in the boundary layer", test_tapering_step), &
       new_unittest("underflow of the tracer concentration", test_underflow), &
       new_unittest("neutral diffusion end", test_end) &
@@ -645,6 +646,33 @@ subroutine test_vert_struct(error)
     call case_end(nc)
   enddo
 end subroutine test_vert_struct
+
+!> The density difference between neighboring points that finds the neutral surfaces can be taken at the mean
+!! pressure, at the reference pressure ("full"), or with the derivatives at the local pressure.  The linear
+!! equation of state does not depend on pressure, so every form gives the same neutral surfaces, and the anomaly
+!! diffuses along isotherms that descend by one layer for each column in x, as with the default.
+subroutine test_delta_rho_form(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(ndiff_case_type), target :: nc ! The test case
+  real, allocatable :: expected(:,:,:) ! The expected tracer [conc]
+  logical :: ok ! The value returned by neutral_diffusion_init
+  integer :: ic, n ! The configuration, and the form
+  character(len=14) :: form(2) ! The forms of the density difference
+  character(len=:), allocatable :: what ! The configuration description
+
+  form = [character(len=14) :: "full", "local_pressure"]
+  do n = 1, 2 ; do ic = 1, n_cfg
+    what = config_name(ic)//", "//trim(form(n))
+    call case_init(nc, "ndiff_drho", ic, [character(len=60) :: 'DELTA_RHO_FORM = "'//trim(form(n))//'"'], ok)
+    call set_state(nc, 1, 2)
+    nc%tr(nc%fx%G%isc+1, nc%fx%G%jsc+1, 3) = 1.0
+    expected = nc%tr + bump_change(nc, 3, [4, 2, 3, 3])
+    call case_step(nc)
+    call check_real_array(error, domain_values(nc, nc%tr), domain_values(nc, expected), thr=tilt_tol(nc), &
+                          more="tracer after diffusing along surfaces tilted in x, "//what)
+    call case_end(nc)
+  enddo ; enddo
+end subroutine test_delta_rho_form
 
 !> With tapering, the diffusivity is zero in the layers above the boundary layer depth and ramps up to
 !! its full value below it, so an anomaly in the top layer is not diffused, and one below the boundary
