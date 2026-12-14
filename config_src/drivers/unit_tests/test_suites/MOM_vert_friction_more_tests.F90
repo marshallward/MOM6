@@ -74,8 +74,10 @@ subroutine test_stokes(error)
   F0 = 0.0
   call ref_solve(hm, am, rm, dt_s, F0, uo + usx, un) ; un = un - usx
   call ref_solve(hm, am, rm, dt_s, F0, vo + usy, vn) ; vn = vn - usy
-  call check_real(error, dev_u(fx, st, un), 0.0, thr=1.0e-11, more="u is the solution for the Lagrangian current minus Stokes")
-  call check_real(error, dev_v(fx, st, vn), 0.0, thr=1.0e-11, more="v is the solution for the Lagrangian current minus Stokes")
+  call check_real(error, dev_u(fx, st, un), 0.0, thr=1.0e-11, &
+                  more="u is the solution for the Lagrangian current minus Stokes")
+  call check_real(error, dev_v(fx, st, vn), 0.0, thr=1.0e-11, &
+                  more="v is the solution for the Lagrangian current minus Stokes")
   ! The solution without the Stokes drift is a different one, so the two are distinguishable.
   call ref_solve(hm, am, rm, dt_s, F0, uo, un)
   call check(error, dev_u(fx, st, un) > 1.0e-4, .true., more="the Stokes drift changes the result of the solve")
@@ -144,7 +146,8 @@ subroutine test_old_answers(error)
   call vf_coef(fx, st, dt_s)
   a_bot_new = st%CS%a_u(fx%G%isc,fx%G%jsc,6) * (fx%US%s_to_T / fx%GV%m_to_H)
   call check_real(error, a_bot_new, kv / h_half, rel=.true., thr=1.0e-9, more="unlimited bottom coupling")
-  call check(error, a_bot_new > 1.5 * a_bot_old, fx%GV%Boussinesq, more="the limit lowers the coupling of the old answers")
+  call check(error, a_bot_new > 1.5 * a_bot_old, fx%GV%Boussinesq, &
+             more="the limit lowers the coupling of the old answers")
   call vf_finish(fx, st)
 end subroutine test_old_answers
 
@@ -372,7 +375,7 @@ subroutine check_obc_ustar(error, name, spv, label)
                                 'FIXED_DEPTH_LOTW_ML = True' ])
   call vf_fill(fx, st, [(dzm, K=1,5)])
   do j=fx%G%jsd,fx%G%jed ; do i=fx%G%isd,fx%G%ied
-    st%forces%ustar(i,j) = 0.01 * (1.0 + 0.2*real(i - fx%G%isc) + 0.1*real(j - fx%G%jsc)) * (fx%US%m_to_Z * fx%US%T_to_s)
+    st%forces%ustar(i,j) = ustar_ref(i, j) * (fx%US%m_to_Z * fx%US%T_to_s)
   enddo ; enddo
   use_spv = spv .and. (.not.fx%GV%Boussinesq)
   if (use_spv) then

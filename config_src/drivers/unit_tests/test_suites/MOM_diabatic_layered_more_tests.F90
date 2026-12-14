@@ -101,8 +101,8 @@ function lay_params(extra) result(lines)
 end function lay_params
 
 !> Test that the diagnosed diapycnal velocity gives the change in the thicknesses of the layers, which are changed by
-!! the entrainments as  h' - h = dt (w_k - w_(k+1))  with w the upward diapycnal velocity at the interfaces, and that the
-!! diagnosed diapycnal accelerations give the change in the velocities
+!! the entrainments as  h' - h = dt (w_k - w_(k+1))  with w the upward diapycnal velocity at the interfaces, and
+!! that the diagnosed diapycnal accelerations give the change in the velocities
 subroutine test_diags(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
   type(test_fixture_type), target :: fx ! The model setup
