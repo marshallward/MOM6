@@ -25,7 +25,7 @@ use testdrive, only : error_type, new_unittest, unittest_type
 
 implicit none ; private
 
-public :: collect_tests
+public :: collect_tests, collect_tests_vstruct
 
 contains
 
@@ -36,10 +36,33 @@ subroutine collect_tests(tests)
   tests = [ new_unittest("neutral diffusion diagnostics", test_diags) ]
 end subroutine collect_tests
 
+!> Collect the test of the diagnostics with a diffusivity that has a vertical structure
+subroutine collect_tests_vstruct(tests)
+  type(unittest_type), allocatable, intent(out) :: tests(:) !< Named tests
+
+  tests = [ new_unittest("neutral diffusion diagnostics with vertical structure", test_diags_vstruct) ]
+end subroutine collect_tests_vstruct
+
 !> The tracer diagnostics of neutral diffusion are registered with positive ids, and posting them does not
 !! change the diffused tracer.
 subroutine test_diags(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
+
+  call run_diags(error, .false.)
+end subroutine test_diags
+
+!> The same test with the vertical structure of the diffusivity, which has its own way of summing the transports for
+!! the two-dimensional diagnostics.
+subroutine test_diags_vstruct(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+
+  call run_diags(error, .true.)
+end subroutine test_diags_vstruct
+
+!> Run the test of the diagnostics, with a uniform diffusivity or one with a vertical structure
+subroutine run_diags(error, vstruct)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  logical, intent(in) :: vstruct !< If true, the diffusivity has a vertical structure
   type(ndiff_case_type), target :: nc ! The test case
   real, allocatable :: tr0(:,:,:), tr_on(:,:,:) ! The initial tracer and the tracer after a step with diagnostics [conc]
   real, allocatable :: expected(:,:,:) ! The expected tracer [conc]
@@ -47,7 +70,9 @@ subroutine test_diags(error)
   integer :: kb ! The layer of the anomaly
 
   kb = 2
-  call case_init(nc, "ndiff_diags", 1, ok=ok)
+  call case_init(nc, "ndiff_diags", 1, [character(len=60) :: merge('KHTR_USE_EBT_STRUCT = True ', &
+                 'KHTR_USE_EBT_STRUCT = False', vstruct)], ok)
+  call check(error, allocated(nc%CS%Coef_h), vstruct, more="the diffusivity has the vertical structure that is asked")
   call check(error, ok, .true., more="neutral diffusion is used")
   nc%Reg%Tr(1)%registry_diags = .true.
   call register_tracer_diagnostics(nc%Reg, nc%h, nc%fx%Time, nc%fx%diag, nc%fx%G, nc%fx%GV, nc%fx%US, &
@@ -76,6 +101,6 @@ subroutine test_diags(error)
   call check_real_array(error, domain_values(nc, nc%tr), domain_values(nc, tr_on), thr=0.0, &
                         more="tracer is unchanged by the diagnostics")
   call case_end(nc)
-end subroutine test_diags
+end subroutine run_diags
 
 end module MOM_neutral_diffusion_diags_tests
