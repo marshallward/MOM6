@@ -496,6 +496,37 @@ subroutine test_surface_pressure(error)
   call test_fixture_end(fx)
 end subroutine test_surface_pressure
 
+!> Set up four open boundary faces: an open eastern face at (isc+1, jsc+1), a western face of a closed segment at
+!! (isc+2, jsc), an open northern face at (isc+1, jsc), and an open southern face at (isc+2, jsc+1)
+subroutine make_test_obc(fx, OBC)
+  type(test_fixture_type), intent(in) :: fx !< The model setup
+  type(ocean_OBC_type), pointer :: OBC !< The open boundary conditions to set up
+  integer :: isc, jsc
+
+  isc = fx%G%isc ; jsc = fx%G%jsc
+  allocate(OBC)
+  OBC%open_u_BCs_exist_globally = .true. ; OBC%open_v_BCs_exist_globally = .true.
+  allocate(OBC%segment(4)) ; OBC%segment(:)%open = .true. ; OBC%segment(2)%open = .false.
+  allocate(OBC%segnum_u(fx%G%IsdB:fx%G%IedB, fx%G%jsd:fx%G%jed), source=0)
+  allocate(OBC%segnum_v(fx%G%isd:fx%G%ied, fx%G%JsdB:fx%G%JedB), source=0)
+  OBC%segnum_u(isc+1,jsc+1) = 1 ; OBC%segnum_u(isc+2,jsc) = -2
+  OBC%segnum_v(isc+1,jsc) = 3 ; OBC%segnum_v(isc+2,jsc+1) = -4
+  OBC%u_E_OBCs_on_PE = .true. ; OBC%u_W_OBCs_on_PE = .true. ; OBC%v_N_OBCs_on_PE = .true.
+  OBC%v_S_OBCs_on_PE = .true.
+  OBC%Is_u_E_obc = isc+1 ; OBC%Ie_u_E_obc = isc+1 ; OBC%js_u_E_obc = jsc+1 ; OBC%je_u_E_obc = jsc+1
+  OBC%Is_u_W_obc = isc+2 ; OBC%Ie_u_W_obc = isc+2 ; OBC%js_u_W_obc = jsc ; OBC%je_u_W_obc = jsc
+  OBC%is_v_N_obc = isc+1 ; OBC%ie_v_N_obc = isc+1 ; OBC%Js_v_N_obc = jsc ; OBC%Je_v_N_obc = jsc
+  OBC%is_v_S_obc = isc+2 ; OBC%ie_v_S_obc = isc+2 ; OBC%Js_v_S_obc = jsc+1 ; OBC%Je_v_S_obc = jsc+1
+
+end subroutine make_test_obc
+
+!> Release the open boundary conditions that make_test_obc set up
+subroutine free_test_obc(OBC)
+  type(ocean_OBC_type), pointer :: OBC !< The open boundary conditions to release
+
+  deallocate(OBC%segnum_u, OBC%segnum_v, OBC%segment) ; deallocate(OBC)
+end subroutine free_test_obc
+
 !> At an open boundary face the slope is zero, if the segment is open, and, if the interior stratification is to be
 !! used, the vertical density gradient is that of the one layer column inside the domain instead of the mean of the
 !! two sides.  With a density that changes by dstep per cell in the zonal direction below the second layer, the
@@ -517,22 +548,7 @@ subroutine test_obc(error)
   isc = fx%G%isc ; jsc = fx%G%jsc
   gr = g_over_rho0(fx)
   to_N2 = (fx%US%L_to_m * fx%US%m_to_Z * fx%US%s_to_T)**2
-  allocate(OBC)
-  OBC%open_u_BCs_exist_globally = .true. ; OBC%open_v_BCs_exist_globally = .true.
-  allocate(OBC%segment(4)) ; OBC%segment(:)%open = .true. ; OBC%segment(2)%open = .false.
-  allocate(OBC%segnum_u(fx%G%IsdB:fx%G%IedB, fx%G%jsd:fx%G%jed), source=0)
-  allocate(OBC%segnum_v(fx%G%isd:fx%G%ied, fx%G%JsdB:fx%G%JedB), source=0)
-  ! An open eastern face at (isc+1, jsc+1), a western face of a closed segment at (isc+2, jsc), an open northern face
-  ! at (isc+1, jsc), and an open southern face at (isc+2, jsc+1)
-  OBC%segnum_u(isc+1,jsc+1) = 1 ; OBC%segnum_u(isc+2,jsc) = -2
-  OBC%segnum_v(isc+1,jsc) = 3 ; OBC%segnum_v(isc+2,jsc+1) = -4
-  OBC%u_E_OBCs_on_PE = .true. ; OBC%u_W_OBCs_on_PE = .true. ; OBC%v_N_OBCs_on_PE = .true.
-  OBC%v_S_OBCs_on_PE = .true.
-  OBC%Is_u_E_obc = isc+1 ; OBC%Ie_u_E_obc = isc+1 ; OBC%js_u_E_obc = jsc+1 ; OBC%je_u_E_obc = jsc+1
-  OBC%Is_u_W_obc = isc+2 ; OBC%Ie_u_W_obc = isc+2 ; OBC%js_u_W_obc = jsc ; OBC%je_u_W_obc = jsc
-  OBC%is_v_N_obc = isc+1 ; OBC%ie_v_N_obc = isc+1 ; OBC%Js_v_N_obc = jsc ; OBC%Je_v_N_obc = jsc
-  OBC%is_v_S_obc = isc+2 ; OBC%ie_v_S_obc = isc+2 ; OBC%Js_v_S_obc = jsc+1 ; OBC%Je_v_S_obc = jsc+1
-
+  call make_test_obc(fx, OBC)
   call run_slopes(fx, st, o)
   call run_slopes(fx, st, o_obc, OBC=OBC)
   call run_slopes(fx, st, o_n2, OBC=OBC, OBC_N2=.true.)
@@ -556,7 +572,7 @@ subroutine test_obc(error)
                   rel=.true., more="the stratification at a northern face")
   call check_real(error, o_n2%N2_v(isc+2,jsc+1,3) * to_N2, gr * (drho_k(2) + 2.0*dstep) / dz_m, thr=1.0e-12, &
                   rel=.true., more="the stratification at a southern face")
-  deallocate(OBC%segnum_u, OBC%segnum_v, OBC%segment) ; deallocate(OBC)
+  call free_test_obc(OBC)
   call test_fixture_end(fx)
 end subroutine test_obc
 
@@ -571,7 +587,10 @@ subroutine test_non_boussinesq(error)
   real :: gradx(2:5), grady(2:5) ! The density gradients along the layers [kg m-4]
   real :: dx_m, spv, rho_a, rho_b, drdz ! A grid spacing [m], a specific volume [m3 kg-1] and densities [kg m-3]
   type(shared_grid_copy) :: gcopy ! The copy of the shared grids that is restored at the end
-  integer :: i, j, k, K1
+  type(ocean_OBC_type), pointer :: OBC => NULL() ! The open boundary conditions
+  real, parameter :: dstep = 0.4 ! The change in the density of the lower layers per grid cell [kg m-3]
+  real :: to_N2 ! A conversion to MKS units [nondim]
+  integer :: i, j, k, K1, isc, jsc
 
   call test_fixture_init(fx, "iso_non_boussinesq", eos_lines)
   dx_m = fx%G%dxCu(fx%G%isc,fx%G%jsc) * fx%US%L_to_m
@@ -614,6 +633,36 @@ subroutine test_non_boussinesq(error)
     call check_real(error, o%slope_x(fx%G%isc,fx%G%jsc,K1) * fx%US%Z_to_m * fx%US%m_to_L, &
                     gradx(K1) / sqrt(gradx(K1)**2 + drdz**2), thr=1.0e-12, more="the slope does not depend on it")
   enddo
+  ! At open boundary faces with the interior stratification the specific volume is that of the column inside the domain,
+  ! averaged between the layers above and below the interface.  Here the specific volume of each column differs.
+  call set_state(fx, st, 0.0, 0.0, 0.0, 0.0, dstep=dstep)
+  do k=1,fx%GV%ke ; do i=fx%G%isd,fx%G%ied
+    st%tv%SpV_avg(i,:,k) = fx%US%R_to_kg_m3 * (1.0 + 0.01*(i-fx%G%isc) + 0.003*k) / 1030.0
+  enddo ; enddo
+  call make_test_obc(fx, OBC)
+  call run_slopes(fx, st, o, OBC=OBC, OBC_N2=.true.)
+  isc = fx%G%isc ; jsc = fx%G%jsc
+  to_N2 = (fx%US%L_to_m * fx%US%m_to_Z * fx%US%s_to_T)**2
+  do K1=2,fx%GV%ke
+    ! Only the second interface has a horizontal change, of dstep per cell, in the density step
+    drdz = (drho_k(K1-1) + merge(dstep*1.0, 0.0, K1 == 3)) / dz_m
+    spv = 0.5 * (2.0 + 0.02*1.0 + 0.003*(K1 + K1-1)) / 1030.0
+    call check_real(error, o%N2_u(isc+1,jsc+1,K1) * to_N2, g_mks(fx) * spv * drdz, thr=1.0e-12, rel=.true., &
+                    more="N2 at an eastern face uses the specific volume of the column to its west")
+    drdz = (drho_k(K1-1) + merge(dstep*3.0, 0.0, K1 == 3)) / dz_m
+    spv = 0.5 * (2.0 + 0.06*1.0 + 0.003*(K1 + K1-1)) / 1030.0
+    call check_real(error, o%N2_u(isc+2,jsc,K1) * to_N2, g_mks(fx) * spv * drdz, thr=1.0e-12, rel=.true., &
+                    more="N2 at a western face uses the specific volume of the column to its east")
+    drdz = (drho_k(K1-1) + merge(dstep*1.0, 0.0, K1 == 3)) / dz_m
+    spv = 0.5 * (2.0 + 0.02*1.0 + 0.003*(K1 + K1-1)) / 1030.0
+    call check_real(error, o%N2_v(isc+1,jsc,K1) * to_N2, g_mks(fx) * spv * drdz, thr=1.0e-12, rel=.true., &
+                    more="N2 at a northern face uses the specific volume of the column to its south")
+    drdz = (drho_k(K1-1) + merge(dstep*2.0, 0.0, K1 == 3)) / dz_m
+    spv = 0.5 * (2.0 + 0.04*1.0 + 0.003*(K1 + K1-1)) / 1030.0
+    call check_real(error, o%N2_v(isc+2,jsc+1,K1) * to_N2, g_mks(fx) * spv * drdz, thr=1.0e-12, rel=.true., &
+                    more="N2 at a southern face uses the specific volume of the column to its north")
+  enddo
+  call free_test_obc(OBC)
   call restore_shared_grid(fx, gcopy)
   deallocate(st%tv%SpV_avg)
   call test_fixture_end(fx)
