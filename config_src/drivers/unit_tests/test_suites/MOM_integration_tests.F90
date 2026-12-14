@@ -37,6 +37,7 @@ use MOM_unit_scaling, only : unit_scale_type
 use MOM_variables, only : surface
 use MOM_wave_interface, only : wave_parameters_CS, MOM_wave_interface_init
 use MOM_diag_mediator, only : diag_ctrl, diag_mediator_end
+use MOM_EOS, only : calculate_density
 use MOM_verticalGrid, only : verticalGrid_type
 use testdrive, only : error_type, new_unittest, unittest_type
 use MOM_testdrive_utils, only : check, check_real, fail, set_failure_hook, to_string
@@ -49,6 +50,7 @@ public :: collect_adiabatic_tests, collect_layered_tests, collect_ale_tests, col
 public :: collect_unsplit_RK2_tests, collect_sigma_tests, collect_diabfirst_tests, collect_rotated_tests
 public :: collect_ale_rescaled_tests, collect_nonbous_tests, collect_obc_tests, collect_waves_tests
 public :: collect_restart_tests, integration_end
+public :: collect_ale_opts_tests, collect_nonbous_opts_tests, collect_rotated_obc_tests
 
 !> The description of a run of the model
 type :: run_spec
@@ -77,6 +79,10 @@ type :: run_spec
   real :: taux = 0.0            !< The zonal wind stress in the forced phase [Pa]
   real :: heat = 0.0            !< The longwave heat flux into the ocean in the forced phase [W m-2]
   real :: geo_heat = 0.0        !< The geothermal heat flux, GEOTHERMAL_SCALE, if it is used [W m-2]
+  real :: p_atm = 0.0           !< A uniform atmospheric pressure on the ocean surface, which is applied for the
+                                !! whole run and must raise the sea level by p_atm / (rho g) [Pa]
+  logical :: p_atm_eos = .false. !< If true, the density in the sea level correction is from the equation of
+                                !! state, as with CALC_RHO_FOR_SEA_LEVEL
 end type run_spec
 
 !> The quantities that a run of the model returns for the tests to check
@@ -98,7 +104,8 @@ type :: run_result
   real :: sfc_T_err = 0.0       !< The largest difference between sfc_state%SST and the top-layer
                                 !! temperature [degC]
   real :: sfc_S_err = 0.0       !< The largest difference between sfc_state%SSS and the top-layer salinity [ppt]
-  real :: sea_lev_max = 0.0     !< The largest magnitude of the sea level at the end [m]
+  real :: sea_lev_max = 0.0     !< The largest magnitude of the sea level at the end, relative to the rise that an
+                                !! atmospheric pressure causes [m]
   real :: time_err = 0.0        !< The difference of the model time from its expected value after a
                                 !! single-call step [s]
   real :: time_elapsed = 0.0    !< The model time at the end relative to the start, from the driver loop [s]
@@ -224,6 +231,28 @@ subroutine collect_waves_tests(tests)
 
   tests = [ new_unittest("ALE model with a prescribed Stokes drift", test_waves) ]
 end subroutine collect_waves_tests
+
+!> Collect the test of an ALE model with many optional settings
+subroutine collect_ale_opts_tests(tests)
+  type(unittest_type), allocatable, intent(out) :: tests(:) !< Named tests
+
+  tests = [ new_unittest("ALE model with an atmospheric pressure and many optional settings", test_ale_opts) ]
+end subroutine collect_ale_opts_tests
+
+!> Collect the test of a non-Boussinesq model with thermodynamics that span the coupling interval
+subroutine collect_nonbous_opts_tests(tests)
+  type(unittest_type), allocatable, intent(out) :: tests(:) !< Named tests
+
+  tests = [ new_unittest("non-Boussinesq model with long thermodynamic steps", test_nonbous_opts) ]
+end subroutine collect_nonbous_opts_tests
+
+!> Collect the test of a rotated layered model with open boundaries and tracers
+subroutine collect_rotated_obc_tests(tests)
+  type(unittest_type), allocatable, intent(out) :: tests(:) !< Named tests
+
+  tests = [ new_unittest("rotated layered model with open boundaries for temperature and salinity", &
+                         test_rotated_obc) ]
+end subroutine collect_rotated_obc_tests
 
 !> Collect the test of a restart round trip
 subroutine collect_restart_tests(tests)
@@ -532,6 +561,86 @@ subroutine test_obc(error)
   call check_state(error, res, spec, "open boundaries")
 end subroutine test_obc
 
+!> An ALE model with an atmospheric pressure that raises the sea level, and with the optional settings for
+!! truncation diagnostics, geometry files, remapping of auxiliary variables with the old velocity algorithm,
+!! a separate tracer advection step, MEKE, the properties of a surface layer of fixed depth with the earlier
+!! answers, and the surface pressure in the equation of state.
+subroutine test_ale_opts(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(run_spec) :: spec ! The run to make
+  type(run_result) :: res ! The results of the run
+
+  spec = ale_spec("ale_opts", .false.)
+  spec%params = [character(len=120) :: spec%params, &
+    'DEBUG_TRUNCATIONS = True', 'WRITE_GEOM = 2', 'REMAP_AUXILIARY_VARS = True', 'REMAP_UV_USING_OLD_ALG = True', &
+    'DT_TRACER_ADVECT = 3600.0', 'USE_MEKE = True', 'GLOBAL_INDEXING = True', 'USE_PSURF_IN_EOS = True', &
+    'HMIX_SFC_PROP = 30.0', 'SURFACE_ANSWER_DATE = 20181231', &
+    'CALC_RHO_FOR_SEA_LEVEL = True', 'BOUND_SALINITY = True', 'DEBUG = True']
+  spec%p_atm = 2000.0 ; spec%p_atm_eos = .true.
+  call run_model(spec, res)
+
+  call check_state(error, res, spec, "ALE options")
+end subroutine test_ale_opts
+
+!> A non-Boussinesq model whose thermodynamic step is two coupling intervals long, and whose tracer advection
+!! step is as long, with an atmospheric pressure.
+subroutine test_nonbous_opts(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(run_spec) :: spec ! The run to make
+  type(run_result) :: res ! The results of the run
+
+  spec%name = "nonbous_opts"
+  spec%params = [character(len=120) :: &
+    'SPLIT = True', 'USE_POROUS_BARRIER = False', 'BOUSSINESQ = False', 'NIGLOBAL = 8', 'NJGLOBAL = 6', 'NK = 5', &
+    'NIHALO = 4', 'NJHALO = 4', 'DT = 900.0', 'DT_THERM = 3600.0', 'THERMO_SPANS_COUPLING = True', &
+    'DT_TRACER_ADVECT = 3600.0', 'TRADV_SPANS_COUPLING = True', &
+    'USE_REGRIDDING = True', 'COORD_CONFIG = "ALE"', 'REGRIDDING_COORDINATE_MODE = "Z*"', &
+    'THICKNESS_CONFIG = "uniform"', 'TS_CONFIG = "linear"', 'USE_PSURF_IN_EOS = True', &
+    'T_TOP = 20.0', 'T_RANGE = 10.0', 'S_TOP = 35.0', 'S_RANGE = 1.0', 'MAXIMUM_DEPTH = 1000.0', &
+    'KV = 1.0E-04', 'HBBL = 10.0', 'HMIX_FIXED = 0.5', 'KD = 2.0E-05', 'C_P = 3925.0', 'MAXVEL = 10.0', &
+    'ENERGETICS_SFC_PBL = True', 'HFREEZE = 20.0', 'DEBUG = True']
+  spec%dt = 900.0 ; spec%dt_forcing = 1800.0 ; spec%n_rest = 2 ; spec%n_forced = 4
+  spec%use_temp = .true.
+  spec%taux = 0.1 ; spec%heat = -50.0
+  spec%sea_lev_tol = 1.0e-4
+  call run_model(spec, res)
+
+  call check_state(error, res, spec, "long thermodynamic step")
+end subroutine test_nonbous_opts
+
+!> A layered model whose internal index map is rotated by a quarter turn from the driver's, with open boundaries
+!! on all sides that carry temperature and salinity.  The model stays at rest and conserves its mass, heat and
+!! salt, and the surface state has the driver's index map.
+subroutine test_rotated_obc(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(run_spec) :: spec ! The run to make
+  type(run_result) :: res ! The results of the run
+
+  spec%name = "rotated_obc"
+  spec%params = [character(len=120) :: &
+    'REENTRANT_X = False', 'SPLIT = True', 'USE_POROUS_BARRIER = False', 'ROTATE_INDEX = True', &
+    'INDEX_TURNS = 1', 'NIGLOBAL = 8', 'NJGLOBAL = 6', 'NK = 6', 'NIHALO = 4', 'NJHALO = 4', 'DT = 600.0', &
+    'COORD_CONFIG = "ts_range"', 'TS_RANGE_T_LIGHT = 25.0', 'TS_RANGE_T_DENSE = 3.0', &
+    'TS_RANGE_RESOLN_RATIO = 5.0', 'TS_CONFIG = "linear"', 'THICKNESS_CONFIG = "uniform"', &
+    'T_TOP = 20.0', 'T_RANGE = 10.0', 'S_TOP = 35.0', 'S_RANGE = 1.0', &
+    'MAXIMUM_DEPTH = 300.0', 'C_P = 3925.0', 'KV = 1.0E-04', 'HBBL = 10.0', 'KD = 2.0E-05', 'HFREEZE = 20.0', &
+    'MAXVEL = 10.0', 'ABSORB_ALL_SW = True', 'HMIX_MIN = 2.0', 'USE_LEGACY_DIABATIC_DRIVER = True', &
+    'BULK_RI_ML = 0.05', 'DTBT_RESET_PERIOD = -1.0', &
+    'OBC_NUMBER_OF_SEGMENTS = 4', 'OBC_SEGMENT_001 = "J=6,I=8:0,FLATHER,ORLANSKI"', &
+    'OBC_SEGMENT_002 = "J=0,I=0:8,FLATHER,ORLANSKI"', 'OBC_SEGMENT_003 = "I=8,J=0:6,FLATHER,ORLANSKI"', &
+    'OBC_SEGMENT_004 = "I=0,J=6:0,FLATHER,ORLANSKI"', &
+    'OBC_SEGMENT_001_DATA = "U=value:0.0,V=value:0.0,SSH=value:0.0,TEMP=value:15.0,SALT=value:35.0"', &
+    'OBC_SEGMENT_002_DATA = "U=value:0.0,V=value:0.0,SSH=value:0.0,TEMP=value:15.0,SALT=value:35.0"', &
+    'OBC_SEGMENT_003_DATA = "U=value:0.0,V=value:0.0,SSH=value:0.0,TEMP=value:15.0,SALT=value:35.0"', &
+    'OBC_SEGMENT_004_DATA = "U=value:0.0,V=value:0.0,SSH=value:0.0,TEMP=value:15.0,SALT=value:35.0"']
+  spec%dt = 600.0 ; spec%dt_forcing = 1800.0 ; spec%n_rest = 2 ; spec%n_forced = 3
+  spec%use_temp = .true. ; spec%check_extrema = .false. ; spec%check_melt = .false. ; spec%rotated = .true.
+  spec%taux = 0.0
+  call run_model(spec, res)
+
+  call check_state(error, res, spec, "rotated open boundaries")
+end subroutine test_rotated_obc
+
 !> An ALE model with a prescribed Stokes drift profile and the time derivative of the Stokes drift.
 subroutine test_waves(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
@@ -824,6 +933,8 @@ subroutine run_model(spec, res)
   integer :: n_max, nts, n_last_thermo ! Counts for stepping the dynamics and thermodynamics
   integer :: n, m, i, j, k, nstep0 ! Loop indices
   logical :: use_temp ! True if temperature is a state variable
+  real :: p_rise, rho_conv ! The rise of the sea level due to the atmospheric pressure [Z ~> m] and the density
+                         ! that converts the pressure to a sea level [R ~> kg m-3]
   real :: u_sum, v_max, tmp ! The sum of the zonal and the largest meridional surface velocity, and a temporary
   integer :: n_u ! The number of zonal velocity points in the sum
   integer :: unit ! A file unit
@@ -852,12 +963,13 @@ subroutine run_model(spec, res)
   ! Allocate the forcing in the way that set_forcing does for zero buoyancy and wind forcing
   call allocate_mech_forcing(G, forces, stress=.true., ustar=GV%Boussinesq, press=.true., tau_mag=.not.GV%Boussinesq)
   call allocate_forcing_type(G, fluxes, ustar=GV%Boussinesq, tau_mag=.not.GV%Boussinesq, fix_accum_bug=.true.)
+  if (spec%p_atm /= 0.0) forces%p_surf_SSH => forces%p_surf
   if (use_temp) call allocate_forcing_type(G, fluxes, water=.true., heat=.true., press=.true.)
 
   ! The surface state has the vertically integrated fields and, with thermodynamics, the melt potential
   call allocate_surface_state(sfc_state, G, use_temperature=use_temp, do_integrals=.true., use_meltpot=use_temp)
   call extract_surface_state(CS, sfc_state)
-  call set_zero_forcing(forces, fluxes, G, GV, US)
+  call set_zero_forcing(forces, fluxes, G, GV, US, spec%p_atm)
 
   area_tot = 0.0
   do j=G%jsc,G%jec ; do i=G%isc,G%iec
@@ -880,7 +992,7 @@ subroutine run_model(spec, res)
       if (use_temp) call get_ocean_stocks(CS, heat=res%heat_rest, salt=res%salt_rest)
       res%umax_rest = maxval(abs(CS%u(Gm%isc-1:Gm%iec,Gm%jsc:Gm%jec,:))) * US%L_T_to_m_s
       res%vmax_rest = maxval(abs(CS%v(Gm%isc:Gm%iec,Gm%jsc-1:Gm%jec,:))) * US%L_T_to_m_s
-      call set_forcing_values(forces, fluxes, G, GV, US, spec%taux, spec%heat)
+      call set_forcing_values(forces, fluxes, G, GV, US, spec%taux, spec%heat, spec%p_atm)
     endif
     fluxes%fluxes_used = .false.
     fluxes%dt_buoy_accum = dt_forcing
@@ -995,7 +1107,15 @@ subroutine run_model(spec, res)
     endif
   endif
   do j=G%jsc,G%jec ; do i=G%isc,G%iec
-    res%sea_lev_max = max(res%sea_lev_max, abs(sfc_state%sea_lev(i,j)) * US%Z_to_m)
+    p_rise = 0.0
+    if (spec%p_atm /= 0.0) then
+      ! The pressure raises the sea level by p / (rho g), with the density of the surface layer if requested
+      rho_conv = GV%Rho0
+      if (spec%p_atm_eos) call calculate_density(CS%tv%T(i,j,1), CS%tv%S(i,j,1), &
+                                                 0.5*spec%p_atm*US%Pa_to_RL2_T2, rho_conv, CS%tv%eqn_of_state)
+      p_rise = (spec%p_atm*US%Pa_to_RL2_T2) / (rho_conv * GV%g_Earth)
+    endif
+    res%sea_lev_max = max(res%sea_lev_max, abs(sfc_state%sea_lev(i,j) - p_rise) * US%Z_to_m)
   enddo ; enddo
   ! The area integrals of the vertically integrated surface fields are the stocks
   call surface_integrals(sfc_state, G, US, use_temp, fluxes%C_p, res)
@@ -1095,18 +1215,19 @@ subroutine exercise_surface_state(G, use_temp, ok)
 end subroutine exercise_surface_state
 
 !> Set all the forcing to zero, with the gustiness for the friction velocity
-subroutine set_zero_forcing(forces, fluxes, G, GV, US)
+subroutine set_zero_forcing(forces, fluxes, G, GV, US, p_atm)
   type(mech_forcing), intent(inout) :: forces !< The mechanical forcing
   type(forcing), intent(inout) :: fluxes !< The thermodynamic forcing
   type(ocean_grid_type), intent(in) :: G !< The ocean grid
   type(verticalGrid_type), intent(in) :: GV !< The vertical grid
   type(unit_scale_type), intent(in) :: US !< The unit scaling
+  real, intent(in) :: p_atm !< The atmospheric pressure on the ocean [Pa]
 
-  call set_forcing_values(forces, fluxes, G, GV, US, 0.0, 0.0)
+  call set_forcing_values(forces, fluxes, G, GV, US, 0.0, 0.0, p_atm)
 end subroutine set_zero_forcing
 
 !> Set a uniform zonal wind stress and longwave heat flux, with the same derived fields as the solo driver
-subroutine set_forcing_values(forces, fluxes, G, GV, US, taux, heat)
+subroutine set_forcing_values(forces, fluxes, G, GV, US, taux, heat, p_atm)
   type(mech_forcing), intent(inout) :: forces !< The mechanical forcing
   type(forcing), intent(inout) :: fluxes !< The thermodynamic forcing
   type(ocean_grid_type), intent(in) :: G !< The ocean grid
@@ -1114,6 +1235,7 @@ subroutine set_forcing_values(forces, fluxes, G, GV, US, taux, heat)
   type(unit_scale_type), intent(in) :: US !< The unit scaling
   real, intent(in) :: taux !< The zonal wind stress [Pa]
   real, intent(in) :: heat !< The longwave heat flux into the ocean [W m-2]
+  real, intent(in) :: p_atm !< The atmospheric pressure on the ocean [Pa]
   real :: mag_tau ! The wind stress magnitude [R Z2 T-2 ~> Pa]
   real :: gust ! The gustiness [R Z2 T-2 ~> Pa]
   integer :: i, j
@@ -1124,7 +1246,7 @@ subroutine set_forcing_values(forces, fluxes, G, GV, US, taux, heat)
   forces%tauy(:,:) = 0.0
   if (associated(forces%ustar)) forces%ustar(:,:) = sqrt((mag_tau + gust) / GV%Rho0)
   if (associated(forces%tau_mag)) forces%tau_mag(:,:) = mag_tau + gust
-  if (associated(forces%p_surf)) forces%p_surf(:,:) = 0.0
+  if (associated(forces%p_surf)) forces%p_surf(:,:) = p_atm * US%Pa_to_RL2_T2
   if (associated(forces%p_surf_full)) forces%p_surf_full(:,:) = 0.0
   if (associated(fluxes%lw)) then
     fluxes%evap(:,:) = 0.0 ; fluxes%lprec(:,:) = 0.0 ; fluxes%fprec(:,:) = 0.0 ; fluxes%vprec(:,:) = 0.0
