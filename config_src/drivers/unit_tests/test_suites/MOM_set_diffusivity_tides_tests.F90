@@ -1,0 +1,121 @@
+! This file is part of MOM6, the Modular Ocean Model version 6.
+! See the LICENSE file for licensing information.
+! SPDX-License-Identifier: Apache-2.0
+
+!> Tests of the diffusivity driver with the diffusivities of the low-mode internal tides.
+!!
+!! The energy that the internal tide module has lost in the column, from each of its mechanisms, mixes the water
+!! with an efficiency.  With the simple conversion of TKE to diffusivity, 1 / (dz (N2 + Omega2)), the diffusivity
+!! that this adds to a layer times (N2 + Omega2) dz times the density sums over the layers to the efficiency times the
+!! energy lost in the column, whatever the profile that distributes the energy in the vertical.
+module MOM_set_diffusivity_tides_tests
+
+use MOM_set_diffusivity_tests, only : sd_case, begin, finish, set_stratified, run_driver, N2_ref, KD_ref, omega_s
+use MOM_set_diffusivity_tests, only : dz_m
+use MOM_internal_tides_tests, only : it_lines
+use MOM_test_fixture, only : test_fixture_type
+use MOM_testdrive_utils, only : check, check_real, check_real_array
+use testdrive, only : error_type, new_unittest, unittest_type
+
+implicit none ; private
+
+public :: collect_tests
+
+real, parameter :: tke_W(5) = [1.0, 2.0, 3.0, 4.0, 5.0] * 1.0e-3 !< The energy lost by each mechanism in the column
+                         !! (leakage, quadratic drag, wave drag, Froude drag and slopes) [W m-2]
+real, parameter :: eff = 0.2   !< The mixing efficiency of the internal tide losses [nondim]
+
+contains
+
+!> Collect the tests
+subroutine collect_tests(tests)
+  type(unittest_type), allocatable, intent(out) :: tests(:) !< Named tests
+
+  tests = [ new_unittest("low-mode internal tide mixing conserves the energy that it is given", test_lowmode) ]
+end subroutine collect_tests
+
+!> Set the energy lost by each mechanism in the column [W m-2], with a scale factor
+subroutine set_losses(fx, c, fac)
+  type(test_fixture_type), intent(in)    :: fx  !< The model setup
+  type(sd_case),           intent(inout) :: c   !< The state and structures of the test
+  real,                    intent(in)    :: fac !< A factor that multiplies the losses [nondim]
+  real :: loss_conv ! The conversion from W m-2 to internal units [H Z2 T-3 W-1 m2 ~> nondim]
+
+  loss_conv = fac / ((fx%GV%Rho0 * fx%US%R_to_kg_m3) * fx%GV%H_to_m * fx%US%Z_to_m**2 * fx%US%s_to_T**3)
+  c%itCS%tot_leak_loss(:,:) = tke_W(1) * loss_conv ; c%itCS%tot_quad_loss(:,:) = tke_W(2) * loss_conv
+  c%itCS%tot_itidal_loss(:,:) = tke_W(3) * loss_conv ; c%itCS%tot_Froude_loss(:,:) = tke_W(4) * loss_conv
+  c%itCS%tot_residual_loss(:,:) = tke_W(5) * loss_conv
+end subroutine set_losses
+
+!> Mixing by the low-mode internal tide losses adds diffusivities to the background, whose integral over the water
+!! column weighted by the density and (N2 + Omega2) dz is the efficiency times the energy lost, and which are
+!! proportional to the energy.  The diffusivity of each mechanism that is returned for diagnostics is capped
+!! by KD_MAX.
+subroutine test_lowmode(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type) :: fx ! The model setup
+  type(sd_case), target :: c ! The state and structures of the test
+  real :: Kd0(5), Kd1(5), Kd2(5) ! The layer diffusivities without losses, with them and with twice as much [m2 s-1]
+  real :: N2_lay ! The squared buoyancy frequency of a layer [s-2]
+  real :: budget, rho0, kmax ! The energy that mixes the column [W m-2], the density [kg m-3] and KD_MAX [m2 s-1]
+  integer :: k, is, js, nz, n
+
+  nz = 5
+  do n=1,2
+    kmax = merge(1.0, 1.0e-3, n == 1)
+    call begin(fx, c, "sd_tides"//char(48+n), [character(len=80) :: it_lines(), &
+        'INTERNAL_TIDE_BACKGROUND_DRAG = True', 'INTERNAL_TIDE_WAVE_DRAG = True', 'INTERNAL_TIDE_FROUDE_DRAG = True', &
+        'INTERNAL_TIDE_QUAD_DRAG = True', 'INTERNAL_TIDE_RESIDUAL_DRAG = True', 'INTERNAL_TIDES_UPDATE_KD = True', &
+        'MAX_TKE_TO_KD = 1.0e4', 'MINTHICK_TKE_TO_KD = 1.0', 'INT_TIDE_DECAY_SCALE = 300.', &
+        'INT_TIDE_DECAY_SCALE_SLOPES = 100.', 'ITIDES_MIXING_EFFIC = 0.2', 'SIMPLE_TKE_TO_KD = True', &
+        'KD_MAX = '//merge('1.0   ', '1.0e-3', n == 1)], int_tides=.true.)
+    call set_stratified(fx, c, N2_ref)
+    allocate(c%VBF%Kd_leak(fx%G%isd:fx%G%ied,fx%G%jsd:fx%G%jed,nz+1), source=0.0)
+    allocate(c%VBF%Kd_quad(fx%G%isd:fx%G%ied,fx%G%jsd:fx%G%jed,nz+1), source=0.0)
+    allocate(c%VBF%Kd_itidal(fx%G%isd:fx%G%ied,fx%G%jsd:fx%G%jed,nz+1), source=0.0)
+    allocate(c%VBF%Kd_Froude(fx%G%isd:fx%G%ied,fx%G%jsd:fx%G%jed,nz+1), source=0.0)
+    allocate(c%VBF%Kd_slope(fx%G%isd:fx%G%ied,fx%G%jsd:fx%G%jed,nz+1), source=0.0)
+    is = fx%G%isc ; js = fx%G%jsc
+    rho0 = fx%GV%Rho0 * fx%US%R_to_kg_m3
+    call check(error, c%CS%use_int_tides, .true., more="INTERNAL_TIDES is read")
+    call set_losses(fx, c, 0.0)
+    call run_driver(fx, c)
+    Kd0(:) = c%Kd_lay(is,js,:) * fx%GV%HZ_T_to_m2_s
+    call check_real_array(error, Kd0, [(KD_ref, k=1,nz)], thr=1.0e-12, &
+                          more="without energy lost, the diffusivity is the background [m2 s-1]")
+    call set_losses(fx, c, 1.0)
+    call run_driver(fx, c)
+    Kd1(:) = c%Kd_lay(is,js,:) * fx%GV%HZ_T_to_m2_s
+    call set_losses(fx, c, 2.0)
+    call run_driver(fx, c)
+    Kd2(:) = c%Kd_lay(is,js,:) * fx%GV%HZ_T_to_m2_s
+    call check(error, all(Kd1 >= Kd0), .true., more="the low-mode mixing only adds diffusivity")
+    call check(error, Kd1(nz) > Kd0(nz), .true., more="the bottom layer is mixed by the energy lost")
+    call check(error, Kd1(nz) > Kd1(1), .true., more="the mixing is stronger near the bottom")
+    ! The diffusivity of each layer is the sum of the mechanisms, each capped by KD_MAX.
+    budget = 0.0
+    do k=1,nz
+      ! The buoyancy frequency of a layer is the mean of those at its interfaces, which are zero at the surface and
+      ! the bottom, so it is half of that in the interior in the top and bottom layers.
+      N2_lay = merge(0.5, 1.0, (k == 1) .or. (k == nz)) * N2_ref
+      budget = budget + rho0 * (Kd1(k) - Kd0(k)) * (N2_lay + omega_s**2) * dz_m
+    enddo
+    if (n == 1) then
+      call check_real(error, budget, eff * sum(tke_W), thr=1.0e-6 * eff * sum(tke_W), &
+                      more="the mixing uses the efficiency times the energy lost [W m-2]")
+      call check_real_array(error, Kd2 - Kd0, 2.0 * (Kd1 - Kd0), thr=1.0e-6 * maxval(Kd1 - Kd0), &
+                            more="twice the energy gives twice the added diffusivity [m2 s-1]")
+    else
+      call check(error, budget <= eff * sum(tke_W) * (1.0 + 1.0e-6), .true., &
+                 more="the capped mixing uses no more than the energy that is lost [W m-2]")
+      call check(error, maxval(c%VBF%Kd_leak) <= kmax * (1.0 + 1.0e-12), .true., &
+                 more="the diagnosed leakage diffusivity is capped by KD_MAX [m2 s-1]")
+      call check(error, maxval(c%VBF%Kd_slope) * fx%GV%HZ_T_to_m2_s <= kmax * (1.0 + 1.0e-12), .true., &
+                 more="the diagnosed slope diffusivity is capped by KD_MAX [m2 s-1]")
+    endif
+    call check(error, minval(c%VBF%Kd_quad) >= 0.0, .true., more="the diagnosed quadratic drag diffusivity is positive")
+    call finish(fx, c)
+  enddo
+end subroutine test_lowmode
+
+end module MOM_set_diffusivity_tides_tests

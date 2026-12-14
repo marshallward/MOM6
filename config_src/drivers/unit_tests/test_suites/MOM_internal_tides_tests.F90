@@ -39,7 +39,7 @@ use testdrive, only : error_type, new_unittest, unittest_type, to_string
 
 implicit none ; private
 
-public :: collect_tests, collect_diag_tests
+public :: collect_tests, collect_diag_tests, it_lines, write_h2
 
 real, parameter :: pi = 4.0 * atan(1.0) !< The ratio of the circumference of a circle to its diameter [nondim]
 real, parameter :: period_s = 44712.0   !< The period of the tidal frequency band, close to that of M2 [s]

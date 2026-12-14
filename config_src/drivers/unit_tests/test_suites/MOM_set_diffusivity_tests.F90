@@ -18,20 +18,23 @@ module MOM_set_diffusivity_tests
 use MOM_diagnose_KdWork, only : vbf_CS
 use MOM_EOS, only : EOS_type, EOS_init
 use MOM_forcing_type, only : forcing, optics_type
-use MOM_internal_tides, only : int_tide_CS
+use MOM_internal_tides_tests, only : write_h2
+use MOM_internal_tides, only : int_tide_CS, internal_tides_init, internal_tides_end, register_int_tide_restarts
 use MOM_intrinsic_functions, only : invcosh
 use MOM_kappa_shear, only : Kappa_shear_CS, kappa_shear_init, Calculate_kappa_shear
 use MOM_open_boundary, only : ocean_OBC_type
+use MOM_restart, only : MOM_restart_CS, restart_init, restart_end
 use MOM_set_diffusivity, only : set_diffusivity, set_BBL_TKE, set_diffusivity_init, set_diffusivity_end
 use MOM_set_diffusivity, only : set_diffusivity_CS
 use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end
-use MOM_testdrive_utils, only : check, check_real, check_real_array, fail
+use MOM_testdrive_utils, only : check, check_real, check_real_array, fail, remove_file
 use MOM_variables, only : thermo_var_ptrs, vertvisc_type
 use testdrive, only : error_type, new_unittest, unittest_type
 
 implicit none ; private
 
 public :: collect_tests, collect_diag_tests, collect_shear_tests
+public :: sd_case, begin, finish, set_stratified, run_driver, dt_s, dz_m, N2_ref, KD_ref, omega_s
 
 real, parameter :: dt_s = 900.0 !< The time step used for the tests [s]
 real, parameter :: dz_m = 100.0 !< The thickness of each layer [m]
@@ -46,7 +49,9 @@ real, parameter :: effic = 0.2 !< The default efficiency of bottom drag mixing, 
 !> The model state and the arrays that the diffusivity driver uses, for one test
 type :: sd_case
   type(set_diffusivity_CS), pointer :: CS => NULL() !< The control structure of the module
-  type(int_tide_CS), pointer :: itCS => NULL() !< The internal tide control structure, which is not used
+  type(int_tide_CS), pointer :: itCS => NULL() !< The internal tide control structure, which is only set up if
+                                               !! requested
+  type(MOM_restart_CS), pointer :: restart => NULL() !< The restart structure for the internal tides
   type(EOS_type) :: EOS !< The equation of state
   type(thermo_var_ptrs) :: tv !< The thermodynamic state
   type(forcing) :: fluxes !< The surface forcing
@@ -121,11 +126,13 @@ end subroutine collect_diag_tests
 
 !> Set up the module and the arrays of the state for a test, which has a uniform state with
 !! no velocity, a salinity of 35 ppt and a temperature of 20 degC.
-subroutine begin(fx, c, name, params, physical_OBL)
+subroutine begin(fx, c, name, params, physical_OBL, int_tides)
   type(test_fixture_type),  intent(inout) :: fx     !< The model setup, which gets the parameters of the test
   type(sd_case), target,    intent(inout) :: c      !< The state and structures of the test
   character(len=*),         intent(in)    :: name   !< The name of the test
   character(len=*),         intent(in)    :: params(:) !< Parameters of the test, in MOM_input format
+  logical,        optional, intent(in)    :: int_tides !< If true, set up the internal tide module for the
+                                                     !! low-mode diffusivities, which is false by default
   logical,        optional, intent(in)    :: physical_OBL !< If false, there is no physically based
                                                      !! surface boundary layer scheme, which is true by default
   integer :: isd, ied, jsd, jed, nz ! The array bounds
@@ -139,7 +146,13 @@ subroutine begin(fx, c, name, params, physical_OBL)
                                       'KD = 2.0e-5', params])
   endif
   phys_OBL = .true. ; if (present(physical_OBL)) phys_OBL = physical_OBL
-  nullify(c%CS) ; nullify(c%itCS)
+  nullify(c%CS) ; nullify(c%itCS) ; nullify(c%restart)
+  if (present(int_tides)) then ; if (int_tides) then
+    call write_h2(fx, 400.0)
+    call restart_init(fx%PF, c%restart)
+    call register_int_tide_restarts(fx%G, fx%GV, fx%US, fx%PF, c%itCS, c%restart)
+    call internal_tides_init(fx%Time, fx%G, fx%GV, fx%US, fx%PF, fx%diag, c%itCS)
+  endif ; endif
   call set_diffusivity_init(fx%Time, fx%G, fx%GV, fx%US, fx%PF, fx%diag, c%CS, c%itCS, c%halo_TS, &
                             c%double_diffuse, phys_OBL)
   call EOS_init(fx%PF, c%EOS, fx%US)
@@ -166,6 +179,8 @@ subroutine finish(fx, c)
 
   call set_diffusivity_end(c%CS)
   deallocate(c%CS)
+  if (associated(c%itCS)) call internal_tides_end(c%itCS)
+  if (associated(c%restart)) then ; call restart_end(c%restart) ; call remove_file("internal_tides_h2.nc") ; endif
   deallocate(c%VBF)
   deallocate(c%visc%Kv_slow, c%visc%ustar_BBL, c%visc%BBL_meanKE_loss, c%visc%BBL_meanKE_loss_sqrtCd)
   deallocate(c%h, c%u, c%v, c%u_h, c%v_h, c%T, c%S, c%Kd_int, c%Kd_lay, c%KdT, c%KdS)
