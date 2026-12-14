@@ -13,7 +13,7 @@ module MOM_transcribe_grid_tests
 
 use MOM_domains, only : clone_MOM_domain
 use MOM_dyn_horgrid, only : dyn_horgrid_type, create_dyn_horgrid, destroy_dyn_horgrid
-use MOM_grid, only : ocean_grid_type, MOM_grid_init, MOM_grid_end
+use MOM_grid, only : ocean_grid_type, MOM_grid_init, MOM_grid_end, isPointInCell, get_global_grid_size
 use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end
 use MOM_testdrive_utils, only : check, check_real, to_string
 use MOM_transcribe_grid, only : copy_dyngrid_to_MOM_grid, copy_MOM_grid_to_dyngrid
@@ -29,7 +29,8 @@ contains
 subroutine collect_tests(tests)
   type(unittest_type), allocatable, intent(out) :: tests(:) !< Named tests
 
-  tests = [ new_unittest("grids copied there and back", test_round_trip) ]
+  tests = [ new_unittest("grids copied there and back", test_round_trip), &
+            new_unittest("points in cells and the global size", test_queries) ]
 end subroutine collect_tests
 
 !> The largest absolute difference between two arrays of the same size, which are in the computational domain
@@ -171,5 +172,35 @@ subroutine test_round_trip(error)
   end associate
   call test_fixture_end(fx)
 end subroutine test_round_trip
+
+!> The center of a cell is in the cell and not in its neighbors, a point far to the west is in no cell, and the
+!! global size is the size of the global index range.
+subroutine test_queries(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type) :: fx ! The test fixture
+  integer :: i, j, ni, nj, n_in
+  real :: x, y ! The coordinates of a point [degrees_E] or [km]
+
+  call test_fixture_init(fx, "grid_queries")
+  associate (G => fx%G)
+    call get_global_grid_size(G, ni, nj)
+    call check(error, ni, G%ieg - G%isg + 1, more="the global size in i is the size of the global index range")
+    call check(error, nj, G%jeg - G%jsg + 1, more="the global size in j is the size of the global index range")
+    do j=G%jsc,G%jec ; do i=G%isc,G%iec
+      x = G%geoLonT(i,j) ; y = G%geoLatT(i,j)
+      call check(error, isPointInCell(G, i, j, x, y), .true., more="the center of cell "//to_string(i)//", "// &
+                 to_string(j)//" is in the cell")
+      call check(error, isPointInCell(G, i, j, x - 10.0 * (G%geoLonT(i,j) - G%geoLonBu(i-1,j)), y), .false., &
+                 more="a point ten cell widths west of the center of cell "//to_string(i)//", "//to_string(j)// &
+                 " is not in it")
+      n_in = 0
+      if (i < G%iec) then ; if (isPointInCell(G, i+1, j, x, y)) n_in = n_in + 1 ; endif
+      if (j < G%jec) then ; if (isPointInCell(G, i, j+1, x, y)) n_in = n_in + 1 ; endif
+      call check(error, n_in, 0, more="the center of cell "//to_string(i)//", "//to_string(j)// &
+                 " is not in the cells to the east and north")
+    enddo ; enddo
+  end associate
+  call test_fixture_end(fx)
+end subroutine test_queries
 
 end module MOM_transcribe_grid_tests
