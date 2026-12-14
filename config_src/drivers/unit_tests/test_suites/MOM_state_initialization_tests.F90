@@ -125,7 +125,9 @@ subroutine collect_z_tests(tests)
     new_unittest("T and S from a depth-space file remapped to a z* grid", test_zfile_ale), &
     new_unittest("T and S from a depth-space file with general remapping", test_zfile_general), &
     new_unittest("T and S from a depth-space file on isopycnal layers", test_zfile_isopycnal), &
-    new_unittest("T and S from a depth-space file on the model grid", test_zfile_ongrid) &
+    new_unittest("T and S from a depth-space file on the model grid", test_zfile_ongrid), &
+    new_unittest("depth-space data with missing levels on a general z* grid", test_zfile_missing), &
+    new_unittest("isopycnal layers with thickness adjustment, unstable and short columns", test_zfile_iso_more) &
     ]
 end subroutine collect_z_tests
 
@@ -1022,7 +1024,8 @@ subroutine test_ale_coord(error)
   call start_test(fx, "state_ale_coord", [character(len=100) :: ale_lines(1), ale_lines(2), ale_lines(3), &
       'THICKNESS_CONFIG = "coord"', &
       'TS_CONFIG = "linear"', 'T_TOP = 20.0', 'T_RANGE = 10.0', 'S_TOP = 35.0', 'S_RANGE = 2.0', &
-      'VELOCITY_CONFIG = "zero"', 'REGRID_ACCELERATE_INIT = True', 'REGRID_ACCELERATE_ITERATIONS = 2', 'DT = 100.0'])
+      'VELOCITY_CONFIG = "zero"', 'REGRID_ACCELERATE_INIT = True', 'REGRID_ACCELERATE_ITERATIONS = 2', 'DT = 100.0', &
+      'DEBUG = True'])
   call ALE_init(fx%PF, fx%G, fx%GV, fx%US, fx%G%max_depth, ALE_CSp)
   call run_init(fx, st, ALE_CSp)
   call check_h_profile(error, fx, st, dz_ale, "thicknesses of the z* coordinate")
@@ -1046,7 +1049,8 @@ subroutine test_depress_surface(error)
 
   call start_test(fx, "state_depress", [character(len=100) :: 'THICKNESS_CONFIG = "uniform"', &
       'TS_CONFIG = "linear"', 'T_TOP = 20.0', 'T_RANGE = 10.0', 'S_TOP = 35.0', 'S_RANGE = 2.0', &
-      'VELOCITY_CONFIG = "zero"', 'DEPRESS_INITIAL_SURFACE = True', 'SURFACE_HEIGHT_IC_FILE = "state_ssh.nc"'])
+      'VELOCITY_CONFIG = "zero"', 'DEPRESS_INITIAL_SURFACE = True', 'SURFACE_HEIGHT_IC_FILE = "state_ssh.nc"', &
+      'DEBUG = True'])
   allocate(a(fx%G%isd:fx%G%ied, fx%G%jsd:fx%G%jed, 1, 1), source=0.0)
   do j=fx%G%jsd,fx%G%jed ; do i=fx%G%isd,fx%G%ied
     if (modulo(i - fx%G%isc, 4) == 0) a(i,j,1,1) = 10.0
@@ -1254,6 +1258,18 @@ subroutine test_collapse(error)
   enddo
   call remove_file("state_collapse.nc")
 
+  ! A list that starts with the first interface below the surface is shifted down to start at the surface
+  call start_test(fx, "state_collapse_list", [character(len=100) :: 'THICKNESS_CONFIG = "list"', &
+      'INTERFACE_IC_FILE = "state_collapse.nc"', 'INTERFACE_IC_VAR = "zi"', 'TS_CONFIG = "linear"', 'T_TOP = 20.0', &
+      'T_RANGE = 10.0', 'S_TOP = 35.0', 'S_RANGE = 2.0', 'VELOCITY_CONFIG = "zero"'])
+  prof(:,1) = [-200.0, -400.0, -600.0, -800.0, -1000.0, -1000.0]
+  call write_profile_file(fx, "state_collapse.nc", [character(len=8) :: "zi"], 'i', prof)
+  call run_init(fx, st, ALE_CSp)
+  call check_h_profile(error, fx, st, [200., 200., 200., 200., 200.], "a list without the surface is shifted")
+  call end_init(st)
+  call test_fixture_end(fx)
+  prof(:,1) = [0.0, -200.0, -400.0, -600.0, -800.0, -1000.0]
+
   do n=1,2
     call start_test(fx, "state_collapse_file", [character(len=100) :: 'THICKNESS_CONFIG = "file"', &
         'THICKNESS_FILE = "state_collapse.nc"', merge('ADJUST_THICKNESS = True ', 'ADJUST_THICKNESS = False', n == 2), &
@@ -1263,9 +1279,17 @@ subroutine test_collapse(error)
     do k=1,fx%GV%ke+1 ; do j=fx%G%jsd,fx%G%jed ; do i=fx%G%isd,fx%G%ied
       a(i,j,k,1) = prof(k,1)
       if (i - fx%G%isc == 2) a(i,j,k,1) = prof_bad(k)
+      if ((i == fx%G%isc) .and. (j == fx%G%jsc)) a(i,j,k,1) = -500.0
     enddo ; enddo ; enddo
     call write_grid_file(fx, "state_collapse.nc", [character(len=8) :: "eta"], 'h', 'i', a)
     call run_init(fx, st, ALE_CSp)
+    ! A column that has no height between its interfaces: the adjustment dilates it to fit the topography, and without
+    ! the adjustment all its layers collapse.  The dilation divides by the sum of the collapsed layers, which is
+    ! known to a few parts in 1e4 because it is the difference of two interface heights near 500 m.
+    do k=1,fx%GV%ke
+      call check_real(error, st%h(fx%G%isc,fx%G%jsc,k) * fx%GV%H_to_m, merge(100.0, 0.0, n == 2), thr=merge(1.0e-3, 1.0e-6, n == 2), &
+                      rel=(n == 2), more="a column that is flat in the file, "//trim(names(3+n)))
+    enddo
     do k=1,fx%GV%ke ; do j=fx%G%jsc,fx%G%jec
       call check_real(error, st%h(fx%G%isc+2,j,k) * fx%GV%H_to_m, h_bad(k), thr=1.0e-6, &
                       more="layers that are inverted in the file collapse, "//trim(names(3+n)))
@@ -1433,10 +1457,14 @@ end subroutine test_circular_velocity
 !> Write a file of temperature and salinity on levels that are 100 m thick, with the centers at 50 m, 150 m,
 !! and so on.  The temperature is T = 20 - 0.01 z degC and the salinity is S = 30 + 0.005 z ppt, with z the depth of
 !! the center of the level, in m, so that the density of the linear equation of state is 1020 + 0.006 z kg m-3.
-subroutine write_z_file(fx, filename, on_grid)
+subroutine write_z_file(fx, filename, on_grid, n_valid, warm)
   type(test_fixture_type), intent(in) :: fx !< The test fixture
   character(len=*),        intent(in) :: filename !< The name of the file to write
   logical,                 intent(in) :: on_grid !< If true, the horizontal grid is that of the model
+  integer, optional,       intent(in) :: n_valid !< The number of levels from the top that have data, which are
+                                                  !! all of them by default
+  integer, optional,       intent(in) :: warm(:) !< Levels where the temperature is raised by 10 degC, which
+                                                  !! lowers the density below that of the level above
   ! Local variables
   real :: lon(6), lat(9) ! The longitudes and latitudes of the data [degrees_E] and [degrees_N]
   real :: z(10) ! The depths of the levels [m]
@@ -1458,6 +1486,8 @@ subroutine write_z_file(fx, filename, on_grid)
     do k=1,10 ; do j=1,9 ; do i=1,6
       data(i,j,k,1) = 20.0 - 0.01*z(k) ; data(i,j,k,2) = 30.0 + 0.005*z(k)
     enddo ; enddo ; enddo
+    if (present(n_valid)) data(:,:,n_valid+1:10,:) = missing
+    if (present(warm)) then ; do k=1,size(warm) ; data(:,:,warm(k),1) = data(:,:,warm(k),1) + 10.0 ; enddo ; endif
     call write_lonlatz_file(filename, lon, lat, z, [character(len=8) :: "temp", "salt"], data, missing)
   endif
 end subroutine write_z_file
@@ -1477,6 +1507,28 @@ subroutine check_z_state(error, fx, st, more)
   call check_ts_profile(error, fx, st, [(20.0 - 0.01*(200.0*real(k) - 100.0), k=1,5)], &
                         [(30.0 + 0.005*(200.0*real(k) - 100.0), k=1,5)], more)
 end subroutine check_z_state
+
+!> If the levels of the file below 700 m have no data, the general remapping gives each missing level the value of the
+!! last one that has data, so that T = 20 - 0.01 (650) = 13.5 degC and S = 30 + 0.005 (650) = 33.25 ppt are the values
+!! of both of the layers below 600 m, and the layers above are the same as for a complete file.
+subroutine test_zfile_missing(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type) :: fx ! The test fixture
+  type(init_state) :: st ! The state
+  type(ALE_CS), pointer :: ALE_CSp => NULL() ! No ALE
+
+  call start_test(fx, "state_zfile_miss", [character(len=100) :: zale_lines(1), zale_lines(2), zale_lines(3), &
+      'INIT_LAYERS_FROM_Z_FILE = True', 'TEMP_SALT_Z_INIT_FILE = "state_z.nc"', 'Z_INIT_FILE_PTEMP_VAR = "temp"', &
+      'Z_INIT_FILE_SALT_VAR = "salt"', 'Z_INIT_ALE_REMAPPING = True', 'Z_INIT_REMAP_GENERAL = True', &
+      'Z_INIT_REMAPPING_SCHEME = "PCM"', 'VELOCITY_CONFIG = "zero"'])
+  call write_z_file(fx, "state_z.nc", .false., n_valid=7)
+  call run_init(fx, st, ALE_CSp)
+  call check_h_profile(error, fx, st, [200., 200., 200., 200., 200.], "thicknesses with missing levels")
+  call check_ts_profile(error, fx, st, [19.0, 17.0, 15.0, 13.5, 13.5], [30.5, 31.5, 32.5, 33.25, 33.25], &
+                        "the missing levels take the value of the last level that has data")
+  call end_init(st)
+  call test_fixture_end(fx)
+end subroutine test_zfile_missing
 
 !> The temperature and salinity of a file in depth space are remapped to a z* grid with layers of 200 m
 subroutine test_zfile_ale(error)
@@ -1513,6 +1565,69 @@ subroutine test_zfile_general(error)
   call end_init(st)
   call test_fixture_end(fx)
 end subroutine test_zfile_general
+
+!> The layers of target density are found with the adjustment of the thickness to the topography and the horizontal
+!! homogenization, which leave the data of this file as they are because it is uniform and fits the topography, and
+!! also from a column that has data at the top level only, which puts all the interfaces of the layers at the bottom
+!! so that the top layer fills the column, and from a column where the temperature is raised at three levels so that
+!! the density of the file is not monotonic.  In every case the layers fill the column and have the target density.
+subroutine test_zfile_iso_more(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type) :: fx ! The test fixture
+  type(init_state) :: st ! The state
+  type(ALE_CS), pointer :: ALE_CSp => NULL() ! No ALE
+  real :: Rlay_save(5) ! The layer densities of the vertical grid that the test replaces [R ~> kg m-3]
+  real :: rho ! The density of a layer [R ~> kg m-3]
+  real :: htot ! The total thickness of a column [m]
+  character(len=40) :: extra(2) ! Parameters of a case
+  character(len=20) :: names(3) ! The names of the cases
+  integer :: i, j, k, n
+
+  names = [character(len=20) :: "adjusted and homogenized", "one level", "unstable"]
+  do n=1,3
+    extra(:) = '! unused'
+    if (n == 1) extra(:) = [character(len=40) :: 'ADJUST_THICKNESS = True', 'Z_INIT_HOMOGENIZE = True']
+    call start_test(fx, "state_zfile_iso2", [character(len=100) :: &
+        'INIT_LAYERS_FROM_Z_FILE = True', 'TEMP_SALT_Z_INIT_FILE = "state_z.nc"', 'Z_INIT_FILE_PTEMP_VAR = "temp"', &
+        'Z_INIT_FILE_SALT_VAR = "salt"', 'FIT_TO_TARGET_DENSITY_IC = True', 'VELOCITY_CONFIG = "zero"', extra(1), &
+        extra(2)])
+    select case (n)
+      case (1) ; call write_z_file(fx, "state_z.nc", .false.)
+      case (2) ; call write_z_file(fx, "state_z.nc", .false., n_valid=1)
+      case (3) ; call write_z_file(fx, "state_z.nc", .false., warm=[2, 5, 6])
+    end select
+    Rlay_save(:) = fx%GV%Rlay(:)
+    do k=1,5 ; fx%GV%Rlay(k) = fx%US%kg_m3_to_R * (1020.6 + 1.2*real(k-1)) ; enddo
+    call run_init(fx, st, ALE_CSp)
+    fx%GV%Rlay(:) = Rlay_save(:)
+    if (n == 1) call check_h_profile(error, fx, st, [200., 200., 200., 200., 200.], "layers of target density")
+    if (n == 2) then
+      do k=1,5
+        call check_real(error, st%h(fx%G%isc,fx%G%jsc,k) * fx%GV%H_to_m, merge(1000.0, 0.0, k == 1), thr=1.0e-6, &
+                        more="one layer fills a column that has data at the top level only")
+      enddo
+    endif
+    do j=fx%G%jsc,fx%G%jec ; do i=fx%G%isc,fx%G%iec
+      htot = 0.0
+      do k=1,5
+        htot = htot + st%h(i,j,k) * fx%GV%H_to_m
+        call calculate_density(st%tv%T(i,j,k), st%tv%S(i,j,k), 0.0, rho, st%EOS)
+        call check_real(error, rho * fx%US%R_to_kg_m3, 1020.6 + 1.2*real(k-1), thr=1.0e-9, rel=.true., &
+                        more="the density of a layer is its target, "//trim(names(n)))
+        call check(error, st%h(i,j,k) >= 0.0, .true., more="no negative thickness, "//trim(names(n)))
+      enddo
+      call check_real(error, htot, 1000.0, thr=1.0e-9, rel=.true., more="the layers fill the column, "//trim(names(n)))
+      if (n == 1) then
+        do k=1,5
+          call check_real(error, st%tv%S(i,j,k) * fx%US%S_to_ppt, 30.0 + 0.005*(200.0*real(k) - 100.0), thr=1.0e-9, &
+                          rel=.true., more="the salinity of a layer is the mean of the file, "//trim(names(n)))
+        enddo
+      endif
+    enddo ; enddo
+    call end_init(st)
+    call test_fixture_end(fx)
+  enddo
+end subroutine test_zfile_iso_more
 
 !> The layers are found from the target densities of the layers.  With densities of 1020 + 0.006 z in the file, and
 !! the target densities of the layers, 1020.6 + 1.2 (k - 1), the interfaces are at the depths where the density
