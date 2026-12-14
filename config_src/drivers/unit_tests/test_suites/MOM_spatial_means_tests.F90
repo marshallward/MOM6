@@ -39,7 +39,8 @@ subroutine collect_tests(tests)
       new_unittest("mass integrals", test_mass_integral), &
       new_unittest("i- and j-means", test_ij_means), &
       new_unittest("adjust area mean to zero", test_adjust_to_zero), &
-      new_unittest("global minima and maxima", test_min_max) ]
+      new_unittest("global minima and maxima", test_min_max), &
+      new_unittest("ties of the global maxima for rotated grids", test_min_max_turns) ]
 end subroutine collect_tests
 
 !> Area means and integrals of a temperature field agree with sums computed here, for each of the rescaling arguments,
@@ -459,5 +460,42 @@ subroutine test_min_max(error)
   deallocate(T)
   call test_fixture_end(fx)
 end subroutine test_min_max
+
+!> The cell that is reported for a maximum that is shared by two cells depends on the encoding of the global position,
+!! which is made independent of the rotation of the grid by undoing the quarter turns that the model has been rotated
+!! by.  Two cells at (isc+1,jsc+2) and (isc+3,jsc) have the same maximum.  With no turns the larger j, so the first
+!! cell, wins.  For one quarter turn of the grid the encoding is dominated by the reversed i, so the first cell wins
+!! because of its smaller i, for two turns both indices are reversed so the smaller j, which is the second cell,
+!! wins, and for three turns the larger i, which is also the second cell, wins.  Four turns are the same as none.
+subroutine test_min_max_turns(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type) :: fx ! The model setup
+  real, allocatable :: T(:,:,:) ! A 3-d field [C ~> degC]
+  real :: gmin, gmax, xmax, ymax, zmax ! The extrema and where the maximum is
+  integer :: turns_save, nt, isc, jsc
+  logical :: first_wins(0:4) ! True if the cell with the larger j and the smaller i is reported
+  character(len=2) :: lab
+
+  call test_fixture_init(fx, "spatial_min_max_turns")
+  isc = fx%G%isc ; jsc = fx%G%jsc
+  allocate(T(fx%G%isd:fx%G%ied,fx%G%jsd:fx%G%jed,2))
+  T(:,:,:) = 10.0 * fx%US%degC_to_C
+  T(isc+1,jsc+2,1) = 30.0 * fx%US%degC_to_C ; T(isc+3,jsc,1) = 30.0 * fx%US%degC_to_C
+  first_wins(:) = [.true., .true., .false., .false., .true.]
+  turns_save = fx%G%HI%turns
+  do nt=0,4
+    fx%G%HI%turns = nt
+    call array_global_min_max(T, fx%G, 2, gmin, gmax, xgmax=xmax, ygmax=ymax, zgmax=zmax)
+    write(lab, '(i1)') nt
+    call check_real(error, gmax * fx%US%C_to_degC, 30.0, thr=1.0e-12, more="maximum with "//lab//" turns")
+    call check_real(error, xmax, merge(fx%G%geoLonT(isc+1,jsc+2), fx%G%geoLonT(isc+3,jsc), first_wins(nt)), &
+                    thr=1.0e-9*abs(xmax), more="x of the tied maximum with "//lab//" turns")
+    call check_real(error, ymax, merge(fx%G%geoLatT(isc+1,jsc+2), fx%G%geoLatT(isc+3,jsc), first_wins(nt)), &
+                    thr=1.0e-9*abs(ymax), more="y of the tied maximum with "//lab//" turns")
+  enddo
+  fx%G%HI%turns = turns_save
+  deallocate(T)
+  call test_fixture_end(fx)
+end subroutine test_min_max_turns
 
 end module MOM_spatial_means_tests
