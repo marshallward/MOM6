@@ -41,6 +41,8 @@ subroutine collect_tests(testsuite)
       new_unittest("totals with a variable depth and the list of depths", test_depth_list), &
       new_unittest("list of depths with missing or different checksums", test_depth_list_checksums), &
       new_unittest("time units, dates and truncations in the text file", test_text_file), &
+      new_unittest("time unit of a day and a large step in the text file with thermodynamics", test_text_thermo), &
+      new_unittest("large times in the text file", test_text_large_times), &
       new_unittest("restart with an existing file", test_restart_append), &
       new_unittest("budgets with the less common net inputs", test_extra_inputs) &
       ]
@@ -422,6 +424,98 @@ subroutine read_lines(name, lines, n)
   enddo
   close(u)
 end subroutine read_lines
+
+!> Check the text file of a model with temperature and salinity, with a time unit that is within a second of a day
+!! but not exactly a day, so that the header names the unit as days, and an ISO date and a step number above a
+!! million.  The temperature and salinity are uniform, so their means are those values.
+subroutine test_text_thermo(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type) :: fx
+  type(sum_output_CS), pointer :: CS => NULL()
+  type(tracer_flow_control_CS), pointer :: tfc => NULL()
+  type(thermo_var_ptrs) :: tv
+  real, allocatable :: h(:,:,:), u(:,:,:), v(:,:,:)
+  real, allocatable, target :: Tt(:,:,:), St(:,:,:)
+  character(len=400), allocatable :: lines(:)
+  integer, target :: ntrunc
+  integer :: n, cal_old, ncid, ierr
+
+  cal_old = get_calendar_type()
+  call set_calendar_type(NOLEAP)
+  call remove_file("stats_thermo_text")
+  ntrunc = 0
+  call prep(fx, "stats_thermo_text", [character(len=60) :: 'TIMEUNIT = 86399.0', 'ISO_DATE_STAMPED_STDOUT = True'], &
+            h, u, v, CS, tfc, ntrunc, 0, 0)
+  allocate(Tt, St, mold=h)
+  Tt(:,:,:) = 10.0 * fx%US%degC_to_C ; St(:,:,:) = 35.0 * fx%US%ppt_to_S
+  tv%T => Tt ; tv%S => St ; tv%C_p = Cp_m * fx%US%J_kg_to_Q * fx%US%C_to_degC
+  call write_energy(u, v, h, tv, set_time(0), 0, fx%G, fx%GV, fx%US, CS, tfc)
+  call write_energy(u, v, h, tv, set_time(86400*10), 1500000, fx%G, fx%GV, fx%US, CS, tfc)
+  call MOM_sum_output_end(CS)
+
+  call read_lines("stats_thermo_text", lines, n)
+  call check(error, n, 4, more="lines in the text file with thermodynamics")
+  if (n == 4) then
+    call check(error, index(lines(2), "[days]") > 0, .true., more="the time unit within a second of a day is days")
+    call check(error, index(lines(3), "00010101T000000") > 0, .true., more="the first line has the ISO date")
+    call check(error, index(lines(4), "00010111T000000") > 0, .true., more="the second line has the ISO date")
+    call check(error, index(lines(4), "1500000,") > 0, .true., more="the step number above a million is written")
+    call check(error, index(lines(3), ", S 35.0000, T 10.0000") > 0, .true., &
+               more="the first line has the mean salinity and temperature")
+    call check(error, index(lines(4), ", S 35.0000, T 10.0000") > 0, .true., &
+               more="the second line has the mean salinity and temperature")
+  endif
+  call open_stats("stats_thermo_text", ncid, ierr)
+  call check(error, ierr == nf90_noerr, .true., more="the stats file of the thermodynamic text test can be opened")
+  if (ierr == nf90_noerr) then
+    call chk_t(error, ncid, "86399", "Time", [0.0, 864000.0/86399.0])
+    ierr = nf90_close(ncid)
+  endif
+  call test_fixture_end(fx)
+  call set_calendar_type(cal_old)
+end subroutine test_text_thermo
+
+!> Check the text file with a time unit of a second for times of a thousand days and a million days, for which the
+!! time is written with other formats than the ordinary ones, with temperature and salinity and no date stamp.
+subroutine test_text_large_times(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type) :: fx
+  type(sum_output_CS), pointer :: CS => NULL()
+  type(tracer_flow_control_CS), pointer :: tfc => NULL()
+  type(thermo_var_ptrs) :: tv
+  real, allocatable :: h(:,:,:), u(:,:,:), v(:,:,:)
+  real, allocatable, target :: Tt(:,:,:), St(:,:,:)
+  character(len=400), allocatable :: lines(:)
+  integer, target :: ntrunc
+  integer :: n, ncid, ierr
+
+  call remove_file("stats_large_times")
+  ntrunc = 0
+  call prep(fx, "stats_large_times", [character(len=60) :: 'TIMEUNIT = 1.0'], h, u, v, CS, tfc, ntrunc, 0, 0)
+  allocate(Tt, St, mold=h)
+  Tt(:,:,:) = 10.0 * fx%US%degC_to_C ; St(:,:,:) = 35.0 * fx%US%ppt_to_S
+  tv%T => Tt ; tv%S => St ; tv%C_p = Cp_m * fx%US%J_kg_to_Q * fx%US%C_to_degC
+  call write_energy(u, v, h, tv, set_time(0), 0, fx%G, fx%GV, fx%US, CS, tfc)
+  call write_energy(u, v, h, tv, set_time(0, days=2000), 1, fx%G, fx%GV, fx%US, CS, tfc)
+  call write_energy(u, v, h, tv, set_time(0, days=2000000), 2, fx%G, fx%GV, fx%US, CS, tfc)
+  call MOM_sum_output_end(CS)
+
+  call read_lines("stats_large_times", lines, n)
+  call check(error, n, 5, more="lines in the text file with large times")
+  if (n == 5) then
+    call check(error, index(lines(2), "[seconds]") > 0, .true., more="the time unit of one second")
+    call check(error, index(lines(4), "172800000.000") > 0, .true., more="a time of 2000 days is written in seconds")
+    call check(error, index(lines(5), "1.728000000E+11") > 0, .true., &
+               more="a time of two million days is written in the exponential format")
+  endif
+  call open_stats("stats_large_times", ncid, ierr)
+  call check(error, ierr == nf90_noerr, .true., more="the stats file of the large times test can be opened")
+  if (ierr == nf90_noerr) then
+    call chk_t(error, ncid, "1", "Time", [0.0, 172800000.0, 1.728e11])
+    ierr = nf90_close(ncid)
+  endif
+  call test_fixture_end(fx)
+end subroutine test_text_large_times
 
 !> Check the text file and the times, for each of the time units with their own label in the second line of the
 !! header (seconds, hours, years and another unit) with an ISO date of the no-leap calendar, a model without
