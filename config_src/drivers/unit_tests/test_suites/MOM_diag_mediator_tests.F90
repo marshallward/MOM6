@@ -414,6 +414,9 @@ subroutine test_output(error)
   real, allocatable :: prod_a(:,:,:), prod_b(:,:,:) ! Fields whose products are posted [various]
   integer :: id_TL, id_BL, id_CuL, id_CvL, id_Ti, id_Bi, id_Cui, id_Cvi ! Diagnostic ids
   integer :: id_T1, id_B1, id_Cu1, id_Cv1, id_ZL, id_scalar, id_static, id_noop, id_conv, id_mask3, id_mask2
+  integer :: id_c3(4), id_c2(3) ! Ids of the layer fields and 2-d fields that are posted on the computational domain
+  real, allocatable :: aTLc(:,:,:), aBLc(:,:,:), aCuLc(:,:,:), aCvLc(:,:,:) ! Layer fields on the computational domain
+  real, allocatable :: aB1c(:,:), aCu1c(:,:), aCv1c(:,:) ! 2-d fields on the computational domain [various]
   integer :: id_s1, id_pt, id_vf, id_zv ! More diagnostic ids
   integer :: id_piece, id_vext, id_T1c, id_pu, id_pv, id_psu, id_psv, id_custom, id_unreq, id_xyave
   integer :: i, j, k, is, ie, js, je, isB, ieB, jsB, jeB, nk ! Indices
@@ -522,6 +525,20 @@ subroutine test_output(error)
                               v_extensive=.false., conversion=H_to_m)
   id_zv = register_diag_field('ocean_model', 'dmo_zpoint', fx%diag%axesZL, fx%Time, 'Profile with a method', 'm', &
                               v_cell_method='point', conversion=H_to_m)
+  id_c3(1) = register_diag_field('ocean_model', 'dmo_TLc', fx%diag%axesTL, fx%Time, 'On the computational domain', &
+                                 'm', conversion=H_to_m)
+  id_c3(2) = register_diag_field('ocean_model', 'dmo_BLc', fx%diag%axesBL, fx%Time, 'q field on the ' // &
+                                 'computational domain', 's-1', conversion=T_to_s)
+  id_c3(3) = register_diag_field('ocean_model', 'dmo_CuLc', fx%diag%axesCuL, fx%Time, 'u field on the ' // &
+                                 'computational domain', 'm s-1', conversion=LT_to_vel)
+  id_c3(4) = register_diag_field('ocean_model', 'dmo_CvLc', fx%diag%axesCvL, fx%Time, 'v field on the ' // &
+                                 'computational domain', 'm s-1', conversion=LT_to_vel)
+  id_c2(1) = register_diag_field('ocean_model', 'dmo_B1c', fx%diag%axesB1, fx%Time, 'q 2-d field on the ' // &
+                                 'computational domain', 'm', conversion=H_to_m)
+  id_c2(2) = register_diag_field('ocean_model', 'dmo_Cu1c', fx%diag%axesCu1, fx%Time, 'u 2-d field on the ' // &
+                                 'computational domain', 'm', conversion=H_to_m)
+  id_c2(3) = register_diag_field('ocean_model', 'dmo_Cv1c', fx%diag%axesCv1, fx%Time, 'v 2-d field on the ' // &
+                                 'computational domain', 'm', conversion=H_to_m)
   id_pu = register_diag_field('ocean_model', 'dmo_pu', fx%diag%axesCuL, fx%Time, 'Product at u', 'm2 s-2', &
                               conversion=LT_to_vel**2)
   id_pv = register_diag_field('ocean_model', 'dmo_pv', fx%diag%axesCvL, fx%Time, 'Product at v', 'm2 s-2', &
@@ -575,6 +592,19 @@ subroutine test_output(error)
   call post_data(id_Cu1, aCu1, fx%diag)
   call post_data(id_Cv1, aCv1, fx%diag)
   call post_data(id_custom, aTL(:,:,1:3), fx%diag)
+  ! Fields on the computational domain, which has an extra point in each direction at staggered points.
+  allocate(aTLc, source=aTL(is:ie, js:je, :)) ; allocate(aBLc, source=aBL(isB:ieB, jsB:jeB, :))
+  allocate(aCuLc, source=aCuL(isB:ieB, js:je, :)) ; allocate(aCvLc, source=aCvL(is:ie, jsB:jeB, :))
+  allocate(aB1c, source=aB1(isB:ieB, jsB:jeB)) ; allocate(aCu1c, source=aCu1(isB:ieB, js:je))
+  allocate(aCv1c, source=aCv1(is:ie, jsB:jeB))
+  call post_data(id_c3(1), aTLc, fx%diag, mask=spread(fx%G%mask2dT(is:ie, js:je), 3, nk))
+  ! The masks are those of the grid, as the masks of the diagnostics are for the data domain.
+  call post_data(id_c3(2), aBLc, fx%diag, mask=spread(fx%G%mask2dBu(isB:ieB, jsB:jeB), 3, nk))
+  call post_data(id_c3(3), aCuLc, fx%diag, mask=spread(fx%G%mask2dCu(isB:ieB, js:je), 3, nk))
+  call post_data(id_c3(4), aCvLc, fx%diag, mask=spread(fx%G%mask2dCv(is:ie, jsB:jeB), 3, nk))
+  call post_data(id_c2(1), aB1c, fx%diag, mask=fx%G%mask2dBu(isB:ieB, jsB:jeB))
+  call post_data(id_c2(2), aCu1c, fx%diag, mask=fx%G%mask2dCu(isB:ieB, js:je))
+  call post_data(id_c2(3), aCv1c, fx%diag, mask=fx%G%mask2dCv(is:ie, jsB:jeB))
   ! A profile, a scalar and a static field.
   allocate(colm(nk))
   do k=1,nk ; colm(k) = real(k) * m_to_H ; enddo
@@ -641,6 +671,7 @@ subroutine test_output(error)
   allocate(expect3(1:ie-is+1, 1:je-js+1, nk))
   call fill_exp3(expect3, is, js, 100.0, fx%G%mask2dT)
   call check_var(error, ncid, "dmo_TL", expect3)
+  call check_var(error, ncid, "dmo_TLc", expect3)
   call check_var(error, ncid, "dmo_vext", expect3)
   call check_var(error, ncid, "dmo_custom", expect3(:,:,1:3))
   call check_var(error, ncid, "dmo_piece", expect3)
@@ -661,14 +692,17 @@ subroutine test_output(error)
   allocate(expect3(1:ieB-isB+1, 1:jeB-jsB+1, nk))
   call fill_exp3(expect3, isB, jsB, 200.0, fx%G%mask2dBu)
   call check_var(error, ncid, "dmo_BL", expect3)
+  call check_var(error, ncid, "dmo_BLc", expect3)
   deallocate(expect3)
   allocate(expect3(1:ieB-isB+1, 1:je-js+1, nk))
   call fill_exp3(expect3, isB, js, 300.0, fx%G%mask2dCu)
   call check_var(error, ncid, "dmo_CuL", expect3)
+  call check_var(error, ncid, "dmo_CuLc", expect3)
   deallocate(expect3)
   allocate(expect3(1:ie-is+1, 1:jeB-jsB+1, nk))
   call fill_exp3(expect3, is, jsB, 400.0, fx%G%mask2dCv)
   call check_var(error, ncid, "dmo_CvL", expect3)
+  call check_var(error, ncid, "dmo_CvLc", expect3)
   deallocate(expect3)
 
   allocate(expect3(1:ie-is+1, 1:je-js+1, nk+1))
@@ -702,14 +736,17 @@ subroutine test_output(error)
   allocate(expect2(1:ieB-isB+1, 1:jeB-jsB+1))
   call fill_exp2(expect2, isB, jsB, 910.0, fx%G%mask2dBu)
   call check_var(error, ncid, "dmo_B1", reshape(expect2, [size(expect2,1), size(expect2,2), 1]))
+  call check_var(error, ncid, "dmo_B1c", reshape(expect2, [size(expect2,1), size(expect2,2), 1]))
   deallocate(expect2)
   allocate(expect2(1:ieB-isB+1, 1:je-js+1))
   call fill_exp2(expect2, isB, js, 920.0, fx%G%mask2dCu)
   call check_var(error, ncid, "dmo_Cu1", reshape(expect2, [size(expect2,1), size(expect2,2), 1]))
+  call check_var(error, ncid, "dmo_Cu1c", reshape(expect2, [size(expect2,1), size(expect2,2), 1]))
   deallocate(expect2)
   allocate(expect2(1:ie-is+1, 1:jeB-jsB+1))
   call fill_exp2(expect2, is, jsB, 930.0, fx%G%mask2dCv)
   call check_var(error, ncid, "dmo_Cv1", reshape(expect2, [size(expect2,1), size(expect2,2), 1]))
+  call check_var(error, ncid, "dmo_Cv1c", reshape(expect2, [size(expect2,1), size(expect2,2), 1]))
   deallocate(expect2)
 
   ! The profile and the scalar.

@@ -34,7 +34,8 @@ call set_test_diagnostics([character(len=60) :: &
     'ocean_model:dmo_conv_c', 'ocean_model:dmo_mask3', 'ocean_model:dmo_mask2', 'ocean_model:dmo_piece', &
     'ocean_model:dmo_vext', 'ocean_model:dmo_pu', 'ocean_model:dmo_pv', 'ocean_model:dmo_psu', &
     'ocean_model:dmo_psv', 'ocean_model:dmo_custom', 'ocean_model:dmo_static1', &
-    'ocean_model:dmo_point', 'ocean_model:dmo_vfalse', 'ocean_model:dmo_zpoint'])
+    'ocean_model:dmo_TLc', 'ocean_model:dmo_BLc', 'ocean_model:dmo_CuLc', 'ocean_model:dmo_CvLc', &
+    'ocean_model:dmo_B1c', 'ocean_model:dmo_Cu1c', 'ocean_model:dmo_Cv1c', 'ocean_model:dmo_point', 'ocean_model:dmo_vfalse', 'ocean_model:dmo_zpoint'])
 call test_infra_init()
 call set_test_grid_params(rescaled=.true.)
 call run_unit_test_driver(collect_tests, "test_MOM_diag_mediator_rescaled")
