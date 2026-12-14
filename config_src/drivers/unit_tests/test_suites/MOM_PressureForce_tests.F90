@@ -43,7 +43,7 @@ use MOM_PressureForce, only : PressureForce, PressureForce_init, PressureForce_C
 use MOM_self_attr_load, only : SAL_CS, SAL_init, SAL_end
 use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end
 use MOM_testdrive_utils, only : check, check_real, to_string
-use MOM_tidal_forcing, only : tidal_forcing_CS, tidal_forcing_init, tidal_forcing_end
+use MOM_tidal_forcing, only : tidal_forcing_CS, tidal_forcing_init, tidal_forcing_end, calc_tidal_forcing
 use MOM_time_manager, only : set_calendar_type, GREGORIAN
 use MOM_variables, only : thermo_var_ptrs, accel_diag_ptrs
 use testdrive, only : error_type, new_unittest, unittest_type
@@ -112,6 +112,8 @@ subroutine collect_tests(tests)
     new_unittest("a reduced gravity scales the surface pressure gradient", test_reduced_gravity), &
     new_unittest("the pressure anomaly coefficients and surface height", test_pbce_eta), &
     new_unittest("self-attraction and loading adds a geopotential anomaly", test_sal), &
+    new_unittest("self-attraction and loading of a non-Boussinesq fluid with an equation of state", test_sal_eos), &
+    new_unittest("tides in the Montgomery potential form add the gradient of the tide", test_tides_mont), &
     new_unittest("vertical reconstruction of temperature and salinity", test_ale), &
     new_unittest("a bulk mixed layer is handled", test_mixed_layer) ]
 end subroutine collect_tests
@@ -571,29 +573,32 @@ subroutine test_reduced_gravity(error)
   type(pf_state), target :: st ! The state
   real :: a(5), dm, gfs ! The expected accelerations [m s-2], the change in top layer thickness [m or kg m-2], and
                          ! the ratio of the reduced gravity to g [nondim]
-  integer :: k, i
+  integer :: k, i, n
 
   gfs = 0.5
-  call init_pf(fx, st, "pf_gfs", [ character(len=60) :: 'DEBUG = False' ], gfs=gfs)
-  do i=fx%G%isd,fx%G%ied
-    st%h(i,:,1) = st%h(i,:,1) * (1.0 + dh_frac*real(i - fx%G%isc))
+  do n=1,2
+    call init_pf(fx, st, "pf_gfs", [ character(len=60) :: 'DEBUG = False', pgf_lines(n==1) ], gfs=gfs)
+    do i=fx%G%isd,fx%G%ied
+      st%h(i,:,1) = st%h(i,:,1) * (1.0 + dh_frac*real(i - fx%G%isc))
+    enddo
+    dm = dh_frac * layer_mks(fx)
+    do k=1,5
+      if (fx%GV%Boussinesq) then
+        a(k) = -gfs * (fx%GV%Rlay(1)/fx%GV%Rho0) * g_mks(fx) * dm / dx_mks(fx)
+      else
+        a(k) = -(g_mks(fx) * dm / dx_mks(fx)) * (1.0/(fx%GV%Rlay(k)*fx%US%R_to_kg_m3) + &
+                                                 (gfs - 1.0) / (fx%GV%Rlay(1)*fx%US%R_to_kg_m3))
+      endif
+    enddo
+    call run_pf(fx, st)
+    call check_real(error, err_u(fx, st, uniform_expect(fx, a), abs(a(1))), 0.0, thr=1.0e-8, &
+                    more="zonal acceleration of a tilted surface with a reduced gravity, "// &
+                    merge("finite volume", "Montgomery   ", n==1))
+    if (fx%GV%Boussinesq) &
+      call check_real(error, st%pbce(fx%G%isc,fx%G%jsc,1) / (fx%GV%g_prime(1)*fx%GV%H_to_Z), 1.0, thr=1.0e-12, &
+                      more="pbce of the top layer follows the reduced gravity")
+    call finish_pf(fx, st)
   enddo
-  dm = dh_frac * layer_mks(fx)
-  do k=1,5
-    if (fx%GV%Boussinesq) then
-      a(k) = -gfs * (fx%GV%Rlay(1)/fx%GV%Rho0) * g_mks(fx) * dm / dx_mks(fx)
-    else
-      a(k) = -(g_mks(fx) * dm / dx_mks(fx)) * (1.0/(fx%GV%Rlay(k)*fx%US%R_to_kg_m3) + &
-                                               (gfs - 1.0) / (fx%GV%Rlay(1)*fx%US%R_to_kg_m3))
-    endif
-  enddo
-  call run_pf(fx, st)
-  call check_real(error, err_u(fx, st, uniform_expect(fx, a), abs(a(1))), 0.0, thr=1.0e-8, &
-                  more="zonal acceleration of a tilted surface with a reduced gravity")
-  if (fx%GV%Boussinesq) &
-    call check_real(error, st%pbce(fx%G%isc,fx%G%jsc,1) / (fx%GV%g_prime(1)*fx%GV%H_to_Z), 1.0, thr=1.0e-12, &
-                    more="pbce of the top layer follows the reduced gravity")
-  call finish_pf(fx, st)
 end subroutine test_reduced_gravity
 
 !> The pressure anomaly coefficients pbce, and the sea surface height or bottom mass eta, follow from their
@@ -718,6 +723,82 @@ subroutine test_sal(error)
     call finish_pf(fx, st)
   enddo
 end subroutine test_sal
+
+!> In the Montgomery potential form of the non-Boussinesq equations with an equation of state, the scalar
+!! approximation of the self-attraction and loading is the scalar s times the sea surface height anomaly, which is
+!! the sum over the layers of the mass per unit area h_k times the specific volume of the layer, and the
+!! acceleration it adds is g/dx times its change from one cell to the next.  Here the salinity increases to the east
+!! by dS_dcell per cell, the layers are all of the same mass, and the difference between the accelerations with and
+!! without the self-attraction and loading is compared with this expression.  The Boussinesq equations are not tested.
+subroutine test_sal_eos(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type) :: fx ! The test fixture
+  type(pf_state), target :: st ! The state
+  real, allocatable :: pf_plain(:,:,:) ! The accelerations without the self-attraction and loading [L T-2 ~> m s-2]
+  real :: expect, ssh_i, ssh_ip ! The expected change [m s-2] and the sea surface height anomalies of two cells [m]
+  real, parameter :: sal_scalar = 0.1 ! The scalar of the self-attraction and loading [nondim]
+  integer :: n, i, k
+
+  do n=1,2
+    call init_pf(fx, st, "pf_sal_eos", [ character(len=60) :: 'CALCULATE_SAL = '//merge('True ', 'False', n == 2), &
+                 'SAL_SCALAR_APPROX = True', 'SAL_SCALAR_VALUE = 0.1', pgf_lines(.false.), eos_lines ], &
+                 use_sal=(n == 2))
+    call set_eos_state(fx, st, dS_dcell, 0.0)
+    call run_pf(fx, st)
+    if (n == 1) then
+      allocate(pf_plain, source=st%PFu)
+    elseif (.not.fx%GV%Boussinesq) then
+      do i=0,4
+        ssh_i = 0.0 ; ssh_ip = 0.0
+        do k=1,5
+          ssh_i = ssh_i + layer_mks(fx) / rho_eos(S_ref_ppt + dS_dcell*real(i))
+          ssh_ip = ssh_ip + layer_mks(fx) / rho_eos(S_ref_ppt + dS_dcell*real(i+1))
+        enddo
+        expect = g_mks(fx) * sal_scalar * (ssh_ip - ssh_i) / dx_mks(fx)
+        do k=1,5
+          call check_real(error, (st%PFu(fx%G%isc+i,fx%G%jsc,k) - pf_plain(fx%G%isc+i,fx%G%jsc,k)) * &
+                          fx%US%L_T2_to_m_s2 / abs(expect), expect / abs(expect), thr=1.0e-6, &
+                          more="self-attraction and loading with an equation of state in the Montgomery form")
+        enddo
+      enddo
+    endif
+    call finish_pf(fx, st)
+  enddo
+  deallocate(pf_plain)
+end subroutine test_sal_eos
+
+!> The tidal forcing in the Montgomery potential form, with the equilibrium tide and the read-in self-attraction and
+!! loading of the tidal forcing code, adds the gradient of the tidal height anomaly e to the acceleration of a flat
+!! sea surface with equal layers, g*de/dx for the non-Boussinesq equations and (rho_k/Rho0)*g*de/dx for a layer of
+!! density rho_k in the Boussinesq ones, as the other form of the pressure force does for the same tide.
+subroutine test_tides_mont(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type) :: fx ! The test fixture
+  type(pf_state), target :: st ! The state
+  real, allocatable :: e_eq(:,:), e_sal(:,:) ! The equilibrium tide and the tidal SAL [Z ~> m]
+  real :: expect(0:4,5), scale, rho ! The expected accelerations [m s-2], their largest size [m s-2] and the
+                                   ! ratio of the layer density to the reference density [nondim]
+  integer :: s, k
+
+  call init_pf(fx, st, "pf_mont_tides", [ character(len=60) :: 'TIDES = True', 'TIDE_M2 = True', 'TIDE_K1 = True', &
+               'CALCULATE_SAL = False', pgf_lines(.false.) ], use_tides=.true.)
+  allocate(e_eq(fx%G%isd:fx%G%ied,fx%G%jsd:fx%G%jed), e_sal(fx%G%isd:fx%G%ied,fx%G%jsd:fx%G%jed))
+  call calc_tidal_forcing(fx%Time, e_eq, e_sal, fx%G, fx%US, st%tides)
+  do k=1,5 ; do s=0,4
+    rho = 1.0 ; if (fx%GV%Boussinesq) rho = fx%GV%Rlay(k) / fx%GV%Rho0
+    expect(s,k) = rho * g_mks(fx) * ((e_eq(fx%G%isc+s+1,fx%G%jsc) + e_sal(fx%G%isc+s+1,fx%G%jsc)) - &
+                  (e_eq(fx%G%isc+s,fx%G%jsc) + e_sal(fx%G%isc+s,fx%G%jsc))) * fx%US%Z_to_m / dx_mks(fx)
+  enddo ; enddo
+  scale = maxval(abs(expect))
+  call check(error, scale > 1.0e-10, more="the tide has a gradient")
+  call run_pf(fx, st)
+  do k=1,5 ; do s=0,4
+    call check_real(error, st%PFu(fx%G%isc+s,fx%G%jsc,k)*fx%US%L_T2_to_m_s2 / scale, expect(s,k) / scale, &
+                    thr=1.0e-7, more="acceleration of the tide of a flat surface in the Montgomery form")
+  enddo ; enddo
+  deallocate(e_eq, e_sal)
+  call finish_pf(fx, st)
+end subroutine test_tides_mont
 
 !> Vertical reconstructions of the temperature and salinity do not change the accelerations of a state in which
 !! the density varies linearly in x and the other variations are the same everywhere in x, or the acceleration of a
