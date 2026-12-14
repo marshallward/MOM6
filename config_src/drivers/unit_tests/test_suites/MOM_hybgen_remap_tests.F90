@@ -17,9 +17,10 @@ module MOM_hybgen_remap_tests
 use MOM_hybgen_remap, only : hybgen_plm_coefs, hybgen_ppm_coefs, hybgen_weno_coefs
 use Recon1d_PLM_hybgen, only : PLM_hybgen
 use Recon1d_PPM_hybgen_v1, only : PPM_hybgen_v1
+use Recon1d_PPM_CWK, only : PPM_CWK
 use MOM_remapping, only : remapping_CS, initialize_remapping, remapping_core_h, end_remapping
 use testdrive, only : error_type, new_unittest, unittest_type, to_string
-use MOM_testdrive_utils, only : check_real, check_real_array
+use MOM_testdrive_utils, only : check, check_real, check_real_array
 
 implicit none ; private
 
@@ -68,6 +69,8 @@ subroutine collect_tests(tests)
     new_unittest("WENO is symmetric under reversing the column", test_weno_reversal), &
     new_unittest("PLM_hybgen reconstruction agrees with hybgen_plm_coefs", test_plm_vs_recon1d), &
     new_unittest("PPM_hybgen_v1 reconstruction agrees with hybgen_ppm_coefs for linear data", test_ppm_vs_recon1d), &
+    new_unittest("PPM consistency check flags damaged reconstructions", test_ppm_check), &
+    new_unittest("PPM_CWK position of a value in a cell with equal edge values", test_ppm_cwk_flat_cell), &
     new_unittest("Remapping with the hybgen schemes conserves the column integral", test_remap_conservation) ]
 end subroutine collect_tests
 
@@ -596,6 +599,63 @@ subroutine test_ppm_vs_recon1d(error)
     call check_real(error, r%ur(k), edges(k,2,1), thr=tol, more="right edge, layer "//to_string(k))
   enddo
 end subroutine test_ppm_vs_recon1d
+
+!> The consistency check of a PPM reconstruction reports nothing for an intact reconstruction of monotonic data, a
+!! mismatch with the cell means, an extremum inside the first cell (unless the end cells are not checked) and an
+!! edge value of an interior cell that is outside the neighboring cell means.  The debugging flag is also set.
+subroutine test_ppm_check(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(PPM_hybgen_v1) :: r ! The reconstruction being checked
+  real :: u(5), h(5) ! Cell means [A] and widths [H]
+  real :: ul1, ur3 ! The saved edge values [A]
+
+  h(:) = 1.0 ; u = [1.0, 2.0, 3.0, 4.0, 5.0]
+  call r%init(5, h_neglect=thin)
+  call r%reconstruct(h, u)
+  call check(error, .not. r%check_reconstruction(h, u), more="an intact reconstruction of monotonic data passes")
+  call check(error, r%check_reconstruction(h, u + [0.0, 0.0, 1.0e-3, 0.0, 0.0]), &
+             more="cell means that differ from the reconstructed ones are flagged")
+  ul1 = r%ul(1)
+  r%ul(1) = u(1) + 2.0 ! A left edge value above the mean while the right edge value is also above it
+  r%ur(1) = u(1) + 0.5
+  call check(error, r%check_reconstruction(h, u), more="an extremum inside the first cell is flagged")
+  r%check_end_cells = .false.
+  call check(error, .not. r%check_reconstruction(h, u), more="an extremum inside the first cell is ignored when "// &
+             "the end cells are not checked")
+  r%check_end_cells = .true.
+  r%ul(1) = ul1
+  ur3 = r%ur(3)
+  r%ur(3) = u(4) + 1.0 ! A right edge value beyond the mean of the next cell
+  call check(error, r%check_reconstruction(h, u), more="an edge value beyond the next cell mean is flagged")
+  r%ur(3) = ur3
+  call check(error, .not. r%debug, more="debugging is off by default")
+  call r%set_debug()
+  call check(error, r%debug, more="set_debug turns the debugging flag on")
+end subroutine test_ppm_check
+
+!> The position at which the PPM_CWK parabola reaches a value in a cell whose edge values are equal is
+!! inferred from the neighboring cells: at the right edge (1) where the neighbors increase, the left edge (0) where
+!! they decrease and the middle (0.5) where they are equal.
+subroutine test_ppm_cwk_flat_cell(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(PPM_CWK) :: r ! The reconstruction
+  real :: u(5), h(5) ! Cell means [A] and widths [H]
+  integer :: n
+
+  h(:) = 1.0
+  do n=1,3
+    if (n == 1) u = [1.0, 2.0, 3.0, 4.0, 5.0]
+    if (n == 2) u = [5.0, 4.0, 3.0, 2.0, 1.0]
+    if (n == 3) u = [3.0, 3.0, 3.0, 3.0, 3.0]
+    call r%init(5, h_neglect=thin)
+    call r%reconstruct(h, u)
+    ! Make cell 3 a cell with equal edge values
+    r%ul(3) = u(3) ; r%ur(3) = u(3)
+    if (n == 3) then ; r%ul(4) = u(3) ; r%ur(2) = u(3) ; endif
+    call check_real(error, r%x(3, u(3) + 0.1), merge(0.5, merge(1.0, 0.0, n == 1), n == 3), thr=0.0, &
+                    more="position in a flat cell, case "//to_string(n))
+  enddo
+end subroutine test_ppm_cwk_flat_cell
 
 !> Remapping a column onto a different grid with each of the hybgen schemes conserves the column integral
 !! of the scalar, reproduces constants and, on a column with no extrema, stays within the data range.
