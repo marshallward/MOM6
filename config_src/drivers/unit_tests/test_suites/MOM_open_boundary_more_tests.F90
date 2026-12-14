@@ -23,7 +23,11 @@ use MOM_open_boundary, only : set_initialized_OBC_tracer_reservoirs, setup_OBC_t
 use MOM_open_boundary, only : rotate_OBC_config, initialize_segment_data, rotate_OBC_segment_direction
 use MOM_open_boundary, only : open_boundary_setup_vert
 use MOM_hor_index, only : hor_index_type, rotate_hor_index
-use MOM_restart, only : set_initialized
+use MOM_restart, only : set_initialized, restart_init
+use MOM_open_boundary, only : set_obgc_segments_props, register_obgc_segments, fill_obgc_segments
+use MOM_open_boundary, only : register_temp_salt_segments, open_boundary_register_restarts, OBC_segment_type
+use MOM_tracer_registry, only : tracer_registry_init, register_tracer, tracer_registry_end
+use MOM_restart, only : restart_end
 use MOM_open_boundary, only : update_OBC_tracer_data, initialize_OBC_tracer_reservoirs, fill_temp_salt_segments
 use MOM_open_boundary_tests, only : obc_case, obc_state, begin_case, end_case, setup_obc_state, end_obc_state
 use MOM_open_boundary_tests, only : four_segments, set_normal_profiles, ratio_in_layer, radiation_weight
@@ -71,6 +75,18 @@ character(len=140), parameter :: file_segments(11) = [ character(len=140) :: &
     'OBC_SEGMENT_004 = "J=4,I=N:0,SIMPLE"', &
     'OBC_SEGMENT_004_DATA = "V=file:obc_data.nc(v),TEMP=value:9.0,SALT=value:33.0"' ] !< The parameters
 
+!> The parameters of three segments with data from the file obc_brush.nc on the supergrid, with brushcutter mode and
+!! the bugs of the horizontal indexing turned off.
+character(len=140), parameter :: brush_segments(10) = [ character(len=140) :: &
+    'OBC_NUMBER_OF_SEGMENTS = 3', 'ENABLE_BUGS_BY_DEFAULT = False', 'OBC_REMAPPING_SCHEME = "PCM"', &
+    'BRUSHCUTTER_MODE = True', &
+    'OBC_SEGMENT_001 = "I=0,J=N:0,SIMPLE"', 'OBC_SEGMENT_001_DATA = "U=file:obc_brush.nc(u),TEMP=value:10.0,SALT=value:35.0"', &
+    'OBC_SEGMENT_002 = "I=N,J=0:N,SIMPLE,SIMPLE_TAN"', &
+    'OBC_SEGMENT_002_DATA = "U=file:obc_brush.nc(u),V=file:obc_brush.nc(v),TEMP=value:12.0,SALT=value:34.0"', &
+    'OBC_SEGMENT_003 = "J=2,I=0:N,SIMPLE,SIMPLE_GRAD"', &
+    'OBC_SEGMENT_003_DATA = "V=file:obc_brush.nc(v),DUDY=file:obc_brush.nc(dudy),'// &
+    'TEMP=value:8.0,SALT=value:36.0"' ] !< The parameters
+
 !> A variable of a netCDF file with a time axis, of the data of the segments
 type :: nc_var
   character(len=40) :: name !< The name of the variable
@@ -98,7 +114,9 @@ subroutine collect_tests(testsuite)
     new_unittest("tidal constituents given by value", test_tides), &
     new_unittest("the negligible thicknesses of the remapping depend on the vertical coordinate", &
                  test_remap_neglect), &
-    new_unittest("segment data from a file is interpolated in time and remapped", test_file_data) ]
+    new_unittest("segment data from a file is interpolated in time and remapped", test_file_data), &
+    new_unittest("segment data from a file on the supergrid of the brushcutter mode", test_brushcutter_data), &
+    new_unittest("tracers from outside the model are registered and filled on the segments", test_obgc_segments) ]
 end subroutine collect_tests
 
 !> Oblique radiation, and nudging, of the tangential velocity and its normal gradient.  For velocity profiles that
@@ -1322,5 +1340,217 @@ subroutine test_file_data(error)
   end associate
   call end_obc_state(fx, st)
 end subroutine test_file_data
+
+!> Write the netCDF file of the data of the segments of brush_segments on the supergrid, with 13 entries along the
+!! western and eastern segments and 17 along the southern one, and two records at 0 and 10 days.
+subroutine write_brush_file(filename)
+  character(len=*), intent(in) :: filename !< The name of the file to write
+  type(nc_var) :: v(10)
+  integer :: ncid, dim_x(2), dim_y(2), dim_z, dim_t, var_t, n, ids(4)
+
+  v(1) = make_var("u_segment_001", 1, 13, 2, 1.0) ; v(2) = make_var("dz_u_segment_001", 1, 13, 2, 0.0, [400.0, 600.0])
+  v(3) = make_var("u_segment_002", 1, 13, 2, -0.5) ; v(4) = make_var("dz_u_segment_002", 1, 13, 2, 0.0, [400.0, 600.0])
+  v(5) = make_var("v_segment_002", 1, 13, 2, 0.3) ; v(6) = make_var("dz_v_segment_002", 1, 13, 2, 0.0, [400.0, 600.0])
+  v(7) = make_var("v_segment_003", 17, 1, 2, 0.7) ; v(8) = make_var("dz_v_segment_003", 17, 1, 2, 0.0, [400.0, 600.0])
+  v(9) = make_var("dudy_segment_003", 17, 1, 2, 1.0e-5)
+  v(10) = make_var("dz_dudy_segment_003", 17, 1, 2, 0.0, [400.0, 600.0])
+  call nc_check(nf90_create(filename, NF90_CLOBBER, ncid))
+  call nc_check(nf90_def_dim(ncid, "x1", 1, dim_x(1))) ; call nc_check(nf90_def_dim(ncid, "x17", 17, dim_x(2)))
+  call nc_check(nf90_def_dim(ncid, "y13", 13, dim_y(1))) ; call nc_check(nf90_def_dim(ncid, "y1", 1, dim_y(2)))
+  call nc_check(nf90_def_dim(ncid, "z2", 2, dim_z))
+  call nc_check(nf90_def_dim(ncid, "Time", NF90_UNLIMITED, dim_t))
+  call nc_check(nf90_def_var(ncid, "Time", NF90_DOUBLE, [dim_t], var_t))
+  call nc_check(nf90_put_att(ncid, var_t, "cartesian_axis", "T"))
+  call nc_check(nf90_put_att(ncid, var_t, "units", "days since 0001-01-01 00:00:00"))
+  call nc_check(nf90_put_att(ncid, var_t, "calendar", "gregorian"))
+  do n=1,size(v)
+    ids(1) = dim_x(merge(1, 2, size(v(n)%a, 1) == 1)) ; ids(2) = dim_y(merge(1, 2, size(v(n)%a, 2) == 13))
+    ids(3) = dim_z ; ids(4) = dim_t
+    call nc_check(nf90_def_var(ncid, trim(v(n)%name), NF90_DOUBLE, ids, v(n)%id))
+  enddo
+  call nc_check(nf90_enddef(ncid))
+  call nc_check(nf90_put_var(ncid, var_t, [0.0, 10.0]))
+  do n=1,size(v) ; call nc_check(nf90_put_var(ncid, v(n)%id, v(n)%a)) ; enddo
+  call nc_check(nf90_close(ncid))
+end subroutine write_brush_file
+
+!> In brushcutter mode the file holds the data on the supergrid, with entries 2n+1 at the nodes n = 0, 1, ... along a
+!! segment and entries 2m at the faces m = 1, 2, ..., so that a face of the segment gets the entry of twice its number
+!! and a node gets the odd entry before the face that follows it.  Face data (the normal velocity) and node data (the
+!! tangential velocity and gradient) are read from the right entries, and remapped from the thicknesses of 400 and
+!! 600 m as in test_file_data.  With the bug of the horizontal indexing (OBC_HOR_INDEXING_BUG) the faces are given the
+!! odd entry 2m-1, the same as the node before them.
+subroutine test_brushcutter_data(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type), target :: fx
+  type(obc_state), target :: st
+  type(ocean_OBC_type), pointer :: OBC ! The open boundaries
+  real :: dz_dst(5), vals(2), f ! The new thicknesses [m], source values [various] and the time fraction [nondim]
+  real, parameter :: dzA(2) = [400.0, 600.0] ! The thicknesses of the source columns [m]
+  character(len=140) :: params(11)
+  integer :: tt, m, kz, io, jo, bug, e_face, e_node
+  type(time_type) :: Time
+
+  call set_calendar_type(GREGORIAN)
+  call write_brush_file("obc_brush.nc")
+  dz_dst(:) = 200.0
+  do bug=0,1
+    params(1:10) = brush_segments
+    params(11) = merge('OBC_HOR_INDEXING_BUG = True ', 'OBC_HOR_INDEXING_BUG = False', bug == 1)
+    call setup_obc_state(fx, st, "obc_brush_data", params)
+    OBC => st%cs%OBC
+    io = fx%G%isc - 1 ; jo = fx%G%jsc - 1
+    call check(error, OBC%brushcutter_mode, .true., more="brushcutter mode is on")
+    call check(error, OBC%hor_index_bug, (bug == 1), more="the horizontal indexing bug is set as requested")
+    associate (G => fx%G, GV => fx%GV, US => fx%US)
+      do tt=1,3
+        f = 0.25*real(tt-1)
+        Time = set_time(nint(f*10.0*86400.0))
+        call read_OBC_dynamics_data(G, GV, US, OBC, st%tv, st%h, Time)
+        call update_OBC_dynamics_data(G, GV, US, OBC, st%h, Time)
+        do m=1,6
+          e_face = 2*m - bug
+          vals = [(file_value(1.0, e_face, kz, 0) + 0.5*f, kz=1,2)]
+          call check_real_array(error, OBC%segment(1)%normal_vel(io,m+jo,:)*US%L_T_to_m_s, &
+                                overlap_average(dzA, vals, dz_dst), thr=1.0e-12, &
+                                more="normal velocity on the faces of the supergrid, west segment")
+          vals = [(file_value(-0.5, e_face, kz, 0) + 0.5*f, kz=1,2)]
+          call check_real_array(error, OBC%segment(2)%normal_vel(8+io,m+jo,:)*US%L_T_to_m_s, &
+                                overlap_average(dzA, vals, dz_dst), thr=1.0e-12, &
+                                more="normal velocity on the faces of the supergrid, east segment")
+        enddo
+        do m=1,8
+          e_face = 2*m - bug
+          vals = [(file_value(0.7, e_face, kz, 0) + 0.5*f, kz=1,2)]
+          call check_real_array(error, OBC%segment(3)%normal_vel(m+io,2+jo,:)*US%L_T_to_m_s, &
+                                overlap_average(dzA, vals, dz_dst), thr=1.0e-12, &
+                                more="normal velocity on the faces of the supergrid, south segment")
+        enddo
+        if (bug == 0) then
+          do m=1,9
+            vals = [(file_value(1.0e-5, 2*m - 1, kz, 0) + 0.5*f, kz=1,2)]
+            call check_real_array(error, OBC%segment(3)%tangential_grad(m-1+io,2+jo,:)*US%s_to_T, &
+                                  overlap_average(dzA, vals, dz_dst), thr=1.0e-12, &
+                                  more="tangential gradient at the nodes of the supergrid")
+          enddo
+          do m=1,7
+            e_node = 2*m - 1
+            vals = [(file_value(0.3, e_node, kz, 0) + 0.5*f, kz=1,2)]
+            call check_real_array(error, OBC%segment(2)%tangential_vel(8+io,m-1+jo,:)*US%L_T_to_m_s, &
+                                  overlap_average(dzA, vals, dz_dst), thr=1.0e-12, &
+                                  more="tangential velocity at the nodes of the supergrid")
+          enddo
+        endif
+      enddo
+    end associate
+    call end_obc_state(fx, st)
+  enddo
+end subroutine test_brushcutter_data
+
+!> A tracer from outside the model, "dye", has its properties set by set_obgc_segments_props (a source file that is
+!! not used, a variable name, and factors of 2 and 3 for the inward and outward length scales of the reservoirs), and
+!! the segments then hold it as the third tracer after temperature and salinity.  The properties are read back from
+!! the field of the segments, in the order that they are given, and the tracer is found by its name.  The interior
+!! values of the dye are 100 + k + i/10 + j/100 for the global indices i and j of the cell in layer k, and
+!! fill_obgc_segments copies the value of the cell next to each face of the segment (the first cell for western and
+!! southern segments, and the last for eastern and northern ones) to the tracer of the segment, and also to
+!! the reservoir of the segment unless the tracer was initialized.  With the bug of the initialization of the
+!! reservoirs (OBC_RESERVOIR_INIT_BUG) the reservoirs of the open boundaries are also set.
+subroutine test_obgc_segments(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type), target :: fx
+  type(obc_state), target :: st
+  type(ocean_OBC_type), pointer :: OBC ! The open boundaries
+  real, allocatable, target :: dye(:,:,:) ! The interior dye [conc]
+  real, pointer :: dye_ptr(:,:,:) ! A pointer to the dye [conc]
+  character(len=100) :: params(12)
+  character(len=32) :: tr_name ! The tracer name, with the length that the tracer lookup requires
+  integer :: bug, io, jo, i, j, k, n, m
+
+  do bug=0,1
+    tr_name = "dye"
+    params(1:11) = radiating_segments
+    params(12) = merge('OBC_RESERVOIR_INIT_BUG = True ', 'OBC_RESERVOIR_INIT_BUG = False', bug == 1)
+    call begin_case(fx, "obc_obgc", params, st%cs)
+    OBC => st%cs%OBC
+    associate (G => fx%G, GV => fx%GV, US => fx%US)
+      io = G%isc - 1 ; jo = G%jsc - 1
+      allocate(st%T(G%isd:G%ied,G%jsd:G%jed,GV%ke), st%S(G%isd:G%ied,G%jsd:G%jed,GV%ke))
+      allocate(st%h(G%isd:G%ied,G%jsd:G%jed,GV%ke), source=200.0*GV%m_to_H)
+      allocate(dye(G%isd:G%ied,G%jsd:G%jed,GV%ke))
+      do k=1,GV%ke ; do j=G%jsd,G%jed ; do i=G%isd,G%ied
+        st%T(i,j,k) = (5.0 + k + 0.1*(i-io) + 0.01*(j-jo)) * US%degC_to_C
+        st%S(i,j,k) = (30.0 + k + 0.1*(i-io) + 0.01*(j-jo)) * US%ppt_to_S
+        dye(i,j,k) = 100.0 + k + 0.1*(i-io) + 0.01*(j-jo)
+      enddo ; enddo ; enddo
+      st%tv%T => st%T ; st%tv%S => st%S
+      call set_obgc_segments_props(OBC, "dye", "none", "dye_var", 2.0, 3.0)
+      call check(error, OBC%num_obgc_tracers, 1, more="one tracer from outside the model")
+      call tracer_registry_init(fx%PF, st%Reg)
+      call register_tracer(st%T, st%Reg, fx%PF, G%HI, GV, name='temp')
+      call register_tracer(st%S, st%Reg, fx%PF, G%HI, GV, name='salt')
+      call register_tracer(dye, st%Reg, fx%PF, G%HI, GV, name='dye')
+      call restart_init(fx%PF, st%restart_CS)
+      call open_boundary_setup_vert(GV, US, OBC)
+      call register_temp_salt_segments(GV, US, OBC, st%Reg, fx%PF)
+      call register_obgc_segments(GV, OBC, st%Reg, fx%PF, tr_name)
+      call open_boundary_register_restarts(G%HI, fx%GV, US, OBC, st%Reg, fx%PF, st%restart_CS, .true.)
+      call initialize_segment_data(GV, US, OBC, fx%PF, 0, .true.)
+      do n=1,4
+        call check(error, OBC%segment(n)%num_fields, 14, more="the segment has one more field than the 13 physical ones")
+        call check(error, trim(OBC%segment(n)%field(14)%name), "dye", more="the name of the tracer from outside")
+        call check(error, OBC%segment(n)%field(14)%bgc_tracer, .true., more="the field is marked as a tracer from outside")
+        call check(error, OBC%segment(n)%field(14)%tr_index, 3, more="the dye is the third tracer of the segment")
+        call check(error, OBC%segment(n)%field(14)%use_IO, .false., more="the source file none is not read")
+        call check_real(error, OBC%segment(n)%field(14)%resrv_lfac_in, 2.0, thr=0.0, more="inward length scale factor")
+        call check_real(error, OBC%segment(n)%field(14)%resrv_lfac_out, 3.0, thr=0.0, more="outward length scale factor")
+        call check(error, OBC%segment(n)%tr_Reg%ntseg, 3, more="three tracers are registered on the segment")
+      enddo
+      call check(error, all(OBC%tracer_x_reservoirs_used(1:3)), .true., more="the dye has a reservoir on the x segments")
+      call check(error, all(OBC%tracer_y_reservoirs_used(1:3)), .true., more="the dye has a reservoir on the y segments")
+      dye_ptr => dye
+      call fill_obgc_segments(G, GV, OBC, dye_ptr, "dye")
+      ! The first face of each segment: j=1 for west and east, i=1 for south and north; the next faces add 1 to j or i.
+      do m=1,6
+        do k=1,GV%ke
+          call check_real(error, OBC%segment(1)%tr_Reg%Tr(3)%t(io,m+jo,k), 100.0 + k + 0.1*1.0 + 0.01*m, thr=1.0e-12, &
+                          more="dye on the west segment is the value of the first cell")
+          call check_real(error, OBC%segment(2)%tr_Reg%Tr(3)%t(8+io,m+jo,k), 100.0 + k + 0.1*8.0 + 0.01*m, &
+                          thr=1.0e-12, more="dye on the east segment is the value of the last cell")
+          call check_real(error, OBC%segment(1)%tr_Reg%Tr(3)%tres(io,m+jo,k), 100.0 + k + 0.1*1.0 + 0.01*m, &
+                          thr=1.0e-12, more="the reservoir of the dye on the west segment is set to the same")
+        enddo
+      enddo
+      do m=1,8
+        do k=1,GV%ke
+          call check_real(error, OBC%segment(3)%tr_Reg%Tr(3)%t(m+io,jo,k), 100.0 + k + 0.1*m + 0.01*1.0, thr=1.0e-12, &
+                          more="dye on the south segment is the value of the first row")
+          call check_real(error, OBC%segment(4)%tr_Reg%Tr(3)%t(m+io,6+jo,k), 100.0 + k + 0.1*m + 0.01*6.0, &
+                          thr=1.0e-12, more="dye on the north segment is the value of the last row")
+        enddo
+      enddo
+      ! The reservoirs of the open boundaries are only set with the bug
+      do k=1,GV%ke
+        call check_real(error, OBC%tres_x(io,3+jo,k,3), merge(100.0 + k + 0.1*1.0 + 0.01*3.0, 0.0, bug == 1), &
+                        thr=1.0e-12, more="the x reservoir of the dye is only set with the bug of the initialization")
+        call check_real(error, OBC%tres_y(4+io,jo,k,3), merge(100.0 + k + 0.1*4.0 + 0.01*1.0, 0.0, bug == 1), &
+                        thr=1.0e-12, more="the y reservoir of the dye is only set with the bug of the initialization")
+      enddo
+    end associate
+    call end_obc_state_obgc(fx, st, dye)
+  enddo
+end subroutine test_obgc_segments
+
+!> Release the structures of a case that was set up by test_obgc_segments
+subroutine end_obc_state_obgc(fx, st, dye)
+  type(test_fixture_type), intent(inout) :: fx !< The model setup
+  type(obc_state),         intent(inout) :: st !< The state to release
+  real, allocatable,       intent(inout) :: dye(:,:,:) !< The interior dye [conc]
+
+  call restart_end(st%restart_CS)
+  call tracer_registry_end(st%Reg)
+  deallocate(st%T, st%S, st%h, dye)
+  call end_case(fx, st%cs)
+end subroutine end_obc_state_obgc
 
 end module MOM_open_boundary_more_tests
