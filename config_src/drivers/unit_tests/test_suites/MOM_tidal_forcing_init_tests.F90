@@ -163,12 +163,33 @@ subroutine test_tides_off(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
   type(test_fixture_type), target :: fx ! The model setup
   type(tidal_forcing_CS) :: CS ! The tidal forcing control structure
+  real, allocatable :: e_eq(:,:), e_sal(:,:), e_in(:,:), e_tot(:,:) ! The tide and SAL fields [Z ~> m]
 
   call set_calendar_type(GREGORIAN)
   call test_fixture_init(fx, "tides_off", [character(len=40) :: 'TIDE_M2 = True'])
   call tidal_forcing_init(fx%Time, fx%G, fx%US, fx%PF, CS)
   call check(error, .not.allocated(CS%sin_struct), more="no structure functions without TIDES")
   call check(error, .not.allocated(CS%tide_fn), more="no nodal factors without TIDES")
+  call check(error, CS%nc, 0, more="no constituents without TIDES")
+  ! With no constituents, the forcing is zero everywhere, whatever the fields held before and whatever the
+  ! self-attraction and loading that is given to the legacy form
+  allocate(e_eq(fx%G%isd:fx%G%ied,fx%G%jsd:fx%G%jed), source=7.0)
+  allocate(e_sal(fx%G%isd:fx%G%ied,fx%G%jsd:fx%G%jed), source=7.0)
+  allocate(e_in(fx%G%isd:fx%G%ied,fx%G%jsd:fx%G%jed), source=0.25)
+  allocate(e_tot(fx%G%isd:fx%G%ied,fx%G%jsd:fx%G%jed), source=7.0)
+  call calc_tidal_forcing(fx%Time, e_eq, e_sal, fx%G, fx%US, CS)
+  call check_real(error, maxval(abs(e_eq(fx%G%isc:fx%G%iec,fx%G%jsc:fx%G%jec))), 0.0, thr=0.0, &
+                  more="equilibrium tide without constituents")
+  call check_real(error, maxval(abs(e_sal(fx%G%isc:fx%G%iec,fx%G%jsc:fx%G%jec))), 0.0, thr=0.0, &
+                  more="tidal SAL without constituents")
+  e_eq(:,:) = 7.0 ; e_sal(:,:) = 7.0
+  call calc_tidal_forcing_legacy(fx%Time, e_in, e_tot, e_eq, e_sal, fx%G, fx%US, CS)
+  call check_real(error, maxval(abs(e_eq(fx%G%isc:fx%G%iec,fx%G%jsc:fx%G%jec))), 0.0, thr=0.0, &
+                  more="legacy equilibrium tide without constituents")
+  call check_real(error, maxval(abs(e_sal(fx%G%isc:fx%G%iec,fx%G%jsc:fx%G%jec))), 0.0, thr=0.0, &
+                  more="legacy tidal SAL without constituents")
+  call check_real(error, maxval(abs(e_tot(fx%G%isc:fx%G%iec,fx%G%jsc:fx%G%jec))), 0.0, thr=0.0, &
+                  more="legacy total without constituents")
   call test_fixture_end(fx)
 end subroutine test_tides_off
 
