@@ -121,7 +121,8 @@ subroutine collect_tests(tests)
     new_unittest("viscous mixed layer that includes the mixed layers of the vertical grid", test_ml_bulk), &
     new_unittest("bottom boundary layer with an open boundary uses the interior thicknesses", test_bbl_obc), &
     new_unittest("channel drag with an open boundary does not change distant points", test_channel_obc), &
-    new_unittest("cross velocities with open boundaries use the interior side", test_cross_velocity_obc) ]
+    new_unittest("cross velocities with open boundaries use the interior side", test_cross_velocity_obc), &
+    new_unittest("bottom boundary layer with an open boundary and layer densities", test_bbl_obc_rlay) ]
 end subroutine collect_tests
 
 !> Collect the tests that are run without the Boussinesq approximation, in which the layer thicknesses are masses per
@@ -136,7 +137,8 @@ subroutine collect_nonbous_tests(tests)
     new_unittest("channel drag on a uniform slope", test_channel_slope), &
     new_unittest("viscous mixed layer from the bulk Richardson number with an equation of state", test_ml_dynamic), &
     new_unittest("top boundary layer under an ice shelf", test_ml_shelf), &
-    new_unittest("viscous mixed layer that includes the mixed layers of the vertical grid", test_ml_bulk) ]
+    new_unittest("viscous mixed layer that includes the mixed layers of the vertical grid", test_ml_bulk), &
+    new_unittest("bottom boundary layer with an open boundary and layer densities", test_bbl_obc_rlay) ]
 end subroutine collect_nonbous_tests
 
 ! ----------------------------------------------------------------------------------------------------------------
@@ -2143,6 +2145,106 @@ subroutine test_bbl_obc(error)
   call end_forces(st)
   call end_obc(fx, st, oc)
 end subroutine test_bbl_obc
+
+!> At an open boundary the properties of the layers at the velocity point are those of the interior side also when the
+!! stratification limit of the boundary layer uses the densities of the mixed and buffer layers, which is the case
+!! with BBL_USE_EOS false, and, in non-Boussinesq mode, for the specific volumes.  With a column that is 100 m thick
+!! to the interior side of the boundary and 200 m thick to the other, the boundary layer thickness at the boundary is that of
+!! a state in which all columns are as thick as the interior one, and the thickness at the faces of the thick
+!! columns is that of a state in which all columns are thick.  Without the boundary the thickness at the face is
+!! different, as it is between a thin and a thick column.  This is done for a boundary on a zonal face with the
+!! flow across it, with the interior to the west, and for a boundary on a meridional face with the interior to the
+!! north.
+subroutine test_bbl_obc_rlay(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type) :: fx ! The model setup
+  type(sv_state), target :: st ! The state of the test
+  type(obc_case) :: oc ! The open boundary structure and the copy of the grid
+  real, parameter :: dR = 0.1 ! The layer density step [kg m-3]
+  real, allocatable :: Rlay_save(:) ! The layer densities of the vertical grid, to restore [R ~> kg m-3]
+  real :: thin_ref, thick_ref, at_bdy, at_thin, at_thick, no_bdy ! The boundary layer thicknesses of the references
+                                       ! and with the boundary at the boundary face, to its thin side, to its thick
+                                       ! side and without the boundary [m]
+  integer :: i, j, k, io, jo, nkml_save, nkmb_save, pass
+  character(len=24) :: lab ! A label for the pass
+
+  do pass=1,2
+    lab = "zonal face" ; if (pass == 2) lab = "meridional face"
+    if (pass == 1) then
+      call begin_obc(fx, st, oc, "sv_obc_rlay1", [character(len=100) :: 'DRAG_BG_VEL = 0.1', 'BBL_USE_EOS = False'], &
+                     [character(len=100) :: 'OBC_NUMBER_OF_SEGMENTS = 1', 'OBC_SEGMENT_001 = "I=3,J=0:N,SIMPLE"'])
+    else
+      call begin_obc(fx, st, oc, "sv_obc_rlay2", [character(len=100) :: 'DRAG_BG_VEL = 0.1', 'BBL_USE_EOS = False'], &
+                     [character(len=100) :: 'OBC_NUMBER_OF_SEGMENTS = 1', 'OBC_SEGMENT_001 = "J=3,I=0:N,SIMPLE"'])
+    endif
+    io = fx%G%isc - 1 ; jo = fx%G%jsc - 1
+    nkml_save = fx%GV%nkml ; nkmb_save = fx%GV%nk_rho_varies
+    fx%GV%nkml = 2 ; fx%GV%nk_rho_varies = 3
+    allocate(Rlay_save(fx%GV%ke), source=fx%GV%Rlay(:))
+    do k=1,fx%GV%ke
+      fx%GV%Rlay(k) = (1030.0 + dR * real(k)) * fx%US%kg_m3_to_R
+    enddo
+    do k=1,3
+      call set_layer_density(fx, st, k, 1030.0 + dR * real(k))
+    enddo
+    if (pass == 1) then ; call set_flow(fx, st, 0.3, 0.0) ; else ; call set_flow(fx, st, 0.0, 0.3) ; endif
+
+    ! The references have columns that are all thin or all thick, and no boundary
+    nullify(st%CS%OBC)
+    st%h(:,:,:) = h_m * fx%GV%m_to_H
+    call run_bbl(fx, st)
+    if (pass == 1) then
+      thin_ref = st%visc%bbl_thick_u(io+3,fx%G%jsc) * fx%US%Z_to_m
+    else
+      thin_ref = st%visc%bbl_thick_v(fx%G%isc,jo+3) * fx%US%Z_to_m
+    endif
+    st%h(:,:,:) = 2.0 * h_m * fx%GV%m_to_H
+    call run_bbl(fx, st)
+    if (pass == 1) then
+      thick_ref = st%visc%bbl_thick_u(io+3,fx%G%jsc) * fx%US%Z_to_m
+    else
+      thick_ref = st%visc%bbl_thick_v(fx%G%isc,jo+3) * fx%US%Z_to_m
+    endif
+    call check(error, thick_ref > thin_ref + 1.0e-6, .true., more=trim(lab)//": thicker columns have a thicker layer")
+
+    ! Thin columns on one side of the boundary and thick columns on the other
+    st%h(:,:,:) = h_m * fx%GV%m_to_H
+    do j=fx%G%jsd,fx%G%jed ; do i=fx%G%isd,fx%G%ied
+      if ((pass == 1) .and. (i >= io+4)) st%h(i,j,:) = 2.0 * h_m * fx%GV%m_to_H
+      if ((pass == 2) .and. (j <= jo+3)) st%h(i,j,:) = 2.0 * h_m * fx%GV%m_to_H
+    enddo ; enddo
+    st%CS%OBC => st%OBC
+    call run_bbl(fx, st)
+    if (pass == 1) then
+      at_thin = st%visc%bbl_thick_u(io+2,fx%G%jsc) * fx%US%Z_to_m
+      at_bdy = st%visc%bbl_thick_u(io+3,fx%G%jsc) * fx%US%Z_to_m
+      at_thick = st%visc%bbl_thick_u(io+4,fx%G%jsc) * fx%US%Z_to_m
+    else
+      at_thin = st%visc%bbl_thick_v(fx%G%isc,jo+4) * fx%US%Z_to_m
+      at_bdy = st%visc%bbl_thick_v(fx%G%isc,jo+3) * fx%US%Z_to_m
+      at_thick = st%visc%bbl_thick_v(fx%G%isc,jo+2) * fx%US%Z_to_m
+    endif
+    call check_real(error, at_bdy, thin_ref, thr=1.0e-9*thin_ref, &
+                    more=trim(lab)//": the boundary face has the thickness of the interior column [m]")
+    call check_real(error, at_thin, thin_ref, thr=1.0e-9*thin_ref, &
+                    more=trim(lab)//": the face between thin columns has their thickness [m]")
+    call check_real(error, at_thick, thick_ref, thr=1.0e-9*thick_ref, &
+                    more=trim(lab)//": the face between thick columns has their thickness [m]")
+    nullify(st%CS%OBC)
+    call run_bbl(fx, st)
+    if (pass == 1) then
+      no_bdy = st%visc%bbl_thick_u(io+3,fx%G%jsc) * fx%US%Z_to_m
+    else
+      no_bdy = st%visc%bbl_thick_v(fx%G%isc,jo+3) * fx%US%Z_to_m
+    endif
+    call check(error, abs(no_bdy - thin_ref) > 1.0e-6, .true., &
+               more=trim(lab)//": without the boundary the face between thin and thick columns differs")
+    st%CS%OBC => st%OBC
+    fx%GV%Rlay(:) = Rlay_save(:) ; deallocate(Rlay_save)
+    fx%GV%nkml = nkml_save ; fx%GV%nk_rho_varies = nkmb_save
+    call end_obc(fx, st, oc)
+  enddo
+end subroutine test_bbl_obc_rlay
 
 !> With channel drag and an open boundary, the depths at the boundary are projected from the interior and the points
 !! next to the boundary are not used across it.  On a flat bottom the points that are not next to the boundary
