@@ -22,6 +22,8 @@ use MOM_domains, only : determine_land_blocks, write_auto_mask_file, auto_determ
 use MOM_file_parser, only : param_file_type, open_param_file, close_param_file
 use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end
 use MOM_testdrive_utils, only : check, check_int_array, remove_file, remove_files
+use netcdf, only : nf90_create, nf90_def_dim, nf90_def_var, nf90_enddef, nf90_put_var, nf90_close, nf90_clobber
+use netcdf, only : nf90_double
 use testdrive, only : error_type, new_unittest, unittest_type
 
 implicit none ; private
@@ -55,7 +57,8 @@ subroutine collect_tests(tests)
       new_unittest("domain with a mask table", test_mask_table), &
       new_unittest("land blocks", test_land_blocks), &
       new_unittest("mask table file", test_mask_file), &
-      new_unittest("IO layout selection", test_io_layout) ]
+      new_unittest("IO layout selection", test_io_layout), &
+      new_unittest("automatic mask table", test_auto_mask_table) ]
 end subroutine collect_tests
 
 !> The value that identifies a point of the periodic interior of an array [nondim]
@@ -637,5 +640,82 @@ subroutine test_io_layout(error)
                          more=trim(label))
   enddo
 end subroutine test_io_layout
+
+!> With the automatic mask table, the layout of the domain and the mask table are found from the topography in a file.
+!! The ocean covers the western part of a domain of 16 by 4 points, and the points to the east of it, with the
+!! buffer points of two points around each block, are land, so that the eastern half of a layout of two blocks in
+!! x is eliminated and a single PE can run the domain.  The layout of three blocks eliminates one block too, but
+!! leaves two PEs and so is not used.
+subroutine test_auto_mask_table(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type) :: fx ! The model setup, used to start the infrastructure
+  type(param_file_type) :: PF ! The parameters of a test
+  type(MOM_domain_type), pointer :: dom => NULL() ! The domain that is set up
+  real :: depth(16,4) ! The topography in the file [m]
+  character(len=20) :: lines(4) ! The lines of the mask table
+  integer :: ncid, dx, dy, vd, ierr, i, unit, n, ios, isc, iec, jsc, jec, isd, ied, jsd, jed, ni, nj
+
+  call remove_files(["domains_auto_topo.nc ", "domains_auto_table  "])
+  call test_fixture_init(fx, "domains_auto")
+  depth(:,:) = 0.0 ; depth(1:6,:) = 100.0
+  ierr = nf90_create("domains_auto_topo.nc", nf90_clobber, ncid)
+  ierr = nf90_def_dim(ncid, "nx", 16, dx) ; ierr = nf90_def_dim(ncid, "ny", 4, dy)
+  ierr = nf90_def_var(ncid, "depth", nf90_double, [dx, dy], vd)
+  ierr = nf90_enddef(ncid)
+  ierr = nf90_put_var(ncid, vd, depth)
+  ierr = nf90_close(ncid)
+
+  call open_params("domains_auto_a", [character(len=60) :: 'NIGLOBAL = 16', 'NJGLOBAL = 4', 'AUTO_MASKTABLE = True', &
+                   'TOPO_CONFIG = "file"', 'TOPO_FILE = "domains_auto_topo.nc"', 'MASKTABLE = "domains_auto_table"', &
+                   'REENTRANT_X = False'], PF)
+  call MOM_domains_init(dom, PF)
+  call close_param_file(PF)
+  call get_global_shape(dom, ni, nj)
+  call get_domain_extent(dom, isc, iec, jsc, jec, isd, ied, jsd, jed)
+  call check(error, ni, 16, more="global size in x with the automatic mask table")
+  call check_int_array(error, dom%layout, [2, 1], more="layout found for the automatic mask table")
+  call check(error, (iec - isc) + 1, 8, more="the PE that is left has the western block")
+  call check_int_array(error, dom%io_layout, [1, 1], more="IO layout when no IO PEs are asked for")
+  call deallocate_MOM_domain(dom)
+  lines(:) = ""
+  open(newunit=unit, file="domains_auto_table", status='old', action='read')
+  do n=1,4
+    read(unit, '(a)', iostat=ios) lines(n)
+    if (ios /= 0) exit
+  enddo
+  close(unit)
+  call check(error, trim(lines(1)), "1", more="one block is masked in the automatic mask table")
+  call check(error, trim(lines(2)), "2,1", more="layout in the automatic mask table")
+  call check(error, trim(lines(3)), "2,1", more="the eastern block is masked in the automatic mask table")
+  call check(error, trim(lines(4)), "", more="no more lines in the automatic mask table")
+
+  ! The IO layout is also found from the layout, by a factor or by a target number of IO PEs
+  call open_params("domains_auto_b", [character(len=60) :: 'NIGLOBAL = 16', 'NJGLOBAL = 4', 'AUTO_MASKTABLE = True', &
+                   'TOPO_CONFIG = "file"', 'TOPO_FILE = "domains_auto_topo.nc"', 'MASKTABLE = "domains_auto_table"', &
+                   'REENTRANT_X = False', 'AUTO_IO_LAYOUT_FAC = 2'], PF)
+  call MOM_domains_init(dom, PF)
+  call close_param_file(PF)
+  call check_int_array(error, dom%io_layout, [1, 1], more="IO layout from a factor of 2")
+  call deallocate_MOM_domain(dom)
+
+  call open_params("domains_auto_c", [character(len=60) :: 'NIGLOBAL = 16', 'NJGLOBAL = 4', 'AUTO_MASKTABLE = True', &
+                   'TOPO_CONFIG = "file"', 'TOPO_FILE = "domains_auto_topo.nc"', 'MASKTABLE = "domains_auto_table"', &
+                   'REENTRANT_X = False', 'TARGET_IO_PES = 2'], PF)
+  call MOM_domains_init(dom, PF)
+  call close_param_file(PF)
+  call check_int_array(error, dom%io_layout, auto_determine_io_layout(2, 1, 2), more="IO layout from 2 IO PEs")
+  call deallocate_MOM_domain(dom)
+
+  ! A domain that is periodic in y has the same land block, as the land is the same in every row
+  call open_params("domains_auto_d", [character(len=60) :: 'NIGLOBAL = 16', 'NJGLOBAL = 4', 'AUTO_MASKTABLE = True', &
+                   'TOPO_CONFIG = "file"', 'TOPO_FILE = "domains_auto_topo.nc"', 'MASKTABLE = "domains_auto_table"', &
+                   'REENTRANT_X = False', 'REENTRANT_Y = True'], PF)
+  call MOM_domains_init(dom, PF)
+  call close_param_file(PF)
+  call check_int_array(error, dom%layout, [2, 1], more="layout for a domain that is periodic in y")
+  call deallocate_MOM_domain(dom)
+  call test_fixture_end(fx)
+  call remove_files(["domains_auto_topo.nc ", "domains_auto_table  "])
+end subroutine test_auto_mask_table
 
 end module MOM_domains_tests

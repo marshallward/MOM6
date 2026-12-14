@@ -14,6 +14,7 @@
 module MOM_restart_tests
 
 use MOM_checksums, only : field_checksum
+use MOM_error_handler, only : MOM_set_verbosity, MOM_get_verbosity
 use MOM_grid, only : ocean_grid_type
 use MOM_io, only : vardesc, var_desc, axis_info, set_axis_info, delete_axis_info, read_attribute, file_exists
 use MOM_io, only : CENTER, CORNER, EAST_FACE, NORTH_FACE
@@ -66,7 +67,10 @@ subroutine collect_tests(testsuite)
       new_unittest("checksums in the files and the options that change them", test_checksums), &
       new_unittest("copy restart variables and vectors", test_copy), &
       new_unittest("fields that are not mandatory and files with extra fields", test_optional), &
-      new_unittest("time-stamped file names, replaced names and unsigned zeros", test_names_and_parallel) &
+      new_unittest("time-stamped file names, replaced names and unsigned zeros", test_names_and_parallel), &
+      new_unittest("initialized flags set and queried with arrays that are not registered", test_pointer_flags), &
+      new_unittest("time stamps of far years and verbose output", test_far_years_and_pes), &
+      new_unittest("restart files written by the PEs separately", test_parallel_files) &
       ]
 end subroutine collect_tests
 
@@ -815,5 +819,129 @@ subroutine test_names_and_parallel(error)
   call restart_end(CS)
   call test_fixture_end(fx)
 end subroutine test_names_and_parallel
+
+!> The initialized flag of a field is found by the array that is registered, and for an array that is not the one that
+!! was registered, which is looked for in vain, by the name of the field.  Setting the flag does the same.
+subroutine test_pointer_flags(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type), target :: fx
+  type(ocean_grid_type), pointer :: G => NULL()
+  type(MOM_restart_CS), pointer :: CS => NULL()
+  type(rst_fields), target :: F, O
+  integer :: nk
+
+  call test_fixture_init(fx, "rst_pointer", [character(len=60) :: 'RESTARTFILE = rst_pointer'])
+  G => fx%G ; nk = fx%GV%ke
+  call alloc_fields(F, G, nk) ; call alloc_fields(O, G, nk)
+  call restart_init(fx%PF, CS)
+  call register_fields(F, CS, fx, .false.)
+
+  ! Arrays that are registered: the flag is set with the array, and then also seen by name
+  call check(error, query_initialized(F%prof, "prof", CS), .false., more="a profile is not initialized to start with")
+  call set_initialized(F%prof, "prof", CS)
+  call check(error, query_initialized(F%prof, "prof", CS), .true., more="a profile that is set by array is initialized")
+  call check(error, query_initialized("prof", CS), .true., more="a profile that is set by array is initialized by name")
+  call check(error, query_initialized("a2d", CS), .false., more="another field is not changed")
+
+  ! Arrays that are not the ones that were registered: the name is used
+  call set_initialized(O%s0, "s0d", CS)
+  call check(error, query_initialized("s0d", CS), .true., more="a scalar is set by name when its array is not found")
+  call check(error, query_initialized(O%s0, "s0d", CS), .true., &
+             more="a scalar is queried by name when its array is not found")
+  call set_initialized(O%a2, "a2d", CS)
+  call check(error, query_initialized("a2d", CS), .true., more="a 2-d field is set by name when its array is not found")
+  call set_initialized(O%h3, "h3d", CS)
+  call check(error, query_initialized("h3d", CS), .true., more="a 3-d field is set by name when its array is not found")
+  call set_initialized(O%t4, "t4d", CS)
+  call check(error, query_initialized("t4d", CS), .true., more="a 4-d field is set by name when its array is not found")
+  call set_initialized(F%t4, "t4d", CS)
+  call check(error, query_initialized(F%t4, "t4d", CS), .true., more="a 4-d field is set by its own array")
+  call set_initialized(O%prof, "prof", CS)
+  call check(error, query_initialized(O%prof, "prof", CS), .true., &
+             more="a profile is queried by name when its array is not found")
+  call check(error, query_initialized(O%h3, "w3d", CS), .false., &
+             more="a field that is queried by name is not initialized")
+  call check(error, query_initialized(O%a2, "q2d", CS), .false., &
+             more="a 2-d field that is queried by name is not initialized")
+  call check(error, query_initialized(O%t4, "u2d", CS), .false., &
+             more="a 4-d field that is queried by name is not initialized")
+  call check(error, query_initialized(O%prof, "u3d", CS), .false., &
+             more="a profile that is queried by name is not initialized")
+  call check(error, query_initialized(O%s0, "v3d", CS), .false., &
+             more="a scalar that is queried by name is not initialized")
+  call restart_end(CS)
+  call test_fixture_end(fx)
+end subroutine test_pointer_flags
+
+!> File names with the years that need more than four digits, the report of the checksum ranges of the fields that
+!! is made when the verbosity is high.
+subroutine test_far_years_and_pes(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type), target :: fx
+  type(ocean_grid_type), pointer :: G => NULL()
+  type(MOM_restart_CS), pointer :: CS => NULL(), CSr => NULL()
+  type(rst_fields), target :: F1, F2
+  type(time_type) :: t_read
+  integer :: nk, cal, verb, nfiles
+
+  call test_fixture_init(fx, "rst_years", [character(len=60) :: 'RESTARTFILE = rst_years'])
+  call remove_files([character(len=40) :: "rst_years_Y12345_D001_S00000.nc", &
+                     "rst_years_Y0000123456_D001_S00000.nc"])
+  G => fx%G ; nk = fx%GV%ke
+  call alloc_fields(F1, G, nk) ; call alloc_fields(F2, G, nk)
+  call fill_fields(F1, fx, 0.0)
+  call restart_init(fx%PF, CS)
+  call register_fields(F1, CS, fx, .true.)
+
+  cal = get_calendar_type()
+  call set_calendar_type(NOLEAP)
+  verb = MOM_get_verbosity()
+  call MOM_set_verbosity(7)
+  call save_restart('./', set_date(12345, 1, 1, 0, 0, 0), G, CS, GV=fx%GV, time_stamped=.true., num_rest_files=nfiles)
+  call MOM_set_verbosity(verb)
+  call check(error, file_exists("rst_years_Y12345_D001_S00000.nc"), .true., more="the file of a year with five digits")
+  call save_restart('./', set_date(123456, 1, 1, 0, 0, 0), G, CS, GV=fx%GV, time_stamped=.true.)
+  call check(error, file_exists("rst_years_Y0000123456_D001_S00000.nc"), .true., &
+             more="the file of a year with six digits has ten digits")
+  call restart_init(fx%PF, CSr)
+  call register_fields(F2, CSr, fx, .true.)
+  call restore_state("rst_years_Y12345_D001_S00000", './', t_read, G, CSr)
+  call check(error, ndiff_fields(F1, F2, G), 0, more="a file of a year with five digits is restored, bitwise")
+  call set_calendar_type(cal)
+  call restart_end(CS) ; call restart_end(CSr)
+  call remove_files([character(len=40) :: "rst_years_Y12345_D001_S00000.nc", &
+                     "rst_years_Y0000123456_D001_S00000.nc"])
+  call test_fixture_end(fx)
+end subroutine test_far_years_and_pes
+
+!> Restart files written with the layout of the IO PEs are found and restored.  With one PE the file has the usual
+!! name with the number of the PE, and the contents are those of the fields.
+subroutine test_parallel_files(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type), target :: fx
+  type(ocean_grid_type), pointer :: G => NULL()
+  type(MOM_restart_CS), pointer :: CS => NULL(), CSr => NULL()
+  type(rst_fields), target :: F1, F2
+  type(time_type) :: t_read
+  integer :: nk
+
+  call test_fixture_init(fx, "rst_parallel", [character(len=60) :: 'RESTARTFILE = rst_parallel', &
+                         'PARALLEL_RESTARTFILES = True'])
+  call remove_files([character(len=40) :: "rst_parallel.nc"])
+  G => fx%G ; nk = fx%GV%ke
+  call alloc_fields(F1, G, nk) ; call alloc_fields(F2, G, nk)
+  call fill_fields(F1, fx, 0.0)
+  call restart_init(fx%PF, CS)
+  call register_fields(F1, CS, fx, .true.)
+  call save_restart('./', set_time(0, 4), G, CS, GV=fx%GV)
+  call check(error, restart_files_exist('r', './', G, CS), .true., more="restart files of each PE are found")
+  call restart_init(fx%PF, CSr)
+  call register_fields(F2, CSr, fx, .true.)
+  call restore_state('r', './', t_read, G, CSr)
+  call check(error, ndiff_fields(F1, F2, G), 0, more="fields saved in files of each PE are restored, bitwise")
+  call restart_end(CS) ; call restart_end(CSr)
+  call remove_files([character(len=40) :: "rst_parallel.nc"])
+  call test_fixture_end(fx)
+end subroutine test_parallel_files
 
 end module MOM_restart_tests
