@@ -401,14 +401,29 @@ subroutine test_backtrack_merging(error)
       call check_real(error, cg(is,js) * fx%US%L_T_to_m_s, c_clean, thr=tol, rel=.true., &
                       more="wave_speed with backtracking, EOS="//merge("T", "F", use_EOS)// &
                       ", case "//merge("1", "2", ib==1))
-      ! In the fully non-Boussinesq mode with layer densities, wave_speeds sums the density differences used in
-      ! its merging tolerance instead of the specific volume differences, so no layers are merged and the speed
-      ! is zero.  That case is not tested.
+      ! In the fully non-Boussinesq mode with layer densities, wave_speeds sums the density differences in some
+      ! places (MOM_wave_speed.F90, the "Not use_EOS" branch that sets drxh_sum when the better speed estimate is
+      ! not used, and the backtracking test of merged layers) where it should use the specific volume
+      ! differences (dSpVxh_sum), which are zero there.  So no layers are merged and no speed is found when the
+      ! merging needs the backtracking, or without the better estimate.  Those cases are not tested here, and a
+      ! merge that needs no backtracking is tested below.
       if (use_EOS .or. fx%GV%semi_Boussinesq) then
         call wave_speeds(st%h, st%tv, fx%G, fx%GV, fx%US, 2, cn, CS, w, u, umax, ubot, Nb, iw2, iU2, iN2w2)
         call check_real(error, cn(is,js,1) * fx%US%L_T_to_m_s, c_clean, thr=tol, rel=.true., &
                         more="wave_speeds with backtracking, EOS="//merge("T", "F", use_EOS)//", case "// &
                         merge("1", "2", ib==1))
+      elseif (ib == 2) then
+        ! Layer 3 is lighter than layer 2 and is merged with it into a layer of density 1029, which is stable
+        ! with respect to layer 1, so no backtracking is needed.  The speed is that of the column in which
+        ! layers 2 and 3 have the density 1029.
+        call set_column(fx, st, mass, [1026., 1029., 1029., 1032., 1032.], use_EOS)
+        call wave_speeds(st%h, st%tv, fx%G, fx%GV, fx%US, 2, cn, CS, w, u, umax, ubot, Nb, iw2, iU2, iN2w2)
+        c_clean = cn(is,js,1) * fx%US%L_T_to_m_s
+        call check(error, c_clean > 0.0, more="wave_speeds layer densities clean column has a speed")
+        call set_column(fx, st, mass, [1026., 1030., 1028., 1032., 1032.], use_EOS)
+        call wave_speeds(st%h, st%tv, fx%G, fx%GV, fx%US, 2, cn, CS, w, u, umax, ubot, Nb, iw2, iU2, iN2w2)
+        call check_real(error, cn(is,js,1) * fx%US%L_T_to_m_s, c_clean, thr=tol, rel=.true., &
+                        more="wave_speeds layer densities merge without backtracking")
       endif
     enddo
   enddo

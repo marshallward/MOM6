@@ -24,7 +24,7 @@ public wave_speed, wave_speeds, wave_speed_init, wave_speed_set_param
 
 #ifdef MOM6_UNIT_TEST
 ! These are exposed only for the unit tests in config_src/drivers/unit_tests.
-public tridiag_det, bracketed_newton_step
+public tridiag_det, bracketed_newton_step, tdma6
 #endif
 
 ! A note on unit descriptions in comments: MOM6 uses units that can be rescaled for dimensional

@@ -5,7 +5,7 @@
 !> Tests for the bracketed Newton-bisection eigenvalue solver used in the baroclinic wave speed code.
 module MOM_wave_speed_tests
 
-use MOM_wave_speed, only : tridiag_det, bracketed_newton_step
+use MOM_wave_speed, only : tridiag_det, bracketed_newton_step, tdma6
 use testdrive, only : error_type, new_unittest, unittest_type
 use MOM_testdrive_utils, only : check, check_real
 
@@ -22,7 +22,9 @@ subroutine collect_tests(tests)
   tests = [ &
     new_unittest("bracketed newton step edge cases", test_newton_step_edge_cases), &
     new_unittest("uniform stratification modes", test_uniform_stratification_modes), &
-    new_unittest("near extremum column convergence", test_near_extremum_column) ]
+    new_unittest("near extremum column convergence", test_near_extremum_column), &
+    new_unittest("tridiagonal solver with a lambda that is an exact pole", test_tdma6_exact_pole), &
+    new_unittest("determinant rescaling leaves the ratio of det to ddet", test_det_rescaling) ]
 end subroutine collect_tests
 
 !> Check the edge cases of a single bracketed Newton-bisection step.
@@ -251,5 +253,60 @@ subroutine test_near_extremum_column(error)
                more="determinant changes sign across the root, "//trim(eps_label))
   enddo
 end subroutine test_near_extremum_column
+
+!> Check that the Thomas algorithm in tdma6 perturbs a scalar that makes a pivot exactly zero, and then solves
+!! the system for the perturbed scalar, by comparing with the solution of the 2 x 2 system by Cramer's rule.
+subroutine test_tdma6_exact_pole(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  real :: a(2), c(2)   ! The lower and upper diagonals [s2 m-2]
+  real :: y(2)         ! The right hand side on entry and the solution on exit [m2 s-2]
+  real :: lam_use      ! The perturbed value of lam [s2 m-2]
+  real :: det_m        ! The determinant of the matrix [s4 m-4]
+  real :: x1, x2       ! The expected solution [m2 s-2]
+
+  ! In the first case the second pivot, (a2+c2) - lam - a2*c1/((a1+c1) - lam) = 4 - 1 - 3*2/2, is exactly zero
+  a = [1., 3.] ; c = [2., 1.]
+  y = [1., 2.]
+  call tdma6(2, a, c, 1.0, y)
+  lam_use = (1. + 1.e-5) * 1.0
+  ! The matrix is [ (a1+c1)-lam, -c1 ; -a2, (a2+c2)-lam ]
+  det_m = (((a(1)+c(1)) - lam_use) * ((a(2)+c(2)) - lam_use)) - (c(1) * a(2))
+  x1 = ((1. * ((a(2)+c(2)) - lam_use)) + (c(1) * 2.)) / det_m
+  x2 = ((((a(1)+c(1)) - lam_use) * 2.) + (a(2) * 1.)) / det_m
+  call check_real(error, y(1), x1, thr=1.0e-8*abs(x1), more="tdma6 exact pole in row 2, x1")
+  call check_real(error, y(2), x2, thr=1.0e-8*abs(x2), more="tdma6 exact pole in row 2, x2")
+
+  ! In the second case the first pivot, (a1+c1) - lam, is exactly zero
+  a = [1., 3.] ; c = [2., 1.]
+  y = [1., 2.]
+  call tdma6(2, a, c, 3.0, y)
+  lam_use = (1. + 1.e-5) * 3.0
+  det_m = (((a(1)+c(1)) - lam_use) * ((a(2)+c(2)) - lam_use)) - (c(1) * a(2))
+  x1 = ((1. * ((a(2)+c(2)) - lam_use)) + (c(1) * 2.)) / det_m
+  x2 = ((((a(1)+c(1)) - lam_use) * 2.) + (a(2) * 1.)) / det_m
+  call check_real(error, y(1), x1, thr=1.0e-8*abs(x1), more="tdma6 exact pole in row 1, x1")
+  call check_real(error, y(2), x2, thr=1.0e-8*abs(x2), more="tdma6 exact pole in row 1, x2")
+end subroutine test_tdma6_exact_pole
+
+!> Check that the dynamic rescaling of the determinant in tridiag_det, which is triggered by determinants that
+!! are larger or smaller than 2**40, leaves the ratio det/ddet that is used by the Newton iteration unchanged.
+!! For a diagonal matrix with n equal diagonal elements d, det/ddet = -d/n.
+subroutine test_det_rescaling(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  real :: a(8), c(8)    ! The off-diagonals, which are zero [s2 m-2]
+  real :: det, ddet     ! The determinant and its derivative in rescaled units [various]
+  real :: d             ! The diagonal element [s2 m-2]
+  integer :: ie
+
+  a(:) = 0. ; c(:) = 0.
+  do ie=1,2
+    d = merge(4096., 1./4096., ie == 1)
+    call tridiag_det(a, c, 1, 6, -d, det, ddet, 1.0)
+    call check_real(error, det/ddet, -d/6., thr=1.0e-12*d, more="det/ddet is unchanged by rescaling, "// &
+                    merge("large", "small", ie == 1))
+    call check(error, (abs(det) < 1.0e12) .and. (abs(det) > 1.0e-12), more="the determinant is rescaled, "// &
+               merge("large", "small", ie == 1))
+  enddo
+end subroutine test_det_rescaling
 
 end module MOM_wave_speed_tests
