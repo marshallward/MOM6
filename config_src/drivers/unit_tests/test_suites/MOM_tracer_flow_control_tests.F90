@@ -15,8 +15,9 @@
 module MOM_tracer_flow_control_tests
 
 use ideal_age_example, only : count_BL_layers
+use MOM_init_test_files, only : write_lonlatz_file
 use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end
-use MOM_testdrive_utils, only : check, check_real, check_real_array
+use MOM_testdrive_utils, only : check, check_real, check_real_array, remove_file
 use MOM_tracer_flow_control, only : call_tracer_register, call_tracer_set_forcing, extract_tracer_flow_member
 use MOM_tracer_flow_control, only : tracer_flow_control_CS
 use MOM_tracer_pkg_utils, only : pkg_type, pkg_setup, pkg_end, pkg_step, pkg_surface, pkg_check, pkg_reinit
@@ -41,6 +42,7 @@ subroutine collect_tests(tests)
     new_unittest("the dispatcher does nothing when no package is selected", test_no_packages), &
     new_unittest("the ideal age tracers are set to the land value at land points", test_ideal_age_land), &
     new_unittest("the ideal age tracer ages below the surface and is reset at the surface", test_ideal_age), &
+    new_unittest("the ideal age tracer is read from a file in depth space", test_ideal_age_zfile), &
     new_unittest("the ideal age tracer is kept by a restart unless it is reset by the initialization", &
                  test_ideal_age_restart), &
     new_unittest("the vintage, dated age and boundary layer residence tracers follow their rules", &
@@ -183,6 +185,8 @@ subroutine test_ideal_age_land(error)
       call check_real(error, p%tr_Reg%Tr(m)%t(il,jl,2), -1.0, thr=1.0e-12, &
                       more="the land value after initialization, "//trim(p%tr_Reg%Tr(m)%name))
     enddo
+    ! A boundary layer of 1.5 layers, so that the boundary layer of the real depth reaches the land point
+    if (real_bl) p%mld(:,:) = 300.0*p%fx%US%m_to_Z
     call pkg_step(p)
     do m=1,p%tr_Reg%ntr
       tr = pkg_get(p, trim(p%tr_Reg%Tr(m)%name))
@@ -197,6 +201,28 @@ subroutine test_ideal_age_land(error)
     call pkg_end(p)
   enddo
 end subroutine test_ideal_age_land
+
+!> The ideal age tracer can start from a file in depth space.  A file whose age is 3.5 years at every depth is
+!! regridded to 3.5 years in every layer, whereas without the file the age starts at zero.
+subroutine test_ideal_age_zfile(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(pkg_type), target :: p
+  real :: zdata(4,3,4,1) ! The age in the file [years]
+  real, allocatable :: age(:,:,:), expected(:,:,:) ! The age and its expected value [years]
+
+  zdata(:,:,:,:) = 3.5
+  call remove_file("flow_age_zic.nc")
+  call write_lonlatz_file("flow_age_zic.nc", [50., 150., 250., 350.], [-100., 0., 100.], [0., 500., 1000., 1500.], &
+                          [character(len=8) :: "age"], zdata, -1.0e34)
+  call pkg_setup(p, "flow_age_zfile", [character(len=60) :: 'USE_IDEAL_AGE_TRACER = True', &
+                 'AGE_IC_FILE = "flow_age_zic.nc"', 'AGE_IC_FILE_IS_Z = True'])
+  age = pkg_get(p, "age")
+  allocate(expected, mold=age) ; expected(:,:,:) = 3.5
+  call pkg_check(error, p, age, expected, more="the age is read from a file in depth space", &
+                 thr=1.0e-12)
+  call pkg_end(p)
+  call remove_file("flow_age_zic.nc")
+end subroutine test_ideal_age_zfile
 
 !> A restart that has the tracer keeps its values, whereas a start from scratch sets them to the initial value,
 !! zero.  The tracer is also kept if the tracers may be reinitialized but have already been marked as initialized.
