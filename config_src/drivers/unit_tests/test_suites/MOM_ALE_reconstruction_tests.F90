@@ -19,6 +19,7 @@ use PQM_functions, only : PQM_reconstruction, PQM_boundary_extrapolation, PQM_bo
 use regrid_edge_values, only : edge_values_explicit_h2, edge_values_implicit_h4, edge_slopes_implicit_h3
 use regrid_interp, only : interp_CS_type, set_interp_scheme, set_interp_extrap, set_interp_answer_date
 use regrid_interp, only : regridding_set_ppolys, build_and_interpolate_grid, DEGREE_MAX
+use regrid_interp, only : get_polynomial_coordinate
 use testdrive, only : error_type, new_unittest, unittest_type, to_string
 use MOM_testdrive_utils, only : check, check_real, check_real_array, to_string
 
@@ -62,6 +63,7 @@ subroutine collect_tests(tests)
     new_unittest("P1M reproduces linear profiles", test_p1m_linear), &
     new_unittest("P1M monotone, bounded and continuous", test_p1m_monotone), &
     new_unittest("P1M boundary extrapolation", test_p1m_extrap), &
+    new_unittest("P1M boundary extrapolation of vanished boundary cells", test_p1m_extrap_vanished), &
     new_unittest("PQM reproduces quartics", test_pqm_quartic), &
     new_unittest("PQM leaves constant data unchanged", test_pqm_constant), &
     new_unittest("PQM conserves means and is monotone and bounded", test_pqm_limited), &
@@ -76,6 +78,7 @@ subroutine collect_tests(tests)
     new_unittest("P3M is monotone and bounded", test_p3m_monotone), &
     new_unittest("P3M boundary extrapolation of linear data", test_p3m_extrap_linear), &
     new_unittest("P3M boundary extrapolation clamps inconsistent edges", test_p3m_extrap_clamp), &
+    new_unittest("P3M boundary extrapolation limits steep neighbor slopes", test_p3m_extrap_slope_limit), &
     new_unittest("regridding_set_ppolys degrees", test_set_ppolys_degree), &
     new_unittest("regridding_set_ppolys scheme names are case-insensitive", test_scheme_case), &
     new_unittest("regridding_set_ppolys conserves means", test_set_ppolys_mean), &
@@ -83,6 +86,7 @@ subroutine collect_tests(tests)
     new_unittest("interpolation to target values in a smooth profile", test_grid_smooth), &
     new_unittest("interpolation to out-of-range and discontinuous targets", test_grid_ranges), &
     new_unittest("interpolation answer dates agree", test_grid_answer_dates), &
+    new_unittest("Newton-Raphson search overshooting the cell", test_polynomial_coordinate_overshoot), &
     new_unittest("PQM of random columns is conservative and monotonic", test_pqm_random), &
     new_unittest("Colella and Woodward limited PLM slope", test_plm_slope_cw) ]
 end subroutine collect_tests
@@ -395,6 +399,31 @@ subroutine test_p1m_extrap(error)
     call check_real(error, edge(nz,2), e_exact(nz,2), more="P1M extrapolated outer edge value, last cell", thr=1.0e-13)
   enddo
 end subroutine test_p1m_extrap
+
+!> P1M boundary extrapolation of boundary cells that have no thickness: the edge values on the outer sides are the
+!! cell means, and the other edge values and the interior cells are unchanged from the interior estimates.
+subroutine test_p1m_extrap_vanished(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  real :: h(nz)         ! The cell widths, which vanish in the first and last cells [H]
+  real :: u(nz)         ! The cell means [A]
+  real :: edge(nz,2), edge0(nz,2) ! The edge values with and without the extrapolation [A]
+  real :: coef(nz,5)    ! The polynomial coefficients [A]
+  integer :: k
+
+  h(:) = h_std(:) ; h(1) = 0.0 ; h(nz) = 0.0
+  do k=1,nz ; u(k) = 2.0 + 0.3*real(k) + 0.2*real(1 - 2*mod(k,2)) ; enddo
+  edge(:,:) = 0.0 ; coef(:,:) = 0.0
+  call edge_values_explicit_h2(nz, h, u, edge)
+  call P1M_interpolation(nz, h, u, edge, coef, h_neglect)
+  edge0(:,:) = edge(:,:)
+  call P1M_boundary_extrapolation(nz, h, u, edge, coef)
+  call check_real(error, edge(1,1), u(1), more="P1M vanished first cell: outer edge value is the cell mean", thr=0.0)
+  call check_real(error, edge(nz,2), u(nz), more="P1M vanished last cell: outer edge value is the cell mean", thr=0.0)
+  call check_real(error, edge(1,2), edge0(1,2), more="P1M vanished first cell: inner edge value is unchanged", thr=0.0)
+  call check_real(error, edge(nz,1), edge0(nz,1), more="P1M vanished last cell: inner edge value is unchanged", thr=0.0)
+  call check_real(error, coef(1,1), u(1), more="P1M vanished first cell: constant coefficient", thr=0.0)
+  call check_real(error, coef(1,2), edge(1,2) - u(1), more="P1M vanished first cell: linear coefficient", thr=0.0)
+end subroutine test_p1m_extrap_vanished
 
 ! ---------------------------------------------------------------------------------------------------
 ! PQM
@@ -813,6 +842,17 @@ subroutine test_monotonize_cubic(error)
   call check_real(error, u1_l, 2.9, more="one negative trial slope (mirror), left slope", thr=1.0e-14)
   call check_real(error, u1_r, 0.05, more="one negative trial slope (mirror), right slope", thr=1.0e-14)
 
+  ! Only the right trial slope is negative when collapsing to the right (the mirror of the case above, with the
+  ! slopes exchanged): the left slope takes its trial value 3 d - 2 u1_r = 2.9 and the right slope is
+  ! 1.5 d - u1_l/2 = 0.05.  (The inflexion point of the original cubic is inside the cell with a negative slope.)
+  u1_l = 3.4 ; u1_r = 0.05
+  call monotonize_cubic(1.0, 0.0, 1.0, 2.0, 1.0, 1.5, u1_l, u1_r)
+  call check_real(error, u1_l, 2.9, more="one negative trial slope (right collapse), left slope", thr=1.0e-14)
+  call check_real(error, u1_r, 0.05, more="one negative trial slope (right collapse), right slope", thr=1.0e-14)
+  slope(1,:) = [u1_l, u1_r]
+  call build_cubic_interpolant(h, 1, edge, slope, coef)
+  call check(error, is_cubic_monotonic(coef, 1), more="right collapse with one negative trial slope is monotonic")
+
   ! Slopes with the wrong sign relative to the limited slope are set to zero.
   u1_l = -1.0 ; u1_r = 1.0
   call monotonize_cubic(1.0, 0.0, 1.0, 1.0, 1.0, 1.5, u1_l, u1_r)
@@ -951,6 +991,34 @@ subroutine test_p3m_extrap_clamp(error)
   call check_real_array(error, slope(4,:), [0.0, 0.0], more="right boundary slopes", thr=0.0)
   call check_real_array(error, coef(4,:), [4.0, 0.0, 0.0, 0.0], more="right boundary cubic", thr=0.0)
 end subroutine test_p3m_extrap_clamp
+
+!> P3M boundary extrapolation limits the slope that the neighboring cell has at its edge to the PLM slope of the
+!! two outer cells, 2 (u1 - u0) / h = 2, and then the edge value and slope at the outer side of the boundary cell
+!! follow from the parabola through the cell mean, the edge value and the limited slope.
+!!
+!! Left boundary: u0 = 1, with a right edge value of 1.8 and a limited right edge slope of 2, so the left edge value
+!! is 3*1 + 0.5*2 - 2*1.8 = 0.4 and the left edge slope is -6 + -2*2 + 6*1.8 = 0.8.  The cubic through these has
+!! coefficients 0.4, 0.8, 3*1.4 - 2*0.8 - 2 = 0.6 and -2*1.4 + 0.8 + 2 = 0, a parabola with the mean 1.
+!! The right boundary is the mirror image: u1 = 4, a left edge value of 3.2 and a limited left edge slope of 2 give
+!! a right edge value of 4.6, a right edge slope of 0.8 and the cubic 3.2, 2, -0.6 and 0.
+subroutine test_p3m_extrap_slope_limit(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  real :: h(4), u(4)    ! The cell widths [H] and means [A]
+  real :: edge(4,2), slope(4,2) ! The edge values [A] and slopes [A H-1]
+  real :: coef(4,4)     ! The polynomial coefficients [A]
+
+  h = 1.0 ; u = [1.0, 2.0, 3.0, 4.0]
+  edge(:,:) = 0.0 ; slope(:,:) = 0.0 ; coef(:,:) = 0.0
+  edge(2,1) = 1.8 ; coef(2,2) = 4.0 ! The neighbor slope of 4 exceeds the PLM slope of 2
+  edge(3,2) = 3.2 ; coef(3,2) = 4.0
+  call P3M_boundary_extrapolation(4, h, u, edge, slope, coef, 0.0)
+  call check_real_array(error, edge(1,:), [0.4, 1.8], more="limited slope, left boundary edge values", thr=1.0e-14)
+  call check_real_array(error, slope(1,:), [0.8, 2.0], more="limited slope, left boundary slopes", thr=1.0e-14)
+  call check_real_array(error, coef(1,:), [0.4, 0.8, 0.6, 0.0], more="limited slope, left boundary cubic", thr=1.0e-14)
+  call check_real_array(error, edge(4,:), [3.2, 4.6], more="limited slope, right boundary edge values", thr=1.0e-14)
+  call check_real_array(error, slope(4,:), [2.0, 0.8], more="limited slope, right boundary slopes", thr=1.0e-14)
+  call check_real_array(error, coef(4,:), [3.2, 2.0, -0.6, 0.0], more="limited slope, right boundary cubic", thr=1.0e-14)
+end subroutine test_p3m_extrap_slope_limit
 
 ! ---------------------------------------------------------------------------------------------------
 ! regrid_interp
@@ -1242,5 +1310,26 @@ subroutine test_grid_answer_dates(error)
     enddo
   enddo ; enddo
 end subroutine test_grid_answer_dates
+
+!> The Newton-Raphson search for the position of a target value in a cell is kept inside the cell when an iteration
+!! overshoots the far edge: for the quartic u = xi**4 in a cell of width 2, the first iteration from xi = 0.5
+!! goes to 2.36 and is brought back to 1, from which the iterations converge to xi = target**0.25.
+subroutine test_polynomial_coordinate_overshoot(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  real :: h(1), x_g(2) ! The cell width and the interface positions [H]
+  real :: edge(1,2)    ! The edge values [A]
+  real :: coef(1,DEGREE_MAX+1) ! The polynomial coefficients [A]
+  real, parameter :: targets(3) = [0.99, 0.9, 0.5] ! The target values [A]
+  real :: x            ! The position that is found [H]
+  integer :: id, n
+
+  h(1) = 2.0 ; x_g = [0.0, 2.0] ; edge(1,:) = [0.0, 1.0]
+  coef(:,:) = 0.0 ; coef(1,5) = 1.0
+  do id=1,2 ; do n=1,3
+    x = get_polynomial_coordinate(1, h, x_g, edge, coef, targets(n), 4, dates(id))
+    call check_real(error, x, 2.0 * targets(n)**0.25, thr=1.0e-10, &
+                    more="position of "//to_string(targets(n))//" in xi**4, date index "//to_string(id))
+  enddo ; enddo
+end subroutine test_polynomial_coordinate_overshoot
 
 end module MOM_ALE_reconstruction_tests

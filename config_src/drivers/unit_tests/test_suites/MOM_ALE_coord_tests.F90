@@ -17,6 +17,9 @@ use coord_rho,      only : old_inflate_layers_1d, copy_finite_thicknesses, build
 use MOM_remapping,  only : remapping_CS, initialize_remapping, end_remapping
 use regrid_interp,  only : interp_CS_type, set_interp_scheme, set_interp_extrap, set_interp_answer_date
 use MOM_EOS,        only : EOS_type, EOS_manual_init, EOS_LINEAR
+use regrid_consts,  only : coordinateMode, coordinateUnits, state_dependent
+use regrid_consts,  only : REGRIDDING_LAYER, REGRIDDING_ZSTAR, REGRIDDING_RHO, REGRIDDING_SIGMA, REGRIDDING_HYCOM1
+use regrid_consts,  only : REGRIDDING_SIGMA_SHELF_ZSTAR, REGRIDDING_ADAPTIVE, REGRIDDING_HYBGEN, REGRIDDING_ARBITRARY
 use testdrive,      only : error_type, new_unittest, unittest_type
 use MOM_testdrive_utils, only : check, check_real, check_real_array
 
@@ -52,7 +55,8 @@ subroutine collect_tests(tests)
     new_unittest("rho single massive layer", test_rho_single_layer), &
     new_unittest("rho column from the iterative builder", test_rho_iterative), &
     new_unittest("copy_finite_thicknesses", test_copy_finite_thicknesses), &
-    new_unittest("old_inflate_layers_1d", test_old_inflate_layers) ]
+    new_unittest("old_inflate_layers_1d", test_old_inflate_layers), &
+    new_unittest("coordinate modes, units and state dependence", test_regrid_consts) ]
 end subroutine collect_tests
 
 !> Check that the zlike control structure can be initialized and deallocated.
@@ -534,5 +538,52 @@ subroutine test_old_inflate_layers(error)
   call check_real_array(error, h, [1., 3., 1., 5. - 1.5], more="thin layers inflated", thr=0.)
   call check_real(error, sum(h), 8.5, more="total thickness conserved", thr=0.)
 end subroutine test_old_inflate_layers
+
+!> Check the names, units and state dependence of the coordinate modes: each mode name (in upper or lower case, and
+!! with the legacy name of z*) gives its enumerated value, the units are those of a density for the density
+!! coordinates, meters for the height-like coordinates and nondimensional for sigma, and only the z* and sigma
+!! coordinates are independent of the state.
+subroutine test_regrid_consts(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  integer, parameter :: modes(9) = [ REGRIDDING_LAYER, REGRIDDING_ZSTAR, REGRIDDING_RHO, REGRIDDING_SIGMA, &
+      REGRIDDING_HYCOM1, REGRIDDING_SIGMA_SHELF_ZSTAR, REGRIDDING_ADAPTIVE, REGRIDDING_HYBGEN, &
+      REGRIDDING_ARBITRARY ] ! The modes that are checked [nondim]
+  character(len=18), parameter :: names(9) = [ character(len=18) :: "LAYER", "ZSTAR", "RHO", "SIGMA", "HYCOM1", &
+      "SIGMA_SHELF_ZSTAR", "ADAPTIVE", "HYBGEN", "ARB" ] ! The names of the modes
+  character(len=16), parameter :: units(8) = [ character(len=16) :: "kg m^-3", "m", "kg m^-3", "Non-dimensional", &
+      "m", "m", "m", "m" ] ! The units of the modes other than the arbitrary one
+  logical, parameter :: dep(8) = [ .true., .false., .true., .false., .true., .false., .true., .true. ]
+                                      ! True for modes that depend on the state
+  integer :: n
+
+  call check(error, coordinateMode("z*") == REGRIDDING_ZSTAR, .true., more="legacy name of z*")
+  do n=1,9
+    call check(error, coordinateMode(trim(names(n))) == modes(n), .true., more="mode of "//trim(names(n)))
+    call check(error, coordinateMode(lowercase_name(names(n))) == modes(n), .true., &
+               more="mode of the lower case "//trim(names(n)))
+  enddo
+  do n=1,8
+    call check(error, trim(coordinateUnits(modes(n))) == trim(units(n)), .true., &
+               more="units of "//trim(names(n))//" by number")
+    call check(error, trim(coordinateUnits(trim(names(n)))) == trim(units(n)), .true., &
+               more="units of "//trim(names(n))//" by name")
+    call check(error, state_dependent(modes(n)), dep(n), more="state dependence of "//trim(names(n))//" by number")
+    call check(error, state_dependent(trim(names(n))), dep(n), more="state dependence of "//trim(names(n))//" by name")
+  enddo
+
+contains
+
+  !> Return a copy of a name in lower case
+  function lowercase_name(str) result(low)
+    character(len=*), intent(in) :: str !< The name
+    character(len=len(str)) :: low !< The name in lower case
+    integer :: i
+
+    low = str
+    do i=1,len(str)
+      if ((str(i:i) >= "A") .and. (str(i:i) <= "Z")) low(i:i) = achar(iachar(str(i:i)) + 32)
+    enddo
+  end function lowercase_name
+end subroutine test_regrid_consts
 
 end module MOM_ALE_coord_tests
