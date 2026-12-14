@@ -827,6 +827,28 @@ subroutine test_CFC_cap(error)
   call check_ic(error, p, "CFC_11", 1)
   call check_ic(error, p, "CFC_12", 2)
   call pkg_end(p)
+
+  ! With debugging the surface fluxes are also written as checksums, and asking for one stock by its index gives none
+  ! because this package has no stock to select.  The fluxes and the change of CFC11 in the columns are those of the
+  ! first pass above, with the concentration at zero.
+  call pkg_setup(p, "pkg_CFC_dbg", [character(len=60) :: 'USE_CFC_CAP = True', 'CFC_BC_FILE = "cfc_atm.nc"', &
+                 'DEBUG = True', 'CFC11_IC_VAL = 0.0', 'CFC12_IC_VAL = 0.0'])
+  p%fluxes%ice_fraction(:,:) = 0.25
+  p%fluxes%u10_sqr(:,:) = 100.0 * p%fx%US%m_s_to_L_T**2
+  p%fluxes%p_surf_full(:,:) = P_Pa * p%fx%US%Pa_to_RL2_T2
+  call pkg_stocks(p, values, names, units, j, stock_index=1)
+  call check(error, j, 0, more="the CFC package has no stock to select by its index")
+  call pkg_forcing(p)
+  call pkg_step(p)
+  tr = pkg_get(p, "CFC_11")
+  i0 = p%fx%G%isc ; j0 = p%fx%G%jsc
+  do j=0,2
+    dinv = sum(p%h(i0,j0+j,:)*tr(i0,j0+j,:))
+    call check_real(error, dinv, p%dt*(kw*ceq(j+1)*1035.0*p%fx%US%kg_m2s_to_RZ_T)*p%fx%GV%RZ_to_H, &
+                    more="the change of the CFC11 in a column with debugging is the flux times the time step", &
+                    thr=1.0e-9*abs(p%dt*(kw*ceq(j+1)*1035.0*p%fx%US%kg_m2s_to_RZ_T)*p%fx%GV%RZ_to_H))
+  enddo
+  call pkg_end(p)
 end subroutine test_CFC_cap
 
 end module MOM_tracer_packages_tests
