@@ -31,6 +31,7 @@ use MOM_open_boundary, only : ocean_OBC_type
 use MOM_regridding, only : regridding_CS, end_regridding, getCoordinateInterfaces, getCoordinateResolution
 use MOM_remapping, only : remapping_CS, initialize_remapping, end_remapping
 use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end
+use MOM_test_fixture, only : shared_grid_copy, save_shared_grid, restore_shared_grid
 use MOM_tracer_registry, only : tracer_registry_type, tracer_registry_init, tracer_registry_end, register_tracer
 use MOM_variables, only : thermo_var_ptrs
 use MOM_verticalGrid, only : verticalGrid_type
@@ -40,6 +41,9 @@ use MOM_testdrive_utils, only : check, check_real, check_real_array, fail, remov
 implicit none ; private
 
 public :: collect_tests
+
+! These are shared with the tests of the diagnostics of the same module.
+public :: ale_state, set_state, end_state, start_ale, stop_ale, regrid_only, velocity_thicknesses, check_column_content
 
 character(len=*), parameter :: mdl = "MOM_ALE_tests" !< The module name used to read parameters
 real, parameter :: depth_m = 1000.0 !< The depth of the flat bottom of the shared grid [m]
@@ -96,6 +100,8 @@ subroutine collect_tests(tests)
     new_unittest("rho coordinate regridding and convective adjustment", test_rho_adjustment), &
     new_unittest("hybgen unmixing before regridding", test_hybgen_unmix), &
     new_unittest("hybgen unmixing with sigma layers and a specific volume", test_hybgen_unmix_variants), &
+    new_unittest("PLM and PPM edge values without the Boussinesq approximation and an old answer date", &
+                 test_edge_values_nonbous), &
     new_unittest("adjusting the grid for integrity and the thickness of the coordinate", test_integrity_thickness), &
     new_unittest("the coordinate file of the ALE coordinate", test_coordinate_file), &
     new_unittest("regridding initialization from parameters", test_init_regridding), &
@@ -1073,6 +1079,38 @@ subroutine test_ppm_wls_edge_values(error)
   call end_state(st)
   call stop_ale(fx, CS)
 end subroutine test_ppm_wls_edge_values
+
+!> Without the Boussinesq approximation the answer date is raised to at least 2023-07-01, whatever is requested, so that
+!! the older expressions in units of mass can not be reached, and the edge values of a profile that is linear in depth
+!! are still those of the profile.
+subroutine test_edge_values_nonbous(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type) :: fx ! The test fixture
+  type(ALE_CS), pointer :: CS => NULL() ! The ALE control structure
+  type(ale_state), target :: st ! The model state
+  type(shared_grid_copy) :: gcopy ! The copy of the shared grids that is restored at the end
+  real, allocatable :: S_t(:,:,:), S_b(:,:,:), T_t(:,:,:), T_b(:,:,:), Q_t(:,:,:), Q_b(:,:,:) ! Edge values
+
+  call test_fixture_init(fx, "ale_edges_nonbous", ale_params([character(len=60) :: &
+                         'REMAPPING_ANSWER_DATE = 20181231', 'REMAPPING_SCHEME = "PPM_H4"']))
+  call save_shared_grid(fx, gcopy)
+  fx%GV%Boussinesq = .false. ; fx%GV%semi_Boussinesq = .false.
+  call ALE_init(fx%PF, fx%G, fx%GV, fx%US, fx%G%max_depth, CS)
+  call set_state(fx, st)
+  call allocate_edges(fx, S_t, S_b, T_t, T_b)
+  call TS_PLM_edge_values(CS, S_t, S_b, T_t, T_b, fx%G, fx%GV, st%tv, st%h, .true.)
+  call check_linear_edges(error, "non-Boussinesq PLM with extrapolation", fx, st, S_t, S_b, T_t, T_b, 1, 5, 1.0e-10)
+  call allocate_edges(fx, Q_t, Q_b, T_t, T_b)
+  call ALE_PLM_edge_values(CS, fx%G, fx%GV, st%h, st%P, .true., Q_t, Q_b)
+  call check_real(error, Q_t(fx%G%isc-fx%G%isd+1,fx%G%jsc-fx%G%jsd+1,1), 1.0, thr=1.0e-11, &
+                  more="non-Boussinesq PLM top edge of a tracer at the surface")
+  call TS_PPM_edge_values(CS, S_t, S_b, T_t, T_b, fx%G, fx%GV, st%tv, st%h, .true.)
+  call check_linear_edges(error, "non-Boussinesq PPM with extrapolation", fx, st, S_t, S_b, T_t, T_b, 1, 5, 1.0e-9)
+  deallocate(S_t, S_b, T_t, T_b, Q_t, Q_b)
+  call end_state(st)
+  call restore_shared_grid(fx, gcopy)
+  call stop_ale(fx, CS)
+end subroutine test_edge_values_nonbous
 
 !> Values at interfaces and at vertices that are linear in depth are interpolated exactly to the new grid
 subroutine test_interface_vertex_values(error)
