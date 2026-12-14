@@ -90,6 +90,7 @@ subroutine collect_tests(tests)
     new_unittest("dz: PLM and PPM strong mass weighting", test_dz_recon_massweight), &
     new_unittest("dz: PLM and PPM with the Stanley equation of state", test_dz_stanley), &
     new_unittest("spv: mass weighting vanishes for equal thicknesses", test_spv_massweight_equal), &
+    new_unittest("spv: PLM strong mass weighting agrees with piecewise constant", test_spv_plm_massweight), &
     new_unittest("dz: mass weighting vanishes for equal thicknesses", test_dz_massweight_equal), &
     new_unittest("dz: strong mass weighting gives thickness weighted T", test_dz_massweight_strong), &
     new_unittest("dz: mass weighting of only vanished layers", test_dz_massweight_vanonly), &
@@ -652,6 +653,45 @@ subroutine test_spv_massweight_equal(error)
                      1, nJ, tol_dza)
   enddo
 end subroutine test_spv_massweight_equal
+
+!> For layers of uniform T and S the PLM specific volume integrals are those of the piecewise constant reconstruction,
+!! also when the interpolation of T and S across the faces is mass weighted with huge distances by which the cells
+!! violate hydrostatic consistency, at the bottom and the top.  The weighting has to change the face integrals of
+!! layers of different thicknesses.
+subroutine test_spv_plm_massweight(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(EOS_type) :: EOS ! The equation of state structure
+  type(hor_index_type) :: HI ! The horizontal index type
+  type(unit_scale_type) :: US ! A unit scaling type, which is not used by the routines being tested
+  real, dimension(nI,nJ) :: T, S, z_t, z_b, p_t, p_b, bathyP, P_surf ! The layer properties and the pressure bounds
+  real, dimension(nI,nJ) :: dza, intp, dza0, intp0 ! The integrals [m2 s-2], [Pa m2 s-2]
+  real, dimension(0:nI,nJ) :: intx, intx0, intxn ! The x-integrals [m2 s-2]
+  real, dimension(nI,0:nJ) :: inty, inty0, intyn ! The y-integrals [m2 s-2]
+  integer :: iw
+
+  call small_HI(HI)
+  call fill_columns(T, S, z_t, z_b)
+  call fill_pressures(p_t, p_b)
+  bathyP(:,:) = -1.0e15 ; P_surf(:,:) = 1.0e15
+  call init_wright(EOS, .true.)
+  call run_spv(EOS, HI, T, S, p_t, p_b, alpha_ref, dza0, intp0, intxn, intyn)
+  do iw=1,3,2
+    dza0(:,:) = 0.0 ; intp0(:,:) = 0.0 ; intx0(:,:) = 0.0 ; inty0(:,:) = 0.0
+    call int_specific_vol_dp(T, S, p_t, p_b, alpha_ref, HI, EOS, US, dza0, intp0, intx0, inty0, bathyP=bathyP, &
+                             P_surf=P_surf, dP_tiny=1.0e-3, MassWghtInterp=iw)
+    dza(:,:) = 0.0 ; intp(:,:) = 0.0 ; intx(:,:) = 0.0 ; inty(:,:) = 0.0
+    call int_spec_vol_dp_generic_plm(T, T, S, S, p_t, p_b, alpha_ref, 1.0e-3, bathyP, HI, EOS, US, dza, &
+                                     intp_dza=intp, intx_dza=intx, inty_dza=inty, P_surf=P_surf, MassWghtInterp=iw)
+    call check_field(error, "PLM spv strong weighting intx, MassWghtInterp="//digit(iw), intx, intx0, 0, 1, 1, &
+                     nI-1, 2, nJ-1, tol_dza)
+    call check_field(error, "PLM spv strong weighting inty, MassWghtInterp="//digit(iw), inty, inty0, 1, 0, 2, &
+                     nI-1, 1, nJ-1, tol_dza)
+    call check_field(error, "PLM spv strong weighting dza, MassWghtInterp="//digit(iw), dza, dza0, 1, 1, 2, nI-1, &
+                     2, nJ-1, tol_dza)
+    call check(error, maxval(abs(intx0(1:nI-1,2:nJ-1) - intxn(1:nI-1,2:nJ-1))) > 1.0e3 * tol_dza, .true., &
+               more="the weighting changes the PCM face integrals, MassWghtInterp="//digit(iw))
+  enddo
+end subroutine test_spv_plm_massweight
 
 !> The mass weighting only acts where the thicknesses of neighboring layers differ (the weight is scaled by
 !! ((hL-hR)/(hL+hR))**2).  For layers of equal thickness the mass weighted result is therefore identical to the
