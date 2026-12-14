@@ -39,6 +39,7 @@ subroutine collect_tests(tests)
 
   tests = [ &
     new_unittest("the dispatcher does nothing when no package is selected", test_no_packages), &
+    new_unittest("the ideal age tracers are set to the land value at land points", test_ideal_age_land), &
     new_unittest("the ideal age tracer ages below the surface and is reset at the surface", test_ideal_age), &
     new_unittest("the ideal age tracer is kept by a restart unless it is reset by the initialization", &
                  test_ideal_age_restart), &
@@ -157,6 +158,45 @@ subroutine test_ideal_age(error)
                   rel=.true., thr=1.0e-10)
   call pkg_end(p)
 end subroutine test_ideal_age
+
+!> Where the mask of the ocean is zero, the ideal age tracers of every kind (age, vintage, dated and residence in
+!! the boundary layer) have the land value of -1 after initialization and after a step, with a fixed and with the
+!! real boundary layer depth, while the ocean points below the surface still age.
+subroutine test_ideal_age_land(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(pkg_type), target :: p
+  real, allocatable :: mask_old(:,:) ! The mask of the ocean before the test [nondim]
+  real, allocatable :: tr(:,:,:) ! A tracer [years or other units]
+  integer :: il, jl, io, jo, m, k, n
+  logical :: real_bl
+
+  do n=1,2
+    real_bl = (n == 2)
+    call pkg_setup(p, "flow_age_land", [character(len=60) :: 'USE_IDEAL_AGE_TRACER = True', &
+                   'DO_IDEAL_VINTAGE = True', 'DO_IDEAL_AGE_DATED = True', 'DO_BL_RESIDENCE = True', &
+                   merge('USE_REAL_BL_DEPTH = True ', 'USE_REAL_BL_DEPTH = False', real_bl)])
+    il = p%fx%G%isc + 1 ; jl = p%fx%G%jsc + 1 ; io = p%fx%G%isc + 2 ; jo = p%fx%G%jsc
+    mask_old = p%fx%G%mask2dT
+    p%fx%G%mask2dT(il,jl) = 0.0
+    call pkg_reinit(p, restart=.false.)
+    do m=1,p%tr_Reg%ntr
+      call check_real(error, p%tr_Reg%Tr(m)%t(il,jl,2), -1.0, thr=1.0e-12, &
+                      more="the land value after initialization, "//trim(p%tr_Reg%Tr(m)%name))
+    enddo
+    call pkg_step(p)
+    do m=1,p%tr_Reg%ntr
+      tr = pkg_get(p, trim(p%tr_Reg%Tr(m)%name))
+      do k=1,p%fx%GV%ke
+        call check_real(error, tr(il,jl,k), -1.0, thr=1.0e-12, &
+                        more="the land value after a step, "//trim(p%tr_Reg%Tr(m)%name))
+      enddo
+    enddo
+    tr = pkg_get(p, "age")
+    call check(error, tr(io,jo,3) > 0.0, .true., more="an ocean point ages next to a land point")
+    p%fx%G%mask2dT(:,:) = mask_old(:,:)
+    call pkg_end(p)
+  enddo
+end subroutine test_ideal_age_land
 
 !> A restart that has the tracer keeps its values, whereas a start from scratch sets them to the initial value,
 !! zero.  The tracer is also kept if the tracers may be reinitialized but have already been marked as initialized.
