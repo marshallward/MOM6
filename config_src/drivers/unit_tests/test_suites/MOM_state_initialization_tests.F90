@@ -1182,7 +1182,7 @@ subroutine test_trim_nonbous(error)
     ! The thicknesses of the column without ice next to the one with it, which are not 200 m in units of mass
     do k=1,fx%GV%ke ; h0(k) = st%h(fx%G%isc+1,j,k) * fx%GV%H_to_m ; enddo
     ! The mass in thickness units, less the thickness that the first layer loses before it reaches its minimum of 1 mm
-    dh2 = (mass_kg * fx%GV%RZ_to_H * fx%GV%H_to_m) - (h0(1) - 0.001)
+    dh2 = (mass_kg * (fx%US%kg_m3_to_R * fx%US%m_to_Z) * fx%GV%RZ_to_H * fx%GV%H_to_m) - (h0(1) - 0.001)
     do k=1,fx%GV%ke
       call check_real(error, st%h(fx%G%isc+2,j,k) * fx%GV%H_to_m, h0(k), thr=1.0e-9, rel=.true., &
                       more="the columns without ice are the same in mass units")
