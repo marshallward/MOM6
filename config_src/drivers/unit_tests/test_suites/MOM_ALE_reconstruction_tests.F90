@@ -11,6 +11,7 @@
 module MOM_ALE_reconstruction_tests
 
 use polynomial_functions, only : evaluation_polynomial, first_derivative_polynomial, integration_polynomial
+use PLM_functions, only : PLM_slope_cw
 use P1M_functions, only : P1M_interpolation, P1M_boundary_extrapolation
 use P3M_functions, only : P3M_interpolation, P3M_boundary_extrapolation
 use P3M_functions, only : build_cubic_interpolant, is_cubic_monotonic, monotonize_cubic
@@ -82,7 +83,8 @@ subroutine collect_tests(tests)
     new_unittest("interpolation to target values in a smooth profile", test_grid_smooth), &
     new_unittest("interpolation to out-of-range and discontinuous targets", test_grid_ranges), &
     new_unittest("interpolation answer dates agree", test_grid_answer_dates), &
-    new_unittest("PQM of random columns is conservative and monotonic", test_pqm_random) ]
+    new_unittest("PQM of random columns is conservative and monotonic", test_pqm_random), &
+    new_unittest("Colella and Woodward limited PLM slope", test_plm_slope_cw) ]
 end subroutine collect_tests
 
 !> Set up the interface positions of a column from the cell widths
@@ -518,6 +520,36 @@ contains
     rand = seed
   end function rand
 end subroutine test_pqm_random
+
+!> The limited slope of Colella and Woodward is the van Leer slope for a linear profile, is zero at an extremum, is
+!! limited to twice the distance to the nearest of the neighboring means, and keeps the edge values within the range of
+!! the three means, including the roundoff of the limited value.
+subroutine test_plm_slope_cw(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  real :: s ! A slope [A H-1]
+  real :: a, u_c ! The lowest of three means [A] and the middle one
+  integer :: n
+
+  s = PLM_slope_cw(1.0, 1.0, 1.0, 1.0e-30, 1.0, 2.0, 3.0)
+  call check_real(error, s, 1.0, thr=1.0e-14, more="slope of a linear profile on a uniform grid")
+  s = PLM_slope_cw(1.0, 1.0, 1.0, 1.0e-30, 1.0, 3.0, 2.0)
+  call check_real(error, s, 0.0, thr=0.0, more="slope at a local maximum")
+  s = PLM_slope_cw(1.0, 1.0, 1.0, 1.0e-30, 0.0, 1.0, 10.0)
+  call check_real(error, s, 2.0, thr=1.0e-14, more="slope limited by the lower neighbor")
+  s = PLM_slope_cw(1.0, 1.0, 1.0, 1.0e-30, 10.0, 1.0, 0.0)
+  call check_real(error, s, -2.0, thr=1.0e-14, more="decreasing slope limited by the lower neighbor")
+  ! The thicknesses 1, 2, 3 give (h_c / (h_l+h_c+h_r)) ((2 h_l + h_c)/(h_r + h_c) sigma_r + (2 h_r + h_c)/(h_l + h_c)
+  ! sigma_l) = (1/3) (4/5 + 8/3) = 52/45 for sigma_r = sigma_l = 1.
+  s = PLM_slope_cw(1.0, 2.0, 3.0, 1.0e-30, 0.0, 1.0, 2.0)
+  call check_real(error, s, 52.0/45.0, thr=1.0e-13, more="slope of a linear profile on a non-uniform grid")
+  do n = 1, 9
+    a = 0.1*real(n) ; u_c = a + 0.2
+    s = PLM_slope_cw(1.0, 1.0, 1.0, 1.0e-30, a, u_c, 10.0)
+    call check(error, (u_c - 0.5*s >= a) .and. (u_c + 0.5*s <= 10.0), .true., &
+               more="the edges of a limited slope are within the range of the means, case "//to_string(n))
+    call check_real(error, s, 0.4, thr=1.0e-14, more="a limited slope is twice the distance to the lower mean")
+  enddo
+end subroutine test_plm_slope_cw
 
 !> PQM leaves constant data constant
 subroutine test_pqm_constant(error)
