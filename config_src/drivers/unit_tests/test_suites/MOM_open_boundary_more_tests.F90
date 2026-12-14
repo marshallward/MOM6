@@ -1233,8 +1233,10 @@ subroutine write_obc_file(filename, transposed)
   v(15) = make_var("dz_dudy_segment_003", 9, 1, 2, 0.0, [600.0, 400.0])
   v(16) = make_var("salt_segment_003", 9, 1, 2, 34.0)
   v(17) = make_var("dz_salt_segment_003", 9, 1, 2, 0.0, [400.0, 600.0])
-  v(18) = make_var("temp_segment_003", 9, 1, 2, 5.0) ; v(19) = make_var("dz_temp_segment_003", 9, 1, 2, 0.0, [500.0, 500.0])
-  v(20) = make_var("salt_segment_002", 1, 7, 2, 33.0) ; v(21) = make_var("dz_salt_segment_002", 1, 7, 2, 0.0, [300.0, 700.0])
+  v(18) = make_var("temp_segment_003", 9, 1, 2, 5.0)
+  v(19) = make_var("dz_temp_segment_003", 9, 1, 2, 0.0, [500.0, 500.0])
+  v(20) = make_var("salt_segment_002", 1, 7, 2, 33.0)
+  v(21) = make_var("dz_salt_segment_002", 1, 7, 2, 0.0, [300.0, 700.0])
   if (present(transposed)) then ; if (transposed) then
     do n=1,size(v)
       allocate(tmp(size(v(n)%a, 1), size(v(n)%a, 2), size(v(n)%a, 3), 2))
@@ -1699,8 +1701,10 @@ subroutine test_file_tracers(error)
   call setup_obc_state(fx, st, "obc_file_tracers", params)
   OBC => st%cs%OBC
   io = fx%G%isc - 1 ; jo = fx%G%jsc - 1
-  call check(error, OBC%tracer_x_reservoirs_used(1), .true., more="temperature from a file on the west has x reservoirs")
-  call check(error, OBC%tracer_y_reservoirs_used(1), .true., more="temperature from a file on the south has y reservoirs")
+  call check(error, OBC%tracer_x_reservoirs_used(1), .true., &
+             more="temperature from a file on the west has x reservoirs")
+  call check(error, OBC%tracer_y_reservoirs_used(1), .true., &
+             more="temperature from a file on the south has y reservoirs")
   call check(error, OBC%tracer_x_reservoirs_used(2), .true., more="salinity from a file on the east has x reservoirs")
   Time = set_time(5*86400)
   call read_OBC_tracer_data(fx%G, fx%GV, fx%US, OBC, Time, st%h, st%tv)
