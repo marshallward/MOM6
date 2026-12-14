@@ -2,7 +2,8 @@
 ! See the LICENSE file for licensing information.
 ! SPDX-License-Identifier: Apache-2.0
 
-!> Driver for the unit tests of the initialization of a tracer from a file in depth space, with dimensional rescaling, on a spherical grid
+!> Driver for the unit tests of the initialization of a tracer from a file in depth space, with dimensional
+!! rescaling, on a spherical grid
 !! that covers 0 to 40 degrees east and 10 to 40 degrees north.
 program test_MOM_tracer_initialization_from_Z_rescaled
 

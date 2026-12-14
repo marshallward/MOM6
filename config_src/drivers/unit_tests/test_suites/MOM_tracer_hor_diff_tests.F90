@@ -787,7 +787,8 @@ subroutine test_neutral(error)
     opt(:) = 'KHTR_PASSIVITY_MIN = 0.5'
     if (n == 2) then ; opt(1) = 'KHTR_MIN = 1.0e3' ; opt(2) = 'FULL_DEPTH_KHTR_MIN = True' ; endif
     if (n >= 4) then
-      opt(1) = 'CHECK_DIFFUSIVE_CFL = True' ; opt(2) = 'RECALC_NEUTRAL_SURF = '//merge('True ', 'False', (n == 4) .or. (n == 6))
+      opt(1) = 'CHECK_DIFFUSIVE_CFL = True'
+      opt(2) = 'RECALC_NEUTRAL_SURF = '//merge('True ', 'False', (n == 4) .or. (n == 6))
     endif
     call begin_case(fx, st, [character(len=60) :: 'KHTR = '//real_str(Kh_n), 'USE_NEUTRAL_DIFFUSION = True', &
                              'EQN_OF_STATE = "LINEAR"', 'RHO_T0_S0 = 1000.', 'DRHO_DT = -0.2', 'DRHO_DS = 0.8', &

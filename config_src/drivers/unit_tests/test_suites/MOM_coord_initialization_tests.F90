@@ -143,7 +143,8 @@ subroutine test_gprime(error)
     call check_real(error, fx%GV%g_prime(k)*(fx%US%L_T_to_m_s**2 * fx%US%m_to_Z), gint, rel=.true., thr=1.0e-12, &
                     more="gprime: the reduced gravity of each interface is GINT [m s-2]")
   enddo
-  call check_real(error, fx%GV%max_depth*fx%US%Z_to_m, fx%G%max_depth*fx%US%Z_to_m, more="gprime: the maximum depth [m]")
+  call check_real(error, fx%GV%max_depth*fx%US%Z_to_m, fx%G%max_depth*fx%US%Z_to_m, &
+                  more="gprime: the maximum depth [m]")
   call restore_shared_grid(fx, copy)
   call test_fixture_end(fx)
 end subroutine test_gprime
