@@ -17,6 +17,8 @@
 module MOM_state_initialization_tests
 
 use MOM_ALE, only : ALE_CS, ALE_init, ALE_end
+use netcdf, only : nf90_create, nf90_def_dim, nf90_def_var, nf90_put_att, nf90_enddef, nf90_put_var, nf90_close
+use netcdf, only : NF90_CLOBBER, NF90_DOUBLE, NF90_UNLIMITED
 use adjustment_initialization, only : adjustment_initialize_temperature_salinity
 use baroclinic_zone_initialization, only : baroclinic_zone_init_temperature_salinity
 use benchmark_initialization, only : benchmark_init_temperature_salinity
@@ -33,19 +35,20 @@ use sloshing_initialization, only : sloshing_initialize_temperature_salinity
 use soliton_initialization, only : soliton_initialize_thickness, soliton_initialize_velocity
 use MOM_init_test_files, only : write_lonlatz_file
 use MOM_EOS, only : EOS_type, EOS_init, calculate_density
-use MOM_ALE_sponge, only : ALE_sponge_CS, get_ALE_sponge_nz_data, get_ALE_sponge_thicknesses
+use MOM_ALE_sponge, only : ALE_sponge_CS, get_ALE_sponge_nz_data, get_ALE_sponge_thicknesses, apply_ALE_sponge
+use MOM_ALE_sponge, only : ALE_sponge_end
 use MOM_get_input, only : directories
 use MOM_grid, only : ocean_grid_type
-use MOM_io, only : create_MOM_file, MOM_write_field, MOM_field, MOM_infra_file, MOM_netCDF_file
-use MOM_io, only : vardesc, var_desc, SINGLE_FILE
+use MOM_io, only : create_MOM_file, MOM_write_field, MOM_field, MOM_infra_file, MOM_netCDF_file, MOM_read_data
+use MOM_io, only : vardesc, var_desc, SINGLE_FILE, file_exists
 use MOM_oda_incupd, only : oda_incupd_CS, apply_oda_incupd, oda_incupd_end
 use MOM_open_boundary, only : ocean_OBC_type
 use MOM_restart, only : MOM_restart_CS, restart_init, restart_end, determine_is_new_run
 use MOM_state_initialization, only : MOM_initialize_state, initialize_user_OBCs
 use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end
 use MOM_sponge, only : sponge_CS
-use MOM_testdrive_utils, only : check, check_real, check_real_array
-use MOM_time_manager, only : time_type
+use MOM_testdrive_utils, only : check, check_real, check_real_array, nc_check, to_string
+use MOM_time_manager, only : time_type, set_calendar_type, GREGORIAN
 use MOM_tracer_registry, only : tracer_registry_type
 use MOM_variables, only : thermo_var_ptrs
 use testdrive, only : error_type, new_unittest, unittest_type
@@ -100,6 +103,7 @@ subroutine collect_tests(tests)
     new_unittest("a circular velocity has no divergence", test_circular_velocity), &
     new_unittest("a layered sponge from a file", test_sponge_layered), &
     new_unittest("an ALE sponge from a file with velocity sponges", test_sponge_ale), &
+    new_unittest("ALE sponges without velocities and with time interpolation", test_sponge_time_space), &
     new_unittest("the user OBC configurations that only set the time dependence", test_user_OBCs), &
     new_unittest("the idealized thickness configurations fill the water column", test_ideal_thickness), &
     new_unittest("the other thickness configurations fill the water column", test_more_thickness), &
@@ -156,7 +160,7 @@ subroutine run_init(fx, st, ALE_CSp, frac_shelf_h, mass_shelf, sponge_CSp, ALE_s
   type(ocean_OBC_type), pointer :: OBC => NULL() ! The open boundary conditions, which are not used
   logical :: new_run ! True if the run is a new one
 
-  nullify(oda_incupd_CSp)
+  nullify(oda_incupd_CSp, sp_CSp, ALE_sp_CSp)
   associate(G => fx%G, GV => fx%GV, US => fx%US)
     allocate(st%u(G%IsdB:G%IedB, G%jsd:G%jed, GV%ke), source=-99.0)
     allocate(st%v(G%isd:G%ied, G%JsdB:G%JedB, GV%ke), source=-99.0)
@@ -466,6 +470,8 @@ subroutine test_oda_incupd(error)
   real, allocatable :: a(:,:,:,:) ! The fields to write [various]
   real, allocatable :: au(:,:,:), av(:,:,:) ! The velocities to write [m s-1]
   real, allocatable :: T0(:,:,:), S0(:,:,:) ! The initial temperature [C ~> degC] and salinity [S ~> ppt]
+  real, allocatable :: Tinc(:,:,:) ! The saved temperature increment [degC]
+  real, allocatable :: hobs(:,:,:) ! The saved thicknesses of the observations [m]
   real :: dT, dS, du, dv ! The change of the fields, from the file for increments [degC], [ppt], [m s-1]
   logical :: inc ! True if the file holds increments
   integer :: i, j, k, n
@@ -477,7 +483,8 @@ subroutine test_oda_incupd(error)
         'VELOCITY_CONFIG = "zero"', 'ODA_INCUPD = True', 'ODA_INCUPD_FILE = "state_oda.nc"', 'DT = 100.0', &
         'ODA_INCUPD_NHOURS = 0.0', 'ODA_TEMPINC_VAR = "temp"', 'ODA_SALTINC_VAR = "salt"', &
         'ODA_INCUPD_UV = True', 'ODA_INCUPD_UV_FILE = "state_oda_uv.nc"', 'ODA_UINC_VAR = "u"', &
-        'ODA_VINC_VAR = "v"', merge('ODA_INCUPD_INC = True ', 'ODA_INCUPD_INC = False', inc)])
+        'ODA_VINC_VAR = "v"', 'DEBUG = True', 'ODA_INCUPD_SAVE = True', &
+        'ODA_INCUPD_OUTPUT_FILE = "state_oda_inc"', merge('ODA_INCUPD_INC = True ', 'ODA_INCUPD_INC = False', inc)])
     associate(G => fx%G, GV => fx%GV)
       allocate(a(G%isd:G%ied, G%jsd:G%jed, GV%ke, 3), source=0.0)
       a(:,:,:,1) = 200.0
@@ -492,9 +499,24 @@ subroutine test_oda_incupd(error)
       allocate(au(G%IsdB:G%IedB, G%jsd:G%jed, GV%ke), source=0.3)
       allocate(av(G%isd:G%ied, G%JsdB:G%JedB, GV%ke), source=-0.2)
       call write_uv_file(fx, "state_oda_uv.nc", au, av)
+      call remove_file("state_oda_inc.nc")
       call run_init(fx, st, ALE_CSp, oda_CSp=oda_CSp)
       call check(error, associated(oda_CSp), more="the update is set up")
       allocate(T0, source=st%tv%T) ; allocate(S0, source=st%tv%S)
+      allocate(Tinc(G%isd:G%ied, G%jsd:G%jed, GV%ke), source=0.0)
+      allocate(hobs(G%isd:G%ied, G%jsd:G%jed, GV%ke), source=0.0)
+      if (inc) then
+        call check(error, file_exists("state_oda_inc.nc"), .false., more="increments that are read are not saved")
+      else
+        call check(error, file_exists("state_oda_inc.nc"), more="the increments of full fields are saved")
+        call MOM_read_data("state_oda_inc.nc", "T_inc", Tinc, G%Domain, timelevel=1)
+        call MOM_read_data("state_oda_inc.nc", "h_obs", hobs, G%Domain, timelevel=1)
+        do k=1,GV%ke ; do j=G%jsc,G%jec ; do i=G%isc,G%iec
+          call check_real(error, Tinc(i,j,k), (12.0 + real(k)) - (T0(i,j,k) * fx%US%C_to_degC), thr=1.0e-9, &
+                          more="the saved temperature increment is the file minus the initial temperature")
+          call check_real(error, hobs(i,j,k), 200.0, thr=1.0e-9, more="the saved thicknesses are those of the file")
+        enddo ; enddo ; enddo
+      endif
       call apply_oda_incupd(st%h, st%tv, st%u, st%v, 100.0*fx%US%s_to_T, G, GV, fx%US, oda_CSp)
       do k=1,GV%ke ; do j=G%jsc,G%jec ; do i=G%isc,G%iec
         dT = 12.0 + real(k) - (T0(i,j,k) * fx%US%C_to_degC) ; dS = 33.0 + 0.1*real(k) - (S0(i,j,k) * fx%US%S_to_ppt)
@@ -518,7 +540,8 @@ subroutine test_oda_incupd(error)
       enddo
     end associate
     call oda_incupd_end(oda_CSp)
-    deallocate(a, au, av, T0, S0)
+    deallocate(a, au, av, T0, S0, Tinc, hobs)
+    call remove_file("state_oda_inc.nc")
     call end_init(st)
     call test_fixture_end(fx)
   enddo
@@ -1409,6 +1432,183 @@ subroutine test_sponge_layered(error)
   call end_init(st)
   call test_fixture_end(fx)
 end subroutine test_sponge_layered
+
+!> Write the temperature, salinity and velocity targets of a time-interpolated sponge on the model grid to a netCDF
+!! file with levels 200 m apart that are centered in the layers of the model, and one record of time.  With the
+!! indices i and j of the computational domain and the level k, a = k + 0.1 (i - 1) + 0.2 (j - 1) is the base of
+!! the fields: PTEMP = 10 + a, SALT = 30 + a, UVEL = 2 a, VVEL = -a.
+subroutine write_ts_sponge_file(fx, filename)
+  type(test_fixture_type), intent(in) :: fx       !< The test fixture
+  character(len=*),        intent(in) :: filename !< The name of the file
+  ! Local variables
+  character(len=5), parameter :: name(4) = ["PTEMP", "SALT ", "UVEL ", "VVEL "] ! The names of the fields
+  real :: offset(4) ! The offsets of the fields [various]
+  real :: factor(4) ! The factors of the fields [various]
+  real, allocatable :: a(:,:,:,:) ! The field to write [various]
+  integer :: ncid, dim_x, dim_y, dim_z, dim_t, var_x, var_y, var_z, var_t, var_f(4) ! NetCDF identifiers
+  integer :: i, j, k, n, ni, nj
+
+  offset = [10.0, 30.0, 0.0, 0.0] ; factor = [1.0, 1.0, 2.0, -1.0]
+  ni = fx%G%iec - fx%G%isc + 1 ; nj = fx%G%jec - fx%G%jsc + 1
+  call remove_file(filename)
+  call nc_check(nf90_create(filename, NF90_CLOBBER, ncid))
+  call nc_check(nf90_def_dim(ncid, "lon", ni, dim_x)) ; call nc_check(nf90_def_dim(ncid, "lat", nj, dim_y))
+  call nc_check(nf90_def_dim(ncid, "z", 5, dim_z)) ; call nc_check(nf90_def_dim(ncid, "Time", NF90_UNLIMITED, dim_t))
+  call nc_check(nf90_def_var(ncid, "lon", NF90_DOUBLE, [dim_x], var_x))
+  call nc_check(nf90_put_att(ncid, var_x, "cartesian_axis", "X"))
+  call nc_check(nf90_put_att(ncid, var_x, "units", "degrees_E"))
+  call nc_check(nf90_def_var(ncid, "lat", NF90_DOUBLE, [dim_y], var_y))
+  call nc_check(nf90_put_att(ncid, var_y, "cartesian_axis", "Y"))
+  call nc_check(nf90_put_att(ncid, var_y, "units", "degrees_N"))
+  call nc_check(nf90_def_var(ncid, "z", NF90_DOUBLE, [dim_z], var_z))
+  call nc_check(nf90_put_att(ncid, var_z, "cartesian_axis", "Z"))
+  call nc_check(nf90_put_att(ncid, var_z, "units", "m"))
+  call nc_check(nf90_put_att(ncid, var_z, "positive", "down"))
+  call nc_check(nf90_def_var(ncid, "Time", NF90_DOUBLE, [dim_t], var_t))
+  call nc_check(nf90_put_att(ncid, var_t, "cartesian_axis", "T"))
+  call nc_check(nf90_put_att(ncid, var_t, "units", "days since 2001-01-01 00:00:00"))
+  call nc_check(nf90_put_att(ncid, var_t, "calendar", "gregorian"))
+  do n=1,4
+    call nc_check(nf90_def_var(ncid, trim(name(n)), NF90_DOUBLE, [dim_x, dim_y, dim_z, dim_t], var_f(n)))
+    call nc_check(nf90_put_att(ncid, var_f(n), "units", "m s-1"))
+    call nc_check(nf90_put_att(ncid, var_f(n), "missing_value", -1.0e20))
+  enddo
+  call nc_check(nf90_enddef(ncid))
+  call nc_check(nf90_put_var(ncid, var_x, 90.0 + [(real(i), i=1,ni)]))
+  call nc_check(nf90_put_var(ncid, var_y, 10.0 + [(real(j), j=1,nj)]))
+  call nc_check(nf90_put_var(ncid, var_z, [100.0, 300.0, 500.0, 700.0, 900.0]))
+  call nc_check(nf90_put_var(ncid, var_t, [0.0]))
+  allocate(a(ni, nj, 5, 1), source=0.0)
+  do n=1,4
+    do k=1,5 ; do j=1,nj ; do i=1,ni
+      a(i,j,k,1) = offset(n) + factor(n) * (real(k) + 0.1*real(i - 1) + 0.2*real(j - 1))
+    enddo ; enddo ; enddo
+    call nc_check(nf90_put_var(ncid, var_f(n), a))
+  enddo
+  call nc_check(nf90_close(ncid))
+end subroutine write_ts_sponge_file
+
+!> The ALE sponge is set up without a sponge grid, so that its targets are read and interpolated in space and time
+!! when it is applied, if INTERPOLATE_SPONGE_TIME_SPACE is true, with or without velocities, and with damping
+!! rates for velocities that come from a separate file.  Without time interpolation and without velocities, the
+!! sponge has no velocity points.  After a time step of 1e5 s with a damping rate of 1e-5 s-1 in the damped
+!! column, which makes the product of the rate and the step 1, a field x relaxes to (x + target) / 2 in that column
+!! and stays as it was elsewhere.  The velocity damping from the file is 4e-5 s-1 at the two u points that
+!! flank the damped column, and 6e-5 s-1 at the v points between the first two rows.
+subroutine test_sponge_time_space(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type) :: fx ! The test fixture
+  type(init_state) :: st ! The state
+  type(ALE_CS), pointer :: ALE_CSp => NULL() ! No ALE
+  type(ALE_sponge_CS), pointer :: ALE_sponge_CSp => NULL() ! The ALE sponge
+  real, allocatable :: T0(:,:,:), S0(:,:,:) ! The initial temperature [C ~> degC] and salinity [S ~> ppt]
+  real, allocatable :: au(:,:,:), av(:,:,:) ! The damping rates of the velocities to write [s-1]
+  real :: dt ! The time step [T ~> s]
+  real :: damp ! The product of the damping rate and the time step [nondim]
+  real :: a_k ! The base of the target fields, which are given in the file [various]
+  real :: expect ! An expected value [various]
+  character(len=60) :: sp_state, sp_interp, sp_uv, sp_uv_file, sp_uv_damp ! Lines of parameter text
+  integer :: i, j, k, n, nbad_T, nbad_S, nbad_u, nbad_v, n_u, n_v
+
+  call set_calendar_type(GREGORIAN)
+  do n=1,3
+    sp_state = 'SPONGE_STATE_FILE = "state_sponge.nc"' ; sp_interp = 'INTERPOLATE_SPONGE_TIME_SPACE = False'
+    if (n > 1) then
+      sp_state = 'SPONGE_STATE_FILE = "state_sponge_ts.nc"' ; sp_interp = 'INTERPOLATE_SPONGE_TIME_SPACE = True'
+    endif
+    sp_uv = 'SPONGE_UV = False' ; sp_uv_file = 'SPONGE_UV_STATE_FILE = "unused.nc"'
+    sp_uv_damp = 'SPONGE_UV_DAMPING_FILE = "state_damp.nc"'
+    if (n == 3) then
+      sp_uv = 'SPONGE_UV = True' ; sp_uv_file = 'SPONGE_UV_STATE_FILE = "state_sponge_ts.nc"'
+      sp_uv_damp = 'SPONGE_UV_DAMPING_FILE = "state_damp_uv.nc"'
+    endif
+    call start_test(fx, "state_sponge_ts", [character(len=100) :: 'THICKNESS_CONFIG = "uniform"', &
+        'TS_CONFIG = "linear"', 'T_TOP = 20.0', 'T_RANGE = 10.0', 'S_TOP = 35.0', 'S_RANGE = 2.0', &
+        'VELOCITY_CONFIG = "zero"', 'SPONGE = True', 'SPONGE_CONFIG = "file"', 'USE_REGRIDDING = True', &
+        'SPONGE_DAMPING_FILE = "state_damp.nc"', sp_state, sp_interp, 'SPONGE_DATA_ONGRID = True', &
+        'SPONGE_REMAPPING_SCHEME = "PCM"', sp_uv, sp_uv_file, 'SPONGE_U_VAR = "UVEL"', 'SPONGE_V_VAR = "VVEL"', &
+        sp_uv_damp, 'SPONGE_IDAMP_U_var = "u"', 'SPONGE_IDAMP_V_var = "v"'])
+    associate(G => fx%G, GV => fx%GV, US => fx%US)
+      call write_sponge_files(fx, "state_damp.nc", "state_sponge.nc")
+      call write_ts_sponge_file(fx, "state_sponge_ts.nc")
+      allocate(au(G%IsdB:G%IedB, G%jsd:G%jed, GV%ke), source=0.0)
+      allocate(av(G%isd:G%ied, G%JsdB:G%JedB, GV%ke), source=0.0)
+      do j=G%jsc,G%jec ; do I=G%isc,G%isc+1 ; au(I,j,:) = 4.0e-5 ; enddo ; enddo
+      do i=G%isc,G%iec ; av(i,G%jsc,:) = 6.0e-5 ; enddo
+      call write_uv_file(fx, "state_damp_uv.nc", au, av)
+      call run_init(fx, st, ALE_CSp, ALE_sponge_CSp=ALE_sponge_CSp)
+      call check(error, associated(ALE_sponge_CSp), more="the ALE sponge is set up, case "//to_string(n))
+      if (associated(ALE_sponge_CSp)) then
+        call check(error, ALE_sponge_CSp%fldno, 2, more="temperature and salinity are damped, case "//to_string(n))
+        call check(error, ALE_sponge_CSp%num_col, 3, more="the sponge has one column for each row, case "//to_string(n))
+        call check(error, ALE_sponge_CSp%time_varying_sponges, n > 1, &
+                   more="the sponge targets vary with time only if they are interpolated, case "//to_string(n))
+        n_u = count(G%mask2dCu(G%isc:G%isc+1, G%jsc:G%jec) > 0.0)
+        n_v = count(G%mask2dCv(G%isc:G%iec, G%jsc) > 0.0)
+        select case (n)
+          case (1) ; call check(error, ALE_sponge_CSp%num_col_u, 0, more="there are no u points without velocities")
+          case (2) ; call check(error, ALE_sponge_CSp%num_col_v, 0, more="there are no v points without velocities")
+          case (3)
+            call check(error, ALE_sponge_CSp%num_col_u, n_u, more="the u points of the damping file")
+            call check(error, ALE_sponge_CSp%num_col_v, n_v, more="the v points of the damping file")
+            do i=1,min(ALE_sponge_CSp%num_col_u, n_u)
+              call check_real(error, ALE_sponge_CSp%Iresttime_col_u(i) * US%s_to_T, 4.0e-5, thr=1.0e-12, rel=.true., &
+                              more="the damping rate at u points is that of the damping file for velocities")
+            enddo
+            do i=1,min(ALE_sponge_CSp%num_col_v, n_v)
+              call check_real(error, ALE_sponge_CSp%Iresttime_col_v(i) * US%s_to_T, 6.0e-5, thr=1.0e-12, rel=.true., &
+                              more="the damping rate at v points is that of the damping file for velocities")
+            enddo
+        end select
+        if (n > 1) then
+          allocate(T0, source=st%tv%T) ; allocate(S0, source=st%tv%S)
+          dt = 1.0e5 * US%s_to_T
+          call apply_ALE_sponge(st%h, st%tv, dt, G, GV, US, ALE_sponge_CSp, fx%Time)
+          nbad_T = 0 ; nbad_S = 0 ; nbad_u = 0 ; nbad_v = 0
+          do k=1,GV%ke ; do j=G%jsc,G%jec ; do i=G%isc,G%iec
+            damp = 0.0 ; if (modulo(i - G%isc, 4) == 1) damp = 1.0
+            a_k = real(k) + 0.1*real(i - G%isc) + 0.2*real(j - G%jsc)
+            expect = (T0(i,j,k)*US%C_to_degC + damp*(10.0 + a_k)) / (1.0 + damp)
+            if (abs(st%tv%T(i,j,k)*US%C_to_degC - expect) > 1.0e-9) nbad_T = nbad_T + 1
+            expect = (S0(i,j,k)*US%S_to_ppt + damp*(30.0 + a_k)) / (1.0 + damp)
+            if (abs(st%tv%S(i,j,k)*US%S_to_ppt - expect) > 1.0e-9) nbad_S = nbad_S + 1
+          enddo ; enddo ; enddo
+          call check(error, nbad_T, 0, more="the temperature relaxes toward the file, case "//to_string(n))
+          call check(error, nbad_S, 0, more="the salinity relaxes toward the file, case "//to_string(n))
+          if (n == 3) then
+            do k=1,GV%ke
+              do j=G%jsc,G%jec ; do I=G%isc,G%isc+1
+                if (G%mask2dCu(I,j) > 0.0) then
+                  ! The target is the mean of 2 a at the tracer points on both sides of the face.
+                  damp = 4.0e-5 * 1.0e5
+                  expect = damp * (2.0 * (real(k) + 0.1*(real(I - G%isc) + 0.5) + 0.2*real(j - G%jsc))) / (1.0 + damp)
+                  if (abs(st%u(I,j,k)*US%L_T_to_m_s - expect) > 1.0e-9) nbad_u = nbad_u + 1
+                endif
+              enddo ; enddo
+              do i=G%isc,G%iec
+                if (G%mask2dCv(i,G%jsc) > 0.0) then
+                  damp = 6.0e-5 * 1.0e5
+                  expect = -damp * (real(k) + 0.1*real(i - G%isc) + 0.2*0.5) / (1.0 + damp)
+                  if (abs(st%v(i,G%jsc,k)*US%L_T_to_m_s - expect) > 1.0e-9) nbad_v = nbad_v + 1
+                endif
+              enddo
+            enddo
+            call check(error, nbad_u, 0, more="u relaxes toward the mean of the file at the two tracer points")
+            call check(error, nbad_v, 0, more="v relaxes toward the mean of the file at the two tracer points")
+            call check_real(error, maxval(abs(st%u(G%isc+2:G%iecB, G%jsc:G%jec, :))), 0.0, thr=0.0, &
+                            more="u is not damped away from the sponge points")
+          endif
+          deallocate(T0, S0)
+        endif
+      endif
+      deallocate(au, av)
+    end associate
+    call ALE_sponge_end(ALE_sponge_CSp)
+    call end_init(st)
+    call test_fixture_end(fx)
+  enddo
+  call remove_file("state_sponge_ts.nc") ; call remove_file("state_damp_uv.nc")
+end subroutine test_sponge_time_space
 
 !> The ALE sponge with velocities uses the thicknesses of the interfaces in the file, 200 m for each of the 5
 !! layers of the data, the columns where the damping rate is positive, and the u and v points with the
