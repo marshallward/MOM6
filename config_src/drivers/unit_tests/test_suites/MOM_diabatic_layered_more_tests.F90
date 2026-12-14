@@ -21,7 +21,7 @@ use testdrive, only : error_type, new_unittest, unittest_type
 
 implicit none ; private
 
-public :: collect_tests, collect_diag_tests
+public :: collect_tests, collect_diag_tests, set_state, lean_fluxes, lay_params
 
 real, parameter :: layer_m = 20.0   !< The thickness of each layer [m]
 real, parameter :: T_lay = 20.0     !< The temperature of the layers [degC]
