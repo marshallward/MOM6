@@ -515,7 +515,8 @@ subroutine test_extra(error)
   call check(error, trim(lines(1)), "! This file was written by the model and records all non-layout or deb" // &
              "ugging parameters used at run-time.", more="first line of doc_extra.all")
   do i=1,size(expect)
-    call check(error, trim(lines(i+4)), trim(expect(i)), more="line of doc_extra.all that starts with "//trim(expect(i)(1:5)))
+    call check(error, trim(lines(i+4)), trim(expect(i)), &
+               more="line of doc_extra.all that starts with "//trim(expect(i)(1:5)))
   enddo
   call remove_doc_files("doc_extra")
 end subroutine test_extra

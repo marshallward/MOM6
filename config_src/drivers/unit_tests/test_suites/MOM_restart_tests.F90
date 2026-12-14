@@ -17,6 +17,7 @@ use MOM_checksums, only : field_checksum
 use MOM_error_handler, only : MOM_set_verbosity, MOM_get_verbosity
 use MOM_grid, only : ocean_grid_type
 use MOM_io, only : vardesc, var_desc, axis_info, set_axis_info, delete_axis_info, read_attribute, file_exists
+use MOM_domains, only : AGRID, BGRID_NE
 use MOM_io, only : CENTER, CORNER, EAST_FACE, NORTH_FACE
 use MOM_io_tests, only : fv, fill2, fill3, nbad2, nbad3, crange, flat2, flat3
 use MOM_io_tests, only : read_raw, check_var, check_att, is_neg_zero, remove_files
@@ -70,7 +71,8 @@ subroutine collect_tests(testsuite)
       new_unittest("time-stamped file names, replaced names and unsigned zeros", test_names_and_parallel), &
       new_unittest("initialized flags set and queried with arrays that are not registered", test_pointer_flags), &
       new_unittest("time stamps of far years and verbose output", test_far_years_and_pes), &
-      new_unittest("restart files written by the PEs separately", test_parallel_files) &
+      new_unittest("restart files written by the PEs separately", test_parallel_files), &
+      new_unittest("a pair of 4-d fields", test_pair_4d) &
       ]
 end subroutine collect_tests
 
@@ -490,7 +492,9 @@ subroutine test_only_read(error)
   type(MOM_restart_CS), pointer :: CS => NULL(), CSr => NULL()
   type(rst_fields), target :: F1, F2
   real, allocatable :: a2(:,:), h3(:,:,:), t4(:,:,:,:), u3(:,:,:), v3(:,:,:), q2(:,:)
-  integer :: nk, rh(4), ru(4), rv(4), i, j, k, m, nbad
+  real, allocatable, target :: bq3(:,:,:) ! A field at corners that is saved for the pairs at corners [nondim]
+  real, allocatable :: pa(:,:,:), pb(:,:,:) ! A pair that is read [nondim]
+  integer :: nk, rh(4), ru(4), rv(4), rq(4), i, j, k, m, nbad
   logical :: ok
 
   call test_fixture_init(fx, "rst_only", [character(len=60) :: 'RESTARTFILE = rst_only'])
@@ -498,7 +502,10 @@ subroutine test_only_read(error)
   G => fx%G ; nk = fx%GV%ke ; rh = crange(G, CENTER) ; ru = crange(G, EAST_FACE) ; rv = crange(G, NORTH_FACE)
   call alloc_fields(F1, G, nk) ; call alloc_fields(F2, G, nk)
   call fill_fields(F1, fx, 0.0)
+  allocate(bq3(G%IsdB:G%IedB, G%JsdB:G%JedB, nk), source=0.0) ; call fill3(bq3, 20.0, 1.0)
+  rq = crange(G, CORNER)
   call restart_init(fx%PF, CS)
+  call register_restart_field(bq3, "bq3d", .true., CS, units="1", hor_grid='q', z_grid='L')
   call register_fields(F1, CS, fx, .true.)
   call save_restart('./', set_time(0, 1), G, CS, GV=fx%GV)
   call restart_init(fx%PF, CSr)
@@ -528,6 +535,17 @@ subroutine test_only_read(error)
   call only_read_from_restarts(u3, v3, "u3d", "v3d", G, CSr, directory="./", success=ok)
   call check(error, ok, .true., more="a pair of variables is found")
   call check(error, nbad3(u3, ru, 6.0, 1.0) + nbad3(v3, rv, 7.0, 1.0), 0, more="a pair of velocity components, bitwise")
+
+  ! The same variable read as a pair at the tracer points and at the corners, with the codes of the staggering
+  allocate(pa(G%isd:G%ied, G%jsd:G%jed, nk), source=0.0) ; allocate(pb, source=pa)
+  call only_read_from_restarts(pa, pb, "h3d", "h3d", G, CSr, stagger=AGRID, directory="./", success=ok)
+  call check(error, ok, .true., more="a pair at tracer points is found")
+  call check(error, nbad3(pa, rh, 4.0, 1.0) + nbad3(pb, rh, 4.0, 1.0), 0, more="a pair read at tracer points, bitwise")
+  deallocate(pa, pb) ; allocate(pa(G%IsdB:G%IedB, G%JsdB:G%JedB, nk), source=0.0) ; allocate(pb, source=pa)
+  call only_read_from_restarts(pa, pb, "bq3d", "bq3d", G, CSr, stagger=BGRID_NE, directory="./", success=ok)
+  call check(error, ok, .true., more="a pair at corners is found")
+  call check(error, nbad3(pa, rq, 20.0, 1.0) + nbad3(pb, rq, 20.0, 1.0), 0, more="a pair read at corners, bitwise")
+
 
   ! What is not there is not found, and the array is left as it was
   a2(:,:) = -5.0
@@ -943,5 +961,67 @@ subroutine test_parallel_files(error)
   call remove_files([character(len=40) :: "rst_parallel.nc"])
   call test_fixture_end(fx)
 end subroutine test_parallel_files
+
+!> Test saving and restoring a pair of vector components that have extra axes
+subroutine test_pair_4d(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type), target :: fx
+  type(ocean_grid_type), pointer :: G => NULL()
+  type(MOM_restart_CS), pointer :: CS1 => NULL(), CS2 => NULL()
+  real, allocatable, target :: u4(:,:,:,:), v4(:,:,:,:), u4r(:,:,:,:), v4r(:,:,:,:) ! The pairs [L T-1 ~> m s-1]
+  real, allocatable :: expect(:) ! The values expected in the file [m s-1]
+  type(axis_info) :: ex(2)
+  type(vardesc) :: vu, vv
+  type(time_type) :: t_read
+  character(len=32) :: dims(4) ! The names of the dimensions
+  character(len=*), parameter :: fn = "rst_pair4.nc"
+  integer :: ru(4), rv(4), i, j, k, m, nbad
+
+  call test_fixture_init(fx, "rst_pair4", [character(len=60) :: 'RESTARTFILE = rst_pair4'])
+  call remove_files([character(len=40) :: fn])
+  G => fx%G ; ru = crange(G, EAST_FACE) ; rv = crange(G, NORTH_FACE)
+  allocate(u4(G%IsdB:G%IedB, G%jsd:G%jed, 2, 3), source=0.0)
+  allocate(v4(G%isd:G%ied, G%JsdB:G%JedB, 2, 3), source=0.0)
+  allocate(u4r, mold=u4) ; allocate(v4r, mold=v4) ; u4r(:,:,:,:) = 0.0 ; v4r(:,:,:,:) = 0.0
+  do m=1,3 ; do k=1,2
+    do j=G%jsd,G%jed ; do i=G%IsdB,G%IedB ; u4(i,j,k,m) = fv4(i, j, k, m, 30.0) * fx%US%m_s_to_L_T ; enddo ; enddo
+    do j=G%JsdB,G%JedB ; do i=G%isd,G%ied ; v4(i,j,k,m) = fv4(i, j, k, m, 40.0) * fx%US%m_s_to_L_T ; enddo ; enddo
+  enddo ; enddo
+  call set_axis_info(ex(1), "cat", ax_size=2, units="1", longname="Category")
+  call set_axis_info(ex(2), "band", ax_size=3, units="1", longname="Band")
+  dims = [character(len=32) :: "", "", "cat", "band"]
+  vu = var_desc("u4d", units="m s-1", longname="A u-point field", hor_grid='u', z_grid='1', dim_names=dims, &
+                extra_axes=ex)
+  vv = var_desc("v4d", units="m s-1", longname="A v-point field", hor_grid='v', z_grid='1', dim_names=dims, &
+                extra_axes=ex)
+
+  call restart_init(fx%PF, CS1)
+  call register_restart_pair(u4, v4, vu, vv, .true., CS1, conversion=fx%US%L_T_to_m_s)
+  call save_restart('./', set_time(0, 2), G, CS1)
+  call check(error, file_exists(fn), .true., more="the restart file of the 4-d pair is written")
+  allocate(expect(0))
+  do m=1,3 ; expect = [expect, flat3(ru, 2, 30.0 + 16.0*real(m))] ; enddo
+  call check_var(error, fn, "u4d", [5, 3, 2, 3, 1], expect)
+  deallocate(expect) ; allocate(expect(0))
+  do m=1,3 ; expect = [expect, flat3(rv, 2, 40.0 + 16.0*real(m))] ; enddo
+  call check_var(error, fn, "v4d", [4, 4, 2, 3, 1], expect)
+  call check_att(error, fn, "units", "m s-1", varname="u4d")
+
+  call restart_init(fx%PF, CS2)
+  call register_restart_pair(u4r, v4r, vu, vv, .true., CS2, conversion=fx%US%L_T_to_m_s)
+  call restore_state('r', './', t_read, G, CS2)
+  nbad = 0
+  do m=1,3 ; do k=1,2
+    do j=ru(3),ru(4) ; do i=ru(1),ru(2) ; if (u4r(i,j,k,m) /= u4(i,j,k,m)) nbad = nbad + 1 ; enddo ; enddo
+    do j=rv(3),rv(4) ; do i=rv(1),rv(2) ; if (v4r(i,j,k,m) /= v4(i,j,k,m)) nbad = nbad + 1 ; enddo ; enddo
+  enddo ; enddo
+  call check(error, nbad, 0, more="the restored 4-d pair equals the saved one, bitwise")
+  call check(error, query_initialized("u4d", CS2) .and. query_initialized("v4d", CS2), .true., &
+             more="both of the 4-d pair are initialized")
+  call delete_axis_info(ex)
+  call restart_end(CS1) ; call restart_end(CS2)
+  call remove_files([character(len=40) :: fn])
+  call test_fixture_end(fx)
+end subroutine test_pair_4d
 
 end module MOM_restart_tests
