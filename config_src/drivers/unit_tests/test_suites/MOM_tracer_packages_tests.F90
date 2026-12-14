@@ -131,6 +131,14 @@ subroutine test_tracer_example(error)
   call check(error, tr(p%fx%G%isc,p%fx%G%jsc,1) > before(p%fx%G%isc,p%fx%G%jsc,1), .true., &
              more="the top layer takes up tracer from below")
 
+  ! The step that is given the limits on the surface fluxes mixes the tracer in the same way, as this package does
+  ! not apply any surface flux
+  expected = tr
+  call pkg_put(p, "tr1", before)
+  call pkg_step(p, evap=.true.)
+  call pkg_check(error, p, pkg_get(p, "tr1"), expected, more="a step with limits on the surface fluxes is the same", &
+                 thr=1.0e-12)
+
   call pkg_put(p, "tr1", before)
   p%ea(:,:,:) = 0.0 ; p%eb(:,:,:) = 0.0
   call pkg_step(p)
