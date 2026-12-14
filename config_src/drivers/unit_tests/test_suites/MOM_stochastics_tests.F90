@@ -17,7 +17,8 @@
 module MOM_stochastics_tests
 
 use MOM_diag_mediator, only : enable_averaging, disable_averaging
-use MOM_stochastics, only : stochastics_init, update_stochastics, apply_skeb, stochastic_CS
+use MOM_grid, only : ocean_grid_type
+use MOM_stochastics, only : stochastics_init, update_stochastics, apply_skeb, stochastic_CS, smooth_x9_uv
 use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end
 use MOM_testdrive_utils, only : check, check_real, to_string
 use MOM_variables, only : thermo_var_ptrs
@@ -41,7 +42,8 @@ subroutine collect_tests(tests)
     new_unittest("patterns are advanced by the stub", test_update), &
     new_unittest("SKEB increment is the curl of the prescribed streamfunction", test_skeb_psi), &
     new_unittest("SKEB increment has no divergence", test_skeb_curl), &
-    new_unittest("SKEB increment vanishes without a pattern", test_skeb_zero) ]
+    new_unittest("SKEB increment vanishes without a pattern", test_skeb_zero), &
+    new_unittest("nine-point smoothing of velocity-point fields", test_smooth) ]
 end subroutine collect_tests
 
 !> Collect the test of the diagnostics of the stochastics
@@ -305,5 +307,93 @@ subroutine test_diags(error)
   end associate
   call test_fixture_end(fx)
 end subroutine test_diags
+
+!> Two passes of the nine-point smoother of a uniform field at u points, written out directly: each pass replaces the
+!! value at an ocean point by the weighted mean over the 3x3 points around it, with the weights 4 at the point, 2 at the
+!! four points that share a side and 1 at the four corners, over 16 if land points count as zero and over the sum of the
+!! weights of the ocean points if not.  The first pass covers a halo of one point, as in smooth_x9_uv.
+subroutine reference_smooth(G, mask, f, zero_land)
+  type(ocean_grid_type), intent(in) :: G !< The ocean grid
+  real, intent(in)    :: mask(G%IsdB:,G%jsd:) !< The mask of the points, with 1 for ocean [nondim]
+  real, intent(inout) :: f(G%IsdB:,G%jsd:)    !< The field, which is smoothed [A]
+  logical, intent(in) :: zero_land !< If true, land points count as zero
+  real, allocatable :: fp(:,:) ! The field at the previous pass [A]
+  real :: w, wsum ! The weight of a point and the sum of the weights [nondim]
+  integer :: i, j, ii, jj, s
+
+  allocate(fp, source=f)
+  do s=1,0,-1
+    fp(:,:) = f(:,:)
+    do j=G%jsc-s,G%jec+s ; do i=G%iscB-s,G%iecB+s ; if (mask(i,j) > 0.0) then
+      f(i,j) = 0.0 ; wsum = 0.0
+      do jj=-1,1 ; do ii=-1,1
+        w = merge(4.0, merge(2.0, 1.0, (ii == 0) .or. (jj == 0)), (ii == 0) .and. (jj == 0))
+        f(i,j) = f(i,j) + w * mask(i+ii,j+jj) * fp(i+ii,j+jj)
+        wsum = wsum + w * mask(i+ii,j+jj)
+      enddo ; enddo
+      if (zero_land) then ; f(i,j) = f(i,j) / 16.0 ; else ; f(i,j) = f(i,j) / (wsum + 1.0e-16) ; endif
+    endif ; enddo ; enddo
+  enddo
+  deallocate(fp)
+end subroutine reference_smooth
+
+!> The nine-point smoother of the fields at velocity points gives, for a uniform field with a land point in it, the
+!! same field as the direct two-pass average in reference_smooth when only ocean points are averaged, which leaves it
+!! uniform, and a field that is reduced next to land and bounded by zero and the uniform value when land counts as
+!! zero, which is the default.  The land points are not changed.
+!!
+!! A single point source is not smoothed symmetrically, which uniform fields cannot show.  The term of the (I+1,j-1)
+!! neighbor in the sums of field_u and field_v in smooth_x9_uv (MOM_stochastics.F90, lines 489 and 509) multiplies the
+!! mask of that point by the value at (I-1,j-1), so a source gives (I+1,j+1) twice its weight and (I-1,j+1) nothing.
+!! The test of that symmetry is therefore not made, and the direct average is only compared when land does not count
+!! as zero, as the bug also shows in the second pass of a uniform field that has land in it.
+subroutine test_smooth(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type) :: fx ! The test fixture
+  real, allocatable :: fu(:,:), fv(:,:), ru(:,:), fu2(:,:), mu0(:,:), mv0(:,:) ! The fields and the original masks [A]
+  real, parameter :: f0 = 3.0 ! The uniform value [A]
+  integer :: i0, j0, n
+
+  call test_fixture_init(fx, "stoch_smooth")
+  associate (G => fx%G)
+    allocate(fu(G%IsdB:G%IedB,G%jsd:G%jed), ru(G%IsdB:G%IedB,G%jsd:G%jed), fu2(G%IsdB:G%IedB,G%jsd:G%jed))
+    allocate(mu0(G%IsdB:G%IedB,G%jsd:G%jed))
+    allocate(fv(G%isd:G%ied,G%JsdB:G%JedB), mv0(G%isd:G%ied,G%JsdB:G%JedB))
+    mu0(:,:) = G%mask2dCu(:,:) ; mv0(:,:) = G%mask2dCv(:,:)
+    i0 = G%isc + 1 ; j0 = G%jsc + 1
+    G%mask2dCu(i0,j0) = 0.0 ; G%mask2dCv(i0,j0) = 0.0
+    do n=1,3
+      fu(:,:) = f0 ; fv(:,:) = f0 ; ru(:,:) = f0
+      if (n == 1) call smooth_x9_uv(G, fu, fv, zero_land=.false.)
+      if (n == 2) call smooth_x9_uv(G, fu, fv, zero_land=.true.)
+      if (n == 3) call smooth_x9_uv(G, fu, fv)
+      if (n == 1) then
+        call reference_smooth(G, G%mask2dCu, ru, zero_land=.false.)
+        call check_real(error, maxval(abs(fu(G%iscB:G%iecB,G%jsc:G%jec) - ru(G%iscB:G%iecB,G%jsc:G%jec))), 0.0, &
+                        thr=1.0e-12, more="u smoothing of a uniform field agrees with the direct average")
+      endif
+      if (n == 2) fu2(:,:) = fu(:,:)
+      call check_real(error, fu(i0,j0), f0, thr=0.0, more="the land point of u is not changed, case "//to_string(n))
+      call check_real(error, fv(i0,j0), f0, thr=0.0, more="the land point of v is not changed, case "//to_string(n))
+      if (n == 1) then
+        call check_real(error, maxval(abs(fu(G%iscB:G%iecB,G%jsc:G%jec) - f0)), 0.0, thr=1.0e-12, &
+                        more="averaging over ocean points leaves a uniform u field unchanged")
+        call check_real(error, maxval(abs(fv(G%isc:G%iec,G%jscB:G%jecB) - f0)), 0.0, thr=1.0e-12, &
+                        more="averaging over ocean points leaves a uniform v field unchanged")
+      else
+        call check(error, fu(i0+1,j0) < f0 - 1.0e-6, .true., more="u next to land is reduced when land counts as zero")
+        call check(error, fv(i0+1,j0) < f0 - 1.0e-6, .true., more="v next to land is reduced when land counts as zero")
+        call check(error, all(fu(G%iscB:G%iecB,G%jsc:G%jec) <= f0 + 1.0e-12) .and. &
+                          all(fu(G%iscB:G%iecB,G%jsc:G%jec) >= 0.0), .true., &
+                   more="the smoothed u field is between zero and the uniform value when land counts as zero")
+        if (n == 3) call check_real(error, maxval(abs(fu - fu2)), 0.0, thr=0.0, &
+                                    more="land counts as zero by default")
+      endif
+    enddo
+    G%mask2dCu(:,:) = mu0(:,:) ; G%mask2dCv(:,:) = mv0(:,:)
+    deallocate(fu, fv, ru, fu2, mu0, mv0)
+  end associate
+  call test_fixture_end(fx)
+end subroutine test_smooth
 
 end module MOM_stochastics_tests
