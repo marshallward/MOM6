@@ -344,7 +344,9 @@ subroutine test_init_options(error)
         call check(error, nc%CS%max_iter, 10, more="NDIFF_MAX_ITER for "//what)
       endif
       call check(error, nc%CS%hard_fail_heff, .true., more="HARD_FAIL_HEFF for "//what)
-      call check(error, nc%CS%remap_answer_date, merge(20181231, 99991231, ic == 9), &
+      ! The remapping of a non-Boussinesq model is never older than 20230701
+      call check(error, nc%CS%remap_answer_date, &
+                 merge(merge(20181231, 20230701, nc%fx%GV%Boussinesq), 99991231, ic == 9), &
                  more="REMAPPING_ANSWER_DATE for "//what)
     endif
     call check(error, size(nc%CS%uPoL, 3), nc%CS%nsurf, more="u-point surface arrays for "//what)
