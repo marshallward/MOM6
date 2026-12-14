@@ -817,6 +817,15 @@ subroutine test_CFC_cap(error)
   call check(error, trim(names(2)), "CFC_12", more="name of the second stock")
   call check(error, trim(units(1)), "mol kg-1 kg", more="units of the stocks")
   call check_real(error, values(1), pkg_inventory(p, tr), more="the stock of CFC11", rel=.true., thr=1.0e-10)
+  call write_ic_file("cfc_ic.nc", [character(len=16) :: "CFC_11", "CFC_12"], p%fx%G%ieg-p%fx%G%isg+1, &
+                     p%fx%G%jeg-p%fx%G%jsg+1, p%fx%GV%ke)
+  call pkg_end(p)
+
+  ! The initial concentrations are read from a file when it is given
+  call pkg_setup(p, "pkg_CFC_ic", [character(len=60) :: 'USE_CFC_CAP = True', 'CFC_BC_FILE = "cfc_atm.nc"', &
+                 'CFC_IC_FILE = "cfc_ic.nc"'])
+  call check_ic(error, p, "CFC_11", 1)
+  call check_ic(error, p, "CFC_12", 2)
   call pkg_end(p)
 end subroutine test_CFC_cap
 
