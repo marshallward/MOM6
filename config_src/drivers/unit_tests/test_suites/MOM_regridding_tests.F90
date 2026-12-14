@@ -712,6 +712,8 @@ subroutine test_coordinate_files(error)
   call check_config(error, "file_dz", "ZSTAR", "FILE:./coord_vars_test.nc,dz", [100., 150., 250., 300., 200.])
   call check_config(error, "file_interfaces", "ZSTAR", "FILE:./coord_vars_test.nc,interfaces=zint", &
                     [100., 150., 250., 300., 200.])
+  ! A file name that does not start with a directory is looked for in INPUTDIR, which is the current directory.
+  call check_config(error, "file_inputdir", "ZSTAR", "FILE:coord_vars_test.nc,dz", [100., 150., 250., 300., 200.])
   ! The densities of the interfaces are read directly, rather than a resolution.
   call init_regrid(fx, CS, "file_rho_interfaces", "RHO", [character(len=100) :: 'EQN_OF_STATE = "LINEAR"', &
                    'ALE_COORDINATE_CONFIG = "FILE:./coord_vars_test.nc,interfaces=rho_i"'])
@@ -1111,10 +1113,10 @@ subroutine test_max_depths(error)
   real :: zmax(6) ! The maximum depths of the interfaces [m]
   real :: hmax(5) ! The maximum thicknesses of the layers [m]
   real :: z_new ! The depth of an interface below the surface [m]
-  real :: z_lim(4, 3) ! The maximum depths of the interfaces for each of the configurations [m]
-  real :: h_lim(5, 3) ! The maximum thicknesses of the layers for each of the configurations [m]
-  character(len=90) :: depth_cfg(3) ! The configurations of the maximum interface depths
-  character(len=90) :: thick_cfg(3) ! The configurations of the maximum layer thicknesses
+  real :: z_lim(4, 4) ! The maximum depths of the interfaces for each of the configurations [m]
+  real :: h_lim(5, 4) ! The maximum thicknesses of the layers for each of the configurations [m]
+  character(len=90) :: depth_cfg(4) ! The configurations of the maximum interface depths
+  character(len=90) :: thick_cfg(4) ! The configurations of the maximum layer thicknesses
   integer :: n, i, j, k ! Case and grid indices
 
   call test_fixture_init(fx, "max_depths_setup")
@@ -1127,8 +1129,11 @@ subroutine test_max_depths(error)
   depth_cfg(1) = 'MAXIMUM_INT_DEPTH_CONFIG = "PARAM"'
   depth_cfg(2) = 'MAXIMUM_INT_DEPTH_CONFIG = "FNC1:2,1000.0,1.0,0.01"'
   depth_cfg(3) = 'MAXIMUM_INT_DEPTH_CONFIG = "FILE:./max_depths_test.nc,z_max"'
+  ! The file of the fourth case is found relative to the input directory.
+  depth_cfg(4) = 'MAXIMUM_INT_DEPTH_CONFIG = "FILE:max_depths_test.nc,z_max"'
   z_lim(:,1) = [80., 200., 400., 700.] ; z_lim(:,2) = [2., 103., 303., 602.] ; z_lim(:,3) = z_lim(:,1)
-  do n = 1, 3
+  z_lim(:,4) = z_lim(:,1)
+  do n = 1, 4
     call init_regrid(fx, CS, "max_depths"//to_string(n), "HYCOM1", [character(len=90) :: &
                      'EQN_OF_STATE = "LINEAR"', 'ALE_COORDINATE_CONFIG = "HYBRID:./max_depths_test.nc,rho,dz"', &
                      'MAXIMUM_INTERFACE_DEPTHS = 0., 80., 200., 400., 700., 1000.', &
@@ -1159,8 +1164,10 @@ subroutine test_max_depths(error)
   thick_cfg(1) = 'MAX_LAYER_THICKNESS_CONFIG = "PARAM"'
   thick_cfg(2) = 'MAX_LAYER_THICKNESS_CONFIG = "FILE:./max_depths_test.nc,h_max"'
   thick_cfg(3) = 'MAX_LAYER_THICKNESS_CONFIG = "FNC1:100,1000.0,1.0,0.01"'
+  thick_cfg(4) = 'MAX_LAYER_THICKNESS_CONFIG = "FILE:max_depths_test.nc,h_max"'
   h_lim(:,1) = [220., 220., 220., 220., 1000.] ; h_lim(:,2) = h_lim(:,1) ; h_lim(:,3) = [100., 150., 200., 250., 300.]
-  do n = 1, 3
+  h_lim(:,4) = h_lim(:,1)
+  do n = 1, 4
     call init_regrid(fx, CS, "max_thickness"//to_string(n), "HYCOM1", [character(len=90) :: &
                      'EQN_OF_STATE = "LINEAR"', 'ALE_COORDINATE_CONFIG = "HYBRID:./max_depths_test.nc,rho,dz"', &
                      'MAX_LAYER_THICKNESS = 220., 220., 220., 220., 1000.', &
