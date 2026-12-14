@@ -12,6 +12,8 @@
 module MOM_user_init3_tests
 
 use MOM_ALE_sponge, only : ALE_sponge_CS
+use MOM_EOS, only : EOS_type, EOS_init
+use ISOMIP_initialization, only : ISOMIP_initialize_sponges
 use MOM_grid, only : ocean_grid_type
 use MOM_io, only : create_MOM_file, MOM_write_field, MOM_field, MOM_infra_file, vardesc, var_desc, SINGLE_FILE
 use MOM_open_boundary, only : ocean_OBC_type
@@ -42,6 +44,9 @@ public :: collect_tests
 real, parameter :: pi = 4.0*atan(1.0) !< The ratio of the circumference of a circle to its diameter [nondim]
 real, parameter :: unset = -7.0e20 !< A value that the routines should overwrite in every compute-domain point [A]
 
+character(len=60), parameter :: eos_params(4) = [character(len=60) :: 'EQN_OF_STATE = "LINEAR"', &
+    'RHO_T0_S0 = 1000.0', 'DRHO_DT = -0.2', 'DRHO_DS = 0.8'] !< The parameters of the linear equation of state
+
 contains
 
 !> Collect the tests
@@ -61,6 +66,7 @@ subroutine collect_tests(tests)
     new_unittest("BFB layer densities and reduced gravities", test_bfb_coord), &
     new_unittest("BFB southern sponge", test_bfb_sponge), &
     new_unittest("RGC sponge in ALE and layer modes", test_rgc_sponge), &
+    new_unittest("ISOMIP sponge in ALE and layer modes", test_isomip_sponge), &
     new_unittest("user open boundary data routine changes nothing", test_user_obc) ]
 end subroutine collect_tests
 
@@ -713,6 +719,102 @@ subroutine test_rgc_sponge(error)
     call test_fixture_end(fx)
   enddo
 end subroutine test_rgc_sponge
+
+!> The ISOMIP sponge damps the columns of the east end of the domain (longitudes between 790 and 800 km), with a
+!! rate that ramps up linearly to 1 / (ISOMIP_TNUDG days) at 800 km.  With the ALE coordinates (sigma, z* and
+!! density, which each give layers 200 m thick here) the targets have the thicknesses of the layers and the
+!! temperature and salinity that are linear in depth between the surface and bottom values of the sponge,
+!! evaluated at the middle of each layer.  In layer mode the targets are those of the file.
+subroutine test_isomip_sponge(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type), target :: fx ! The model setup
+  type(EOS_type), target :: EOS ! The equation of state
+  type(thermo_var_ptrs) :: tv ! The thermodynamics structure
+  type(sponge_CS), pointer :: CSp => NULL() ! The layer-mode sponge
+  type(ALE_sponge_CS), pointer :: ACSp => NULL() ! The ALE sponge
+  real, allocatable :: a(:,:,:,:) ! The fields written to the file [various]
+  real, allocatable :: depth(:,:) ! The bottom depth [Z ~> m]
+  real, allocatable :: lon_old(:,:) ! The previous longitudes [km]
+  real :: rho_sur, rho_bot ! The densities of the surface and bottom values of the sponge [kg m-3]
+  real :: frac ! The fraction of the full damping rate [nondim]
+  real :: xi ! The height of the middle of a layer [m]
+  character(len=8) :: mode(4) ! The vertical coordinate of each run
+    real :: rlay_old(5) ! The previous layer densities [R ~> kg m-3]
+  integer :: k, n, c
+
+  mode = [character(len=8) :: "SIGMA", "ZSTAR", "RHO", "LAYER"]
+  do n=1,4
+    call test_fixture_init(fx, "user_init3_isomip_sp", [character(len=60) :: eos_params, &
+        'SPONGE = True', 'ISOMIP_TNUDG = 2.0', 'ISOMIP_S_SUR_SPONGE = 33.8', 'ISOMIP_S_BOT_SPONGE = 34.6', &
+        'ISOMIP_T_SUR_SPONGE = -1.0', 'ISOMIP_T_BOT_SPONGE = -2.0', 'ISOMIP_SPONGE_FILE = "user_init3_isomip.nc"', &
+        'REGRIDDING_COORDINATE_MODE = "'//trim(mode(n))//'"'])
+    call EOS_init(fx%PF, EOS, fx%US)
+    allocate(a(fx%G%isd:fx%G%ied, fx%G%jsd:fx%G%jed, 6, 3), source=0.0)
+    do k=1,6
+      a(:,:,k,1) = -1.0 - 0.1*real(k) ; a(:,:,k,2) = 33.9 + 0.05*real(k) ; a(:,:,k,3) = -200.0*real(k-1)
+    enddo
+    call write_grid_file(fx, "user_init3_isomip.nc", [character(len=8) :: "Temp", "Salt", "eta"], "LLi", a)
+    allocate(tv%T(fx%G%isd:fx%G%ied, fx%G%jsd:fx%G%jed, 5), source=0.0)
+    allocate(tv%S(fx%G%isd:fx%G%ied, fx%G%jsd:fx%G%jed, 5), source=0.0)
+    tv%eqn_of_state => EOS
+    call alloc2(fx%G, depth, 1000.0*fx%US%m_to_Z)
+    ! The layer densities of the density coordinate are those at 0.1, 0.3, ... 0.9 of the range of the sponge
+    rho_sur = 1000.0 - 0.2*(-1.0) + 0.8*33.8 ; rho_bot = 1000.0 - 0.2*(-2.0) + 0.8*34.6
+    rlay_old(:) = fx%GV%Rlay(:)
+    do k=1,5
+      fx%GV%Rlay(k) = (rho_sur + (rho_bot - rho_sur) * (0.2*real(k) - 0.1)) * fx%US%kg_m3_to_R
+    enddo
+    allocate(lon_old, source=fx%G%geoLonT)
+    do c=fx%G%isd,fx%G%ied
+      fx%G%geoLonT(c,:) = 790.0 + 2.5*real(c - fx%G%isc + 1)
+    enddo
+    CSp => NULL() ; ACSp => NULL()
+    call ISOMIP_initialize_sponges(fx%G, fx%GV, fx%US, tv, depth, fx%PF, (n < 4), CSp, ACSp)
+    fx%G%geoLonT(:,:) = lon_old(:,:) ; fx%GV%Rlay(:) = rlay_old(:)
+    if (n < 4) then
+      call check(error, associated(ACSp), more="ISOMIP sponge: the ALE sponge is allocated, "//trim(mode(n)))
+      if (associated(ACSp)) then
+        call check(error, ACSp%num_col, 12, more="ISOMIP sponge: every column is in the sponge, "//trim(mode(n)))
+        do c=1,min(ACSp%num_col, 12)
+          frac = 0.25 * real(ACSp%col_i(c) - fx%G%isc + 1)
+          call check_pt(error, ACSp%Iresttime_col(c)*fx%US%s_to_T*86400.0, frac/2.0, 1.0e-12, &
+                        "ISOMIP sponge: the rate ramps up to 1 / (2 days) [day-1], "//trim(mode(n)))
+          do k=1,5
+            xi = -100.0 - 200.0*real(k-1)
+            call check_pt(error, ACSp%Ref_dz%p(k,c)*fx%US%Z_to_m, 200.0, 1.0e-9, &
+                          "ISOMIP sponge: target thickness [m], "//trim(mode(n)))
+            call check_pt(error, ACSp%Ref_val(1)%p(k,c)*fx%US%C_to_degC, -1.0 + (1.0/1000.0)*xi, 1.0e-9, &
+                          "ISOMIP sponge: temperature target [degC], "//trim(mode(n)))
+            call check_pt(error, ACSp%Ref_val(2)%p(k,c)*fx%US%S_to_ppt, 33.8 - (0.8/1000.0)*xi, 1.0e-9, &
+                          "ISOMIP sponge: salinity target [ppt], "//trim(mode(n)))
+          enddo
+        enddo
+      endif
+    else
+      call check(error, associated(CSp), more="ISOMIP sponge: the layer-mode sponge is allocated")
+      if (associated(CSp)) then
+        call check(error, CSp%num_col, 12, more="ISOMIP layer sponge: every column is in the sponge")
+        do c=1,min(CSp%num_col, 12)
+          frac = 0.25 * real(CSp%col_i(c) - fx%G%isc + 1)
+          call check_pt(error, CSp%Iresttime_col(c)*fx%US%s_to_T*86400.0, frac/2.0, 1.0e-12, &
+                        "ISOMIP layer sponge: the rate ramps up to 1 / (2 days) [day-1]")
+          do k=1,6
+            call check_pt(error, CSp%Ref_eta(k,c)*fx%US%Z_to_m, -200.0*real(k-1), 1.0e-12, &
+                          "ISOMIP layer sponge: target interface height [m]")
+          enddo
+          do k=1,5
+            call check_pt(error, CSp%Ref_val(1)%p(k,c)*fx%US%C_to_degC, -1.0 - 0.1*real(k), 1.0e-9, &
+                          "ISOMIP layer sponge: temperature target [degC]")
+            call check_pt(error, CSp%Ref_val(2)%p(k,c)*fx%US%S_to_ppt, 33.9 + 0.05*real(k), 1.0e-9, &
+                          "ISOMIP layer sponge: salinity target [ppt]")
+          enddo
+        enddo
+      endif
+    endif
+    deallocate(a, lon_old, depth, tv%T, tv%S)
+    call test_fixture_end(fx)
+  enddo
+end subroutine test_isomip_sponge
 
 !> The user open boundary routine only logs its version, so the thermodynamics and the (absent) boundaries are
 !! unchanged.
