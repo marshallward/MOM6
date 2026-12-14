@@ -20,7 +20,8 @@ use MOM_geothermal, only : geothermal_CS, geothermal_init, geothermal_end
 use MOM_geothermal, only : geothermal_in_place, geothermal_entraining
 use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end
 use MOM_test_fixture, only : shared_grid_copy, save_shared_grid, restore_shared_grid
-use MOM_testdrive_utils, only : check, check_real
+use MOM_io, only : create_MOM_file, MOM_write_field, MOM_field, MOM_infra_file, vardesc, var_desc, SINGLE_FILE
+use MOM_testdrive_utils, only : check, check_real, remove_file
 use MOM_variables, only : thermo_var_ptrs
 use testdrive, only : error_type, new_unittest, unittest_type
 
@@ -58,6 +59,7 @@ subroutine collect_tests(tests)
   tests = [ &
     new_unittest("init with no geothermal heating", test_init_off), &
     new_unittest("init reads and rescales the parameters", test_init_on), &
+    new_unittest("init reads the heat flux from a file", test_init_file), &
     new_unittest("heating in place with no geothermal heating does nothing", test_off_does_nothing), &
     new_unittest("heating in place spreads the heat over the thickness", test_in_place), &
     new_unittest("heating in place omits thin columns, land and massless layers", test_in_place_skips), &
@@ -193,6 +195,64 @@ subroutine test_init_on(error)
   call geothermal_end(CS)
   call test_fixture_end(fx)
 end subroutine test_init_on
+
+!> Write a file with one field of the heat flux, a plane that is base + di (i - isc) + dj (j - jsc) [W m-2]
+subroutine write_flux_file(fx, filename, varname, base, di, dj)
+  type(test_fixture_type), intent(in) :: fx       !< The model setup
+  character(len=*),        intent(in) :: filename !< The name of the file
+  character(len=*),        intent(in) :: varname  !< The name of the variable
+  real,                    intent(in) :: base     !< The value at the first point of the computational domain [W m-2]
+  real,                    intent(in) :: di       !< The change in the value for each point in the i-direction [W m-2]
+  real,                    intent(in) :: dj       !< The change in the value for each point in the j-direction [W m-2]
+  ! Local variables
+  type(MOM_infra_file) :: io ! The file
+  type(vardesc) :: vars(1) ! The description of the field
+  type(MOM_field) :: fields(1) ! The field in the file
+  real, allocatable :: a(:,:) ! The field to write [W m-2]
+  integer :: i, j
+
+  vars(1) = var_desc(trim(varname), "W m-2", "The geothermal heat flux for the unit tests", z_grid='1', t_grid='1')
+  call create_MOM_file(io, filename, vars, 1, fields, SINGLE_FILE, G=fx%G)
+  allocate(a(fx%G%isd:fx%G%ied, fx%G%jsd:fx%G%jed), source=0.0)
+  do j=fx%G%jsd,fx%G%jed ; do i=fx%G%isd,fx%G%ied
+    a(i,j) = base + di*real(i - fx%G%isc) + dj*real(j - fx%G%jsc)
+  enddo ; enddo
+  call MOM_write_field(io, fields(1), fx%G%Domain, a)
+  call io%close()
+end subroutine write_flux_file
+
+!> The heat flux can be read from a file, in which case the heat flux is the file values times GEOTHERMAL_SCALE, and
+!! land points get none.  The name of the variable is GEOTHERMAL_VARNAME.
+subroutine test_init_file(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type), target :: fx ! The model setup
+  type(geothermal_CS) :: CS ! The control structure
+  type(shared_grid_copy) :: gcopy ! A copy of the shared grid
+  integer :: i, j, is, js, ie, je
+
+  call remove_file("geo_file_flux.nc")
+  call test_fixture_init(fx, "geo_init_file", [ character(len=60) :: 'GEOTHERMAL_SCALE = 0.5', &
+      'GEOTHERMAL_FILE = "geo_file_flux.nc"', 'GEOTHERMAL_VARNAME = "geo_flux"' ])
+  is = fx%G%isc ; js = fx%G%jsc ; ie = fx%G%iec ; je = fx%G%jec
+  call write_flux_file(fx, "geo_file_flux.nc", "geo_flux", 0.1, 0.02, 0.005)
+  call save_shared_grid(fx, gcopy)
+  fx%G%mask2dT(is+1,js+1) = 0.0
+  call init_geo(fx, CS, .true.)
+  call check(error, CS%apply_geothermal, more="the heating is applied")
+  do j=js,je ; do i=is,ie
+    if ((i == is+1) .and. (j == js+1)) then
+      call check_real(error, CS%geo_heat(i,j), 0.0, thr=0.0, more="a land point gets no heat from the file")
+    else
+      call check_real(error, CS%geo_heat(i,j) * fx%US%QRZ_T_to_W_m2, &
+                      0.5 * (0.1 + 0.02*real(i-is) + 0.005*real(j-js)), thr=1.0e-12, &
+                      more="the heat flux is GEOTHERMAL_SCALE times the file value [W m-2]")
+    endif
+  enddo ; enddo
+  call geothermal_end(CS)
+  call restore_shared_grid(fx, gcopy)
+  call test_fixture_end(fx)
+  call remove_file("geo_file_flux.nc")
+end subroutine test_init_file
 
 !> The routines that apply the heating return without changing anything if the heating is turned off.
 subroutine test_off_does_nothing(error)
