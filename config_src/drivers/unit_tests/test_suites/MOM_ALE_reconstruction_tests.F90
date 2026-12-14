@@ -1017,7 +1017,8 @@ subroutine test_p3m_extrap_slope_limit(error)
   call check_real_array(error, coef(1,:), [0.4, 0.8, 0.6, 0.0], more="limited slope, left boundary cubic", thr=1.0e-14)
   call check_real_array(error, edge(4,:), [3.2, 4.6], more="limited slope, right boundary edge values", thr=1.0e-14)
   call check_real_array(error, slope(4,:), [2.0, 0.8], more="limited slope, right boundary slopes", thr=1.0e-14)
-  call check_real_array(error, coef(4,:), [3.2, 2.0, -0.6, 0.0], more="limited slope, right boundary cubic", thr=1.0e-14)
+  call check_real_array(error, coef(4,:), [3.2, 2.0, -0.6, 0.0], thr=1.0e-14, &
+                        more="limited slope, right boundary cubic")
 end subroutine test_p3m_extrap_slope_limit
 
 ! ---------------------------------------------------------------------------------------------------
