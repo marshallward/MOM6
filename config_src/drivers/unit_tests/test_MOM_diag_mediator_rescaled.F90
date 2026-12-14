@@ -21,6 +21,7 @@ call set_test_diagnostics([character(len=60) :: &
     'ocean_model:dmr_Bi', 'ocean_model:dmr_Cui', 'ocean_model:dmr_Cvi', 'ocean_model:dmr_T1', &
     'ocean_model:dmr_B1', 'ocean_model:dmr_Cu1', 'ocean_model:dmr_Cv1', 'ocean_model:dmr_ZL', &
     'ocean_model:dmr_scalar', 'ocean_model:dmr_scalar_c', 'ocean_model:dmr_scalar_axes', &
+    'ocean_model:dmr_scalar_alias_only_c', 'ocean_model:dmr_static_alias_only_c', &
     'ocean_model:dmr_static', 'ocean_model:dmr_static_c', 'ocean_model:dmr_obsolete', &
     'ocean_model:volcello', &
     'ocean_model:dmr_area_t', 'ocean_model:dmr_area_q', 'ocean_model:dmr_with_measures_TL', &
@@ -32,7 +33,8 @@ call set_test_diagnostics([character(len=60) :: &
     'ocean_model:dmo_scalar_c', 'ocean_model:dmo_static', 'ocean_model:dmo_noop', 'ocean_model:dmo_conv', &
     'ocean_model:dmo_conv_c', 'ocean_model:dmo_mask3', 'ocean_model:dmo_mask2', 'ocean_model:dmo_piece', &
     'ocean_model:dmo_vext', 'ocean_model:dmo_pu', 'ocean_model:dmo_pv', 'ocean_model:dmo_psu', &
-    'ocean_model:dmo_psv', 'ocean_model:dmo_custom'])
+    'ocean_model:dmo_psv', 'ocean_model:dmo_custom', 'ocean_model:dmo_static1', &
+    'ocean_model:dmo_point', 'ocean_model:dmo_vfalse', 'ocean_model:dmo_zpoint'])
 call test_infra_init()
 call set_test_grid_params(rescaled=.true.)
 call run_unit_test_driver(collect_tests, "test_MOM_diag_mediator_rescaled")

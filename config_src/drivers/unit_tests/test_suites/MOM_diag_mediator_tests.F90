@@ -20,7 +20,7 @@ use MOM_diag_mediator, only : register_diag_field, register_scalar_field, regist
 use MOM_diag_mediator, only : enable_averaging, enable_averages, disable_averaging, query_averaging_enabled
 use MOM_diag_mediator, only : get_diag_time_end, diag_mediator_end, diag_mediator_close_registration
 use MOM_diag_mediator, only : post_product_u, post_product_v, post_product_sum_u, post_product_sum_v
-use MOM_diag_mediator, only : post_data_3d_by_column, post_data_3d_final
+use MOM_diag_mediator, only : post_data_3d_by_column, post_data_3d_final, post_data_3d_by_point
 use MOM_diag_mediator, only : diag_set_state_ptrs, diag_update_remap_grids, diag_grid_storage
 use MOM_diag_mediator, only : diag_grid_storage_init, diag_grid_storage_end, diag_copy_diag_to_storage
 use MOM_diag_mediator, only : diag_copy_storage_to_diag, diag_save_grids, diag_restore_grids
@@ -35,7 +35,7 @@ use MOM_testdrive_utils, only : check, check_real, check_real_array, fail
 use MOM_time_manager, only : set_time, time_type, get_time, operator(==)
 use MOM_variables, only : thermo_var_ptrs
 use netcdf, only : nf90_open, nf90_close, nf90_inq_varid, nf90_inquire_variable, nf90_inquire_dimension
-use netcdf, only : nf90_get_var, nf90_noerr, nf90_nowrite
+use netcdf, only : nf90_get_var, nf90_noerr, nf90_nowrite, nf90_get_att
 use testdrive, only : error_type, new_unittest, unittest_type
 
 implicit none ; private
@@ -191,6 +191,11 @@ subroutine test_register_other(error)
     call check(error, count_variants(fx%diag, id), 2, more="the scalar and its CMOR alias are registered")
     call check_real(error, fx%diag%diags(id)%conversion_factor, 2.0, more="scalar conversion factor")
   endif
+  ! A scalar whose alias is requested but not its own name is registered through the alias only.
+  id = register_scalar_field('ocean_model', 'dmr_scalar_alias_only', fx%Time, fx%diag, 'A scalar', 'm', &
+                             cmor_field_name='dmr_scalar_alias_only_c')
+  call check(error, id > 0, more="a scalar whose alias is requested has a positive id")
+  if (id > 0) call check(error, count_variants(fx%diag, id), 1, more="only the alias of the scalar is registered")
   id = register_scalar_field('ocean_model', 'dmr_scalar_axes', fx%diag%axesNull, fx%Time, 'A scalar', 'm')
   call check(error, id > 0, more="a requested scalar registered with the null axes has a positive id")
   id = register_scalar_field('ocean_model', 'dmr_scalar_unrequested', fx%Time, fx%diag, 'A scalar', 'm', &
@@ -205,6 +210,10 @@ subroutine test_register_other(error)
                              do_not_log=.true., interp_method='none', tile_count=1)
   call check(error, id > 0, more="a requested static field has a positive id")
   if (id > 0) call check(error, count_variants(fx%diag, id), 2, more="the static field and its alias")
+  id = register_static_field('ocean_model', 'dmr_static_alias_only', fx%diag%axesT1, 'A static field', 'm', &
+                             cmor_field_name='dmr_static_alias_only_c')
+  call check(error, id > 0, more="a static field whose alias is requested has a positive id")
+  if (id > 0) call check(error, count_variants(fx%diag, id), 1, more="only the alias of the static field")
   id = register_static_field('ocean_model', 'dmr_static_unrequested', fx%diag%axesT1, 'A static field', 'm')
   call check(error, id, -1, more="a static field that is not requested has the id -1")
 
@@ -405,6 +414,7 @@ subroutine test_output(error)
   real, allocatable :: prod_a(:,:,:), prod_b(:,:,:) ! Fields whose products are posted [various]
   integer :: id_TL, id_BL, id_CuL, id_CvL, id_Ti, id_Bi, id_Cui, id_Cvi ! Diagnostic ids
   integer :: id_T1, id_B1, id_Cu1, id_Cv1, id_ZL, id_scalar, id_static, id_noop, id_conv, id_mask3, id_mask2
+  integer :: id_s1, id_pt, id_vf, id_zv ! More diagnostic ids
   integer :: id_piece, id_vext, id_T1c, id_pu, id_pv, id_psu, id_psv, id_custom, id_unreq, id_xyave
   integer :: i, j, k, is, ie, js, je, isB, ieB, jsB, jeB, nk ! Indices
   integer :: ncid, ierr ! The netCDF file handle and an error code
@@ -504,6 +514,14 @@ subroutine test_output(error)
                                  conversion=H_to_m)
   id_vext = register_diag_field('ocean_model', 'dmo_vext', fx%diag%axesTL, fx%Time, 'Extensive field', 'm', &
                                 v_extensive=.true., conversion=H_to_m)
+  id_s1 = register_static_field('ocean_model', 'dmo_static1', fx%diag%axesZL, 'A static profile', 'm', &
+                                conversion=H_to_m)
+  id_pt = register_diag_field('ocean_model', 'dmo_point', fx%diag%axesTL, fx%Time, 'Posted a point at a time', 'm', &
+                              conversion=H_to_m)
+  id_vf = register_diag_field('ocean_model', 'dmo_vfalse', fx%diag%axesTL, fx%Time, 'Not extensive', 'm', &
+                              v_extensive=.false., conversion=H_to_m)
+  id_zv = register_diag_field('ocean_model', 'dmo_zpoint', fx%diag%axesZL, fx%Time, 'Profile with a method', 'm', &
+                              v_cell_method='point', conversion=H_to_m)
   id_pu = register_diag_field('ocean_model', 'dmo_pu', fx%diag%axesCuL, fx%Time, 'Product at u', 'm2 s-2', &
                               conversion=LT_to_vel**2)
   id_pv = register_diag_field('ocean_model', 'dmo_pv', fx%diag%axesCvL, fx%Time, 'Product at v', 'm2 s-2', &
@@ -563,6 +581,9 @@ subroutine test_output(error)
   call post_data(id_ZL, colm, fx%diag)
   call post_data(id_scalar, 7.0*m_to_H, fx%diag)
   call post_data(id_static, aT1, fx%diag, is_static=.true.)
+  call post_data(id_s1, colm, fx%diag, is_static=.true.)
+  call post_data(id_zv, colm, fx%diag)
+  call post_data(id_vf, aTL, fx%diag)
   ! The conversion of 2 applies to the alias as well as to the diagnostic.
   call post_data(id_conv, aT1, fx%diag)
   ! The extensive diagnostic, with an alternate thickness that does not matter without remapping.
@@ -575,6 +596,11 @@ subroutine test_output(error)
     call post_data_3d_by_column(id_piece, aTL(i,j,:), fx%diag, i, j)
   enddo ; enddo
   call post_data_3d_final(id_piece, fx%diag)
+  ! The same field posted one point at a time.
+  do k=1,nk ; do j=fx%G%jsd,fx%G%jed ; do i=fx%G%isd,fx%G%ied
+    call post_data_3d_by_point(id_pt, aTL(i,j,k), fx%diag, i, j, k)
+  enddo ; enddo ; enddo
+  call post_data_3d_final(id_pt, fx%diag)
   ! Products of the fields.
   allocate(prod_a(fx%G%IsdB:fx%G%IedB, fx%G%jsd:fx%G%jed, nk), source=0.0)
   allocate(prod_b(fx%G%IsdB:fx%G%IedB, fx%G%jsd:fx%G%jed, nk), source=0.0)
@@ -618,6 +644,8 @@ subroutine test_output(error)
   call check_var(error, ncid, "dmo_vext", expect3)
   call check_var(error, ncid, "dmo_custom", expect3(:,:,1:3))
   call check_var(error, ncid, "dmo_piece", expect3)
+  call check_var(error, ncid, "dmo_point", expect3)
+  call check_var(error, ncid, "dmo_vfalse", expect3)
   ! A mask that is posted is combined with the grid mask.
   expect3(2,2,2) = missing ; expect3(ie-is+1, je-js+1, nk) = missing
   call check_var(error, ncid, "dmo_mask3", expect3)
@@ -688,6 +716,9 @@ subroutine test_output(error)
   allocate(expect1(nk))
   do k=1,nk ; expect1(k) = real(k) ; enddo
   call check_var(error, ncid, "dmo_ZL", reshape(expect1, [1, 1, nk]))
+  call check_var(error, ncid, "dmo_static1", reshape(expect1, [1, 1, nk]))
+  call check_var(error, ncid, "dmo_zpoint", reshape(expect1, [1, 1, nk]))
+  call check_attribute(error, ncid, "dmo_zpoint", "cell_methods", "zl:point")
   call check_var(error, ncid, "dmo_scalar", reshape([7.0], [1, 1, 1]))
   call check_var(error, ncid, "dmo_scalar_c", reshape([7.0], [1, 1, 1]))
   deallocate(expect1)
@@ -812,6 +843,23 @@ subroutine check_var(error, ncid, name, expected)
   call check(error, count(abs(values - want) > 1.0e-7*abs(want)), 0, &
              more="every value of "//trim(name)//" in the file is within 1e-7 relative to the expected value")
 end subroutine check_var
+
+!> Check that a text attribute of a variable in the output file starts with the expected text
+subroutine check_attribute(error, ncid, name, att, expected)
+  type(error_type), allocatable, intent(inout) :: error !< All failures, if any
+  integer,          intent(in) :: ncid !< The netCDF file
+  character(len=*), intent(in) :: name !< The name of the variable
+  character(len=*), intent(in) :: att  !< The name of the attribute
+  character(len=*), intent(in) :: expected !< The expected start of the attribute
+  character(len=100) :: text ! The attribute that is read
+  integer :: ierr, vid ! A netCDF error code and variable id
+
+  text = ""
+  ierr = nf90_inq_varid(ncid, name, vid)
+  if (ierr == nf90_noerr) ierr = nf90_get_att(ncid, vid, att, text)
+  call check(error, ierr == nf90_noerr, more="the attribute "//trim(att)//" of "//trim(name)//" can be read")
+  call check(error, text(1:len(expected)), expected, more="the attribute "//trim(att)//" of "//trim(name))
+end subroutine check_attribute
 
 !> Check that none of the values that were posted to a diagnostic are in the output file for it
 subroutine check_var_unwritten(error, ncid, name, base)
