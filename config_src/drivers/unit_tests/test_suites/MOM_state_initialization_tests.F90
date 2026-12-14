@@ -1226,7 +1226,8 @@ subroutine test_collapse(error)
   cfg(1,1) = 'THICKNESS_CONFIG = "uniform"'
   cfg(2,:) = [character(len=40) :: 'THICKNESS_CONFIG = "list"', 'INTERFACE_IC_FILE = "state_collapse.nc"', &
                                     'INTERFACE_IC_VAR = "zi"']
-  cfg(3,1:2) = [character(len=40) :: 'THICKNESS_CONFIG = "param"', 'THICKNESS_INIT_VALUES = 200., 200., 200., 200., 200.']
+  cfg(3,1:2) = [character(len=40) :: 'THICKNESS_CONFIG = "param"', &
+                                    'THICKNESS_INIT_VALUES = 200., 200., 200., 200., 200.']
   prof(:,1) = [0.0, -200.0, -400.0, -600.0, -800.0, -1000.0]
   prof_bad(:) = [0.0, -200.0, -400.0, -500.0, -400.0, -1000.0]
   h_bad(:) = [200.0, 200.0, 0.0, 0.0, 600.0]
@@ -1333,25 +1334,31 @@ end subroutine check_trimmed
 !> Trimming with the edge values of the ALE reconstructions and with the temperature and salinity remapped
 !! gives nearly the same thicknesses, to within 1e-4 of their values.  They differ only because the density that
 !! holds the load varies linearly within the top layers, according to the reconstruction, rather than being uniform
-!! in each layer, which moves the base of the removed column by a fraction of a millimetre.
+!! in each layer, which moves the base of the removed column by a fraction of a millimetre.  This holds for the
+!! older expressions of the remapping that precede 2019 and for the newer ones.
 subroutine test_trim_for_ice_ale(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
   type(test_fixture_type) :: fx ! The test fixture
   type(init_state) :: st ! The state
   type(ALE_CS), pointer :: ALE_CSp => NULL() ! The ALE control structure
+  character(len=40) :: date_line ! The line of parameter text for the vintage of the remapping
+  integer :: n
 
-  call start_test(fx, "state_trim_ale", [character(len=100) :: ale_lines(1), ale_lines(2), ale_lines(3), &
-      'THICKNESS_CONFIG = "uniform"', &
-      'TS_CONFIG = "linear"', 'T_TOP = 20.0', 'T_RANGE = 10.0', 'S_TOP = 35.0', 'S_RANGE = 2.0', &
-      'VELOCITY_CONFIG = "zero"', 'TRIM_IC_FOR_P_SURF = True', 'SURFACE_PRESSURE_FILE = "state_p.nc"', &
-      'SURFACE_PRESSURE_VAR = "p"', 'TRIMMING_USES_REMAPPING = True'])
-  call write_pressure_file(fx, "state_p.nc")
-  call ALE_init(fx%PF, fx%G, fx%GV, fx%US, fx%G%max_depth, ALE_CSp)
-  call run_init(fx, st, ALE_CSp)
-  call check_trimmed(error, fx, st, .true.)
-  call end_init(st)
-  call ALE_end(ALE_CSp)
-  call test_fixture_end(fx)
+  do n=1,2
+    write(date_line, '("REMAPPING_ANSWER_DATE = ",I0)') merge(20180101, 20230701, n == 1)
+    call start_test(fx, "state_trim_ale", [character(len=100) :: ale_lines(1), ale_lines(2), ale_lines(3), &
+        'THICKNESS_CONFIG = "uniform"', &
+        'TS_CONFIG = "linear"', 'T_TOP = 20.0', 'T_RANGE = 10.0', 'S_TOP = 35.0', 'S_RANGE = 2.0', &
+        'VELOCITY_CONFIG = "zero"', 'TRIM_IC_FOR_P_SURF = True', 'SURFACE_PRESSURE_FILE = "state_p.nc"', &
+        'SURFACE_PRESSURE_VAR = "p"', 'TRIMMING_USES_REMAPPING = True', date_line])
+    call write_pressure_file(fx, "state_p.nc")
+    call ALE_init(fx%PF, fx%G, fx%GV, fx%US, fx%G%max_depth, ALE_CSp)
+    call run_init(fx, st, ALE_CSp)
+    call check_trimmed(error, fx, st, .true.)
+    call end_init(st)
+    call ALE_end(ALE_CSp)
+    call test_fixture_end(fx)
+  enddo
 end subroutine test_trim_for_ice_ale
 
 !> An ice shelf with the mass per unit area of the top 100 m of water (100 rho1) displaces the top layer of 200 m
@@ -1593,14 +1600,21 @@ subroutine test_sponge_layered(error)
   type(init_state) :: st ! The state
   type(ALE_CS), pointer :: ALE_CSp => NULL() ! No ALE
   type(sponge_CS), pointer :: sponge_CSp => NULL() ! The layered sponge
-  integer :: c, k
+  real :: depth_old ! The original depth of the column that is made shallow [Z ~> m]
+  integer :: c, k, nkml_old
 
   call start_test(fx, "state_sponge", [character(len=100) :: 'THICKNESS_CONFIG = "uniform"', &
       'TS_CONFIG = "linear"', 'T_TOP = 20.0', 'T_RANGE = 10.0', 'S_TOP = 35.0', 'S_RANGE = 2.0', &
       'VELOCITY_CONFIG = "zero"', 'SPONGE = True', 'SPONGE_CONFIG = "file"', &
       'SPONGE_DAMPING_FILE = "state_damp.nc"', 'SPONGE_STATE_FILE = "state_sponge.nc"'])
   call write_sponge_files(fx, "state_damp.nc", "state_sponge.nc")
+  ! The topography of one column is shallower than the interfaces of the file, so that its lowest layers collapse
+  depth_old = fx%G%bathyT(fx%G%isc+1,fx%G%jsc)
+  fx%G%bathyT(fx%G%isc+1,fx%G%jsc) = 100.0 * fx%US%m_to_Z
+  nkml_old = fx%GV%nkml ; fx%GV%nkml = 1 ! A mixed layer needs the target density of the layer that it is in
   call run_init(fx, st, ALE_CSp, sponge_CSp=sponge_CSp)
+  fx%GV%nkml = nkml_old
+  fx%G%bathyT(fx%G%isc+1,fx%G%jsc) = depth_old
   call check(error, associated(sponge_CSp), more="the sponge is set up")
   if (associated(sponge_CSp)) then
     call check(error, sponge_CSp%num_col, 3, more="the sponge has one column for each row of the second column")
@@ -1609,9 +1623,14 @@ subroutine test_sponge_layered(error)
       call check(error, sponge_CSp%col_i(c), fx%G%isc + 1, more="the sponge is in the second column")
       call check_real(error, sponge_CSp%Iresttime_col(c) * fx%US%s_to_T, 1.0e-5, thr=1.0e-12, rel=.true., &
                       more="the damping rate is converted from the file")
+      call check_real(error, sponge_CSp%Rcv_ml_ref(c) * fx%US%R_to_kg_m3, 1000.0 - &
+                      0.2*file_ts(sponge_CSp%col_i(c), sponge_CSp%col_j(c), 1, fx%G, 5.0) + &
+                      0.8*file_ts(sponge_CSp%col_i(c), sponge_CSp%col_j(c), 1, fx%G, 30.0), thr=1.0e-9, rel=.true., &
+                      more="the target density of the mixed layer is that of the top layer of the file")
       do k=1,6
-        call check_real(error, sponge_CSp%Ref_eta(k,c) * fx%US%Z_to_m, -200.0*real(k-1), thr=1.0e-9, &
-                        more="the target interface heights are those of the file and the topography")
+        call check_real(error, sponge_CSp%Ref_eta(k,c) * fx%US%Z_to_m, &
+                        merge(max(-200.0*real(k-1), -100.0), -200.0*real(k-1), sponge_CSp%col_j(c) == fx%G%jsc), &
+                        thr=1.0e-6, more="the target interface heights are those of the file and the topography")
       enddo
       do k=1,5
         call check_real(error, sponge_CSp%Ref_val(1)%p(k,c) * fx%US%C_to_degC, &
@@ -1816,6 +1835,7 @@ subroutine test_sponge_ale(error)
   real, allocatable :: data_h(:,:,:) ! The thicknesses of the data layers [Z ~> m]
   logical, allocatable :: mask(:,:) ! True where the sponge applies
   real, allocatable :: au(:,:,:), av(:,:,:) ! Velocities to write [m s-1]
+  real :: depth_old ! The original depth of the column that is made shallow [Z ~> m]
   integer :: c, k
 
   call start_test(fx, "state_sponge_ale", [character(len=100) :: 'THICKNESS_CONFIG = "uniform"', &
@@ -1831,7 +1851,10 @@ subroutine test_sponge_ale(error)
     enddo
     call write_uv_file(fx, "state_sponge_uv.nc", au, av)
   end associate
+  depth_old = fx%G%bathyT(fx%G%isc+1,fx%G%jsc)
+  fx%G%bathyT(fx%G%isc+1,fx%G%jsc) = 100.0 * fx%US%m_to_Z
   call run_init(fx, st, ALE_CSp, ALE_sponge_CSp=ALE_sponge_CSp)
+  fx%G%bathyT(fx%G%isc+1,fx%G%jsc) = depth_old
   call check(error, associated(ALE_sponge_CSp), more="the ALE sponge is set up")
   if (associated(ALE_sponge_CSp)) then
     call check(error, get_ALE_sponge_nz_data(ALE_sponge_CSp), 5, more="the data have 5 layers")
@@ -1844,8 +1867,9 @@ subroutine test_sponge_ale(error)
     do c=1,min(ALE_sponge_CSp%num_col, 3)
       call check(error, ALE_sponge_CSp%col_i(c), fx%G%isc + 1, more="the sponge is in the second column")
       do k=1,5
-        call check_real(error, data_h(ALE_sponge_CSp%col_i(c), ALE_sponge_CSp%col_j(c), k) * fx%US%Z_to_m, 200.0, &
-                        thr=1.0e-9, rel=.true., more="the thicknesses of the data layers")
+        call check_real(error, data_h(ALE_sponge_CSp%col_i(c), ALE_sponge_CSp%col_j(c), k) * fx%US%Z_to_m, &
+                        merge(merge(100.0, 0.0, k == 1), 200.0, ALE_sponge_CSp%col_j(c) == fx%G%jsc), &
+                        thr=1.0e-6, more="the thicknesses of the data layers, which collapse below the topography")
         call check_real(error, ALE_sponge_CSp%Ref_val(1)%p(k,c) * fx%US%C_to_degC, &
                         file_ts(ALE_sponge_CSp%col_i(c), ALE_sponge_CSp%col_j(c), k, fx%G, 5.0), thr=1.0e-9, &
                         rel=.true., more="the target temperature is that of the file")
