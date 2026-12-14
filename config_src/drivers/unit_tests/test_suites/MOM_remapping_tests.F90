@@ -14,7 +14,7 @@ use PLM_functions, only : PLM_reconstruction, PLM_boundary_extrapolation
 use PPM_functions, only : PPM_reconstruction
 use regrid_edge_values, only : edge_values_explicit_h4
 use testdrive, only : error_type, new_unittest, to_string, unittest_type
-use MOM_testdrive_utils, only : check_int_array, check_real_array, fail
+use MOM_testdrive_utils, only : check, check_real, check_int_array, check_real_array, fail
 
 implicit none ; private
 
@@ -51,6 +51,9 @@ subroutine collect_tests(tests)
     new_unittest("intersect grids 4: short target", test_intersect_4), &
     new_unittest("intersect grids 5: long target", test_intersect_5), &
     new_unittest("intersect grids 6: vanished layers", test_intersect_6), &
+    new_unittest("boundary extrapolation reproduces a linear profile", test_boundary_extrapolation), &
+    new_unittest("remapping answers_2018 sets the answer date", test_answers_2018), &
+    new_unittest("a remapping scheme can be changed and reconstructions checked", test_scheme_change), &
     new_unittest("PLM remap with vanished layers", test_plm_remap_vanished), &
     new_unittest("PLM remap, column profile", test_plm_remap_profile), &
     new_unittest("PLM remap, column profile with OM4 sub-cells", test_plm_remap_profile_om4), &
@@ -571,6 +574,114 @@ subroutine test_intersect_6(error)
                               (/1.5,2.,2.5,3.,4./))
 end subroutine test_intersect_6
 
+!> The reconstructions of the cells at the top and bottom of a column are PCM unless boundary extrapolation is turned
+!! on, in which case they are extended from the cells next to them.  A profile that is linear in depth on a column with
+!! cells of different thicknesses is then reproduced exactly when it is remapped to a coarser grid, which spans the
+!! boundary cells, but is not reproduced exactly without the extrapolation.
+subroutine test_boundary_extrapolation(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  ! Local variables
+  type(remapping_CS) :: CS ! Remapping control structure
+  real :: h0(6) ! Source grid thicknesses [H]
+  real :: h1(6) ! Target grid thicknesses [H]
+  real :: u0(6) ! Source grid values, the means of 2 + z/2 in the cells [A]
+  real :: u1(6) ! Target grid values [A]
+  real :: u_ref(6) ! The means of 2 + z/2 in the target cells [A]
+  real :: z ! The depth of the top of a cell [H]
+  character(len=12) :: schemes(5) ! The remapping schemes that have a boundary extrapolation option
+  real :: tot0, tot1 ! The integrals of the profile on the source and target grids [A H]
+  integer :: k, n ! Indices of cells and schemes
+
+  schemes = [character(len=12) :: "PLM", "PLM_HYBGEN", "PPM_H4", "PPM_IH4", "PQM_IH4IH3"]
+  h0 = [1., 2., 1., 3., 2., 1.]
+  ! The first and last target cells are within the first and last source cells
+  h1 = [0.5, 2.5, 2.0, 2.0, 2.5, 0.5]
+  z = 0.0
+  do k = 1, 6 ; u0(k) = 2.0 + 0.5*(z + 0.5*h0(k)) ; z = z + h0(k) ; enddo
+  z = 0.0
+  do k = 1, 6 ; u_ref(k) = 2.0 + 0.5*(z + 0.5*h1(k)) ; z = z + h1(k) ; enddo
+  do n = 1, 5
+    call initialize_remapping(CS, trim(schemes(n)), boundary_extrapolation=.true., answer_date=99991231, &
+                              h_neglect=1.e-17, h_neglect_edge=1.e-17)
+    call remapping_core_h(CS, 6, h0, u0, 6, h1, u1)
+    call check_real_array(error, u1, u_ref, thr=1.0e-12, &
+                          more=trim(schemes(n))//": linear profile with boundary extrapolation")
+    call end_remapping(CS)
+    call initialize_remapping(CS, trim(schemes(n)), boundary_extrapolation=.false., answer_date=99991231, &
+                              h_neglect=1.e-17, h_neglect_edge=1.e-17)
+    call remapping_core_h(CS, 6, h0, u0, 6, h1, u1)
+    ! The first target cell spans the first source cell, which has the uniform value that is the mean
+    call check(error, abs(u1(1) - u_ref(1)) > 1.0e-3, .true., &
+               more=trim(schemes(n))//": the boundary cell is not linear without extrapolation")
+    call check_real(error, u1(3), u_ref(3), thr=1.0e-12, &
+                    more=trim(schemes(n))//": interior cell without extrapolation")
+    call end_remapping(CS)
+  enddo
+
+  ! With the hybgen WENO reconstruction and the sixth order edge values, whose reconstructions do not reproduce a linear
+  ! profile on this small column, the extrapolation of the boundary cells keeps the integral of the column and does
+  ! not create values outside the range of the profile, which is 2 at the top and 7 at the bottom.
+  do n = 1, 2
+    call initialize_remapping(CS, merge("WENO_HYBGEN", "PQM_IH6IH5 ", n == 1), boundary_extrapolation=.true., &
+                              answer_date=99991231, h_neglect=1.e-17, h_neglect_edge=1.e-17)
+    call remapping_core_h(CS, 6, h0, u0, 6, h1, u1)
+    tot0 = sum(h0*u0) ; tot1 = sum(h1*u1)
+    call check_real(error, tot1, tot0, thr=1.0e-12*tot0, more="extrapolated boundaries conserve, scheme "//to_string(n))
+    call check(error, (minval(u1) >= 2.0 - 1.0e-12) .and. (maxval(u1) <= 7.0 + 1.0e-12), .true., &
+               more="extrapolated boundaries stay within the range of the profile, scheme "//to_string(n))
+    call end_remapping(CS)
+  enddo
+end subroutine test_boundary_extrapolation
+
+!> Initializing a control structure that already has a reconstruction class replaces the class, and gives the same
+!! remapping as a new control structure.  Checking the reconstructions and the remapping does not change the results.
+subroutine test_scheme_change(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  ! Local variables
+  type(remapping_CS) :: CS, CS_new, CS_chk ! Remapping control structures
+  real :: h0(5), u0(5) ! Source grid thicknesses [H] and values [A]
+  real :: h1(4) ! Target grid thicknesses [H]
+  real :: u1(4), u_new(4), u_chk(4), u_w(4) ! Target grid values [A]
+  real :: dx(5) ! The changes in the interface positions from the source to the target grid [H]
+
+  h0 = [1.0, 2.0, 1.0, 3.0, 2.0] ; u0 = [3.0, 1.0, 4.0, 1.0, 5.0]
+  h1 = [1.5, 2.5, 3.0, 2.0]
+  call initialize_remapping(CS, "C_PLM_CW", answer_date=99991231, h_neglect=1.e-17, h_neglect_edge=1.e-17, nk=5)
+  call initialize_remapping(CS, "C_PPM_CW", answer_date=99991231, h_neglect=1.e-17, h_neglect_edge=1.e-17, nk=5)
+  call initialize_remapping(CS_new, "C_PPM_CW", answer_date=99991231, h_neglect=1.e-17, h_neglect_edge=1.e-17, nk=5)
+  call initialize_remapping(CS_chk, "PPM_H4", answer_date=99991231, h_neglect=1.e-17, h_neglect_edge=1.e-17, &
+                            check_reconstruction=.true., check_remapping=.true.)
+  call remapping_core_h(CS, 5, h0, u0, 4, h1, u1)
+  call remapping_core_h(CS_new, 5, h0, u0, 4, h1, u_new)
+  call check_real_array(error, u1, u_new, thr=0.0, more="the replaced scheme gives the same result as a new one")
+  call check_real(error, sum(h1*u1), sum(h0*u0), thr=1.0e-12*sum(h0*u0), more="the remapping conserves")
+  call end_remapping(CS) ; call end_remapping(CS_new)
+
+  call initialize_remapping(CS, "PPM_H4", answer_date=99991231, h_neglect=1.e-17, h_neglect_edge=1.e-17)
+  call remapping_core_h(CS, 5, h0, u0, 4, h1, u1)
+  call remapping_core_h(CS_chk, 5, h0, u0, 4, h1, u_chk)
+  call check_real_array(error, u_chk, u1, thr=0.0, more="checking the reconstruction and remapping changes nothing")
+  ! The target interfaces are at 0, 1.5, 4, 7 and 9, and the source interfaces at 0, 1, 3, 4 and 7
+  dx = [0.0, 0.5, 1.0, 3.0, 2.0]
+  call remapping_core_w(CS_chk, 5, h0, u0, 4, dx, u_w)
+  call check_real_array(error, u_w, u1, thr=1.0e-12, more="remapping by interface motion agrees with a grid")
+  call end_remapping(CS) ; call end_remapping(CS_chk)
+end subroutine test_scheme_change
+
+!> The older logical argument for the answers sets the date of the expressions that are used to the last day of 2018
+!! or the first day of 2019.
+subroutine test_answers_2018(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  ! Local variables
+  type(remapping_CS) :: CS ! Remapping control structure
+
+  call initialize_remapping(CS, "PPM_IH4", answers_2018=.true.)
+  call check(error, CS%answer_date, 20181231, more="answers_2018 true gives the last day of 2018")
+  call remapping_set_param(CS, answers_2018=.false.)
+  call check(error, CS%answer_date, 20190101, more="answers_2018 false gives the first day of 2019")
+  call end_remapping(CS)
+end subroutine test_answers_2018
+
 !> Check PLM remapping to grids that cut off or extend the source column, with vanished layers
 !! in the source, and with and without the OM4 treatment of the bottom layer.
 subroutine test_plm_remap_vanished(error)
@@ -746,6 +857,12 @@ subroutine test_interpolate_column(error)
   call check_interp(error, 'Fd: 3 layer to 4 with vanished top/botton (deep)', &
                     3, (/1.,2.,4./), (/1.,2.,4.,8./), &
                     4, (/0.,2.,6.,0./), (/0.,1.,3.,8.,0./) )
+
+  ! The bottom of the destination column is at the bottom of the source column, where the source layer has vanished, so
+  ! the value is the mean of the values at the two interfaces of the vanished layer.
+  call check_interp(error, 'G: 3 layer with a vanished bottom to 2', &
+                    3, (/1.,2.,0./), (/1.,2.,4.,9./), &
+                    2, (/1.,2./), (/1.,2.,6.5/) )
 end subroutine test_interpolate_column
 
 !> Check that interpolate_column() produces the right answer and add any failure to the accumulated errors
