@@ -17,7 +17,7 @@ use MOM_EOS, only : EOS_set_test_options
 use MOM_EOS, only : EOS_LINEAR, EOS_ROQUET_RHO, EOS_WRIGHT, EOS_WRIGHT_FULL, EOS_WRIGHT_REDUCED, EOS_TEOS10
 use MOM_EOS, only : calculate_density, calculate_density_elem, calculate_density_derivs
 use MOM_EOS, only : calculate_density_second_derivs, calculate_spec_vol, calculate_specific_vol_derivs
-use MOM_EOS, only : calculate_compress, analytic_int_density_dz, analytic_int_specific_vol_dp
+use MOM_EOS, only : calculate_compress, average_specific_vol, analytic_int_density_dz, analytic_int_specific_vol_dp
 use MOM_EOS, only : query_compressible, EOS_quadrature, EOS_fit_range, EOS_domain
 use MOM_hor_index, only : hor_index_type
 use testdrive, only : error_type, new_unittest, unittest_type
@@ -82,7 +82,8 @@ subroutine collect_tests(tests)
     new_unittest("Wright int_density_dz horizontal integrals and mass weighting", test_int_density_dz_horiz), &
     new_unittest("Wright int_spec_vol_dp horizontal integrals and mass weighting", test_int_spec_vol_dp_horiz), &
     new_unittest("Wright integrals: height of zero pressure shift invariance", test_int_density_dz_z0p), &
-    new_unittest("Wright integrals: dimensional rescaling", test_int_rescaled) ]
+    new_unittest("Wright integrals: dimensional rescaling", test_int_rescaled), &
+    new_unittest("all EOS: dimensional rescaling of point values", test_point_rescaled) ]
 end subroutine collect_tests
 
 !> Initialize an equation of state of a given form, using fixed coefficients if it is linear.
@@ -1145,5 +1146,131 @@ subroutine test_int_rescaled(error)
     enddo ; enddo
   enddo
 end subroutine test_int_rescaled
+
+!> Compare an array of values with the expected values, with a relative tolerance.
+subroutine cmp_arr(error, got, expected, rtol, label)
+  type(error_type), allocatable, intent(inout) :: error !< All failures, if any
+  real,             intent(in) :: got(:)      !< The values from the rescaled equation of state [various]
+  real,             intent(in) :: expected(:) !< The expected values [various]
+  real,             intent(in) :: rtol        !< The relative tolerance [nondim]
+  character(len=*), intent(in) :: label       !< A label for failure messages
+  integer :: k
+
+  do k=1,size(got)
+    call check_real(error, got(k), expected(k), thr=rtol*abs(expected(k)), more=label//", point "//to_string(k))
+  enddo
+end subroutine cmp_arr
+
+!> With rescaled units for temperature, salinity, pressure, density and velocity (EOS_set_test_options), every
+!! equation of state gives the values that follow from the unscaled values by the conversion factors: densities and
+!! the compressibility, the first and second derivatives, and the specific volume and its derivatives, through the
+!! scalar and 1-d forms, with the reference values, the variances of the Stanley form, the optional scale factor, and
+!! the average specific volume of the forms that have analytic averages.  The units are R = 1.5 kg m-3, C = degC / 8,
+!! S = 2 ppt and a pressure unit of 6 Pa, so that R L2 T-2 = (1.5 kg m-3) (2 m s-1)**2.
+subroutine test_point_rescaled(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(EOS_type) :: E0, Es ! The equations of state without and with rescaling
+  real, parameter :: degC_C = 8.0 ! The ratio of the rescaled temperature unit to degC [C degC-1]
+  real, parameter :: s_ppt = 0.5  ! The ratio of ppt to the rescaled salinity unit [ppt S-1]
+  real, parameter :: r_kg = 1.5   ! The ratio of the rescaled density unit to kg m-3 [kg m-3 R-1]
+  real, parameter :: c_vel = 2.0  ! The ratio of the rescaled velocity unit to m s-1 [m T s-1 L-1]
+  real, parameter :: sc = 3.0     ! The optional scale factor [various]
+  real, parameter :: rtol = 1.0e-11 ! The relative tolerance [nondim]
+  real, parameter :: ps = r_kg * c_vel**2 ! The ratio of the rescaled pressure unit to Pa [Pa T2 R-1 L-2]
+  real :: T(3), S(3), p(3), dp(3), Ts(3), Ss(3), pss(3), dps(3) ! The points in MKS and rescaled units
+  real :: Tv(3), TSc(3), Sv(3), Tvs(3), TScs(3), Svs(3) ! The variances in MKS and rescaled units
+  real :: a(3,12), b(3,12) ! Results without and with rescaling [various]
+  real :: s1, s2, s3, s4, s5 ! Scalar results [various]
+  real :: r1, r2, r3, r4, r5, r6, r7, r8 ! Scalar results with rescaling [various]
+  integer :: n, k, id
+  character(len=60) :: nm ! The name of the equation of state
+
+  T = T_pts ; S = S_pts ; p = p_pts ; dp = 0.5 * p_pts
+  Ts = T * degC_C ; Ss = S / s_ppt ; pss = p / ps ; dps = dp / ps
+  Tv = [0.04, 0.09, 0.01] ; TSc = [0.002, -0.003, 0.001] ; Sv = [0.01, 0.02, 0.015]
+  Tvs = Tv * degC_C**2 ; TScs = TSc * degC_C / s_ppt ; Svs = Sv / s_ppt**2
+
+  do n=1,size(list_of_EOS)
+    id = list_of_EOS(n) ; nm = trim(get_EOS_name(id))
+    call init_EOS(E0, id) ; call init_EOS(Es, id)
+    call EOS_set_test_options(Es, RL2_T2_to_Pa=ps, S_to_ppt=s_ppt, degC_to_C=degC_C, R_to_kg_m3=r_kg, L_T_to_m_s=c_vel)
+    a(:,:) = 0.0 ; b(:,:) = 0.0
+
+    call calculate_density(T, S, p, a(:,1), E0)
+    call calculate_density(Ts, Ss, pss, b(:,1), Es)
+    call cmp_arr(error, b(:,1), a(:,1) / r_kg, rtol, trim(nm)//" rescaled density")
+    call calculate_density(T, S, p, a(:,2), E0, rho_ref=rho_ref0, scale=sc)
+    call calculate_density(Ts, Ss, pss, b(:,2), Es, rho_ref=rho_ref0 / r_kg, scale=sc)
+    call cmp_arr(error, b(:,2), (1.0 / r_kg) * a(:,2), rtol, trim(nm)//" rescaled density anomaly with scale")
+    do k=1,3
+      call calculate_density(T(k), S(k), p(k), s1, E0, rho_ref=rho_ref0, scale=sc)
+      call calculate_density(Ts(k), Ss(k), pss(k), s2, Es, rho_ref=rho_ref0 / r_kg, scale=sc)
+      call check_real(error, s2, (1.0 / r_kg) * s1, thr=rtol*abs(s1), more=trim(nm)//" rescaled scalar density")
+    enddo
+    call calculate_density(T, S, p, Tv, TSc, Sv, a(:,3), E0, rho_ref=rho_ref0, scale=sc)
+    call calculate_density(Ts, Ss, pss, Tvs, TScs, Svs, b(:,3), Es, rho_ref=rho_ref0 / r_kg, scale=sc)
+    call cmp_arr(error, b(:,3), (1.0 / r_kg) * a(:,3), rtol, trim(nm)//" rescaled Stanley density with scale")
+    call calculate_density(T(2), S(2), p(2), Tv(2), TSc(2), Sv(2), s3, E0, rho_ref=rho_ref0, scale=sc)
+    call calculate_density(Ts(2), Ss(2), pss(2), Tvs(2), TScs(2), Svs(2), s4, Es, rho_ref=rho_ref0 / r_kg, scale=sc)
+    call check_real(error, s4, (1.0 / r_kg) * s3, thr=rtol*abs(s3), more=trim(nm)//" rescaled scalar Stanley density")
+
+    call calculate_spec_vol(T, S, p, a(:,4), E0)
+    call calculate_spec_vol(Ts, Ss, pss, b(:,4), Es)
+    call cmp_arr(error, b(:,4), a(:,4) * r_kg, rtol, trim(nm)//" rescaled specific volume")
+    call calculate_spec_vol(T, S, p, a(:,5), E0, spv_ref=1.0/rho_ref0, scale=sc)
+    call calculate_spec_vol(Ts, Ss, pss, b(:,5), Es, spv_ref=r_kg/rho_ref0, scale=sc)
+    call cmp_arr(error, b(:,5), r_kg * a(:,5), rtol, trim(nm)//" rescaled specific volume anomaly with scale")
+    do k=1,3
+      call calculate_spec_vol(T(k), S(k), p(k), s1, E0, spv_ref=1.0/rho_ref0, scale=sc)
+      call calculate_spec_vol(Ts(k), Ss(k), pss(k), s2, Es, spv_ref=r_kg/rho_ref0, scale=sc)
+      call check_real(error, s2, r_kg * s1, thr=rtol*abs(s1), more=trim(nm)//" rescaled scalar specific volume")
+    enddo
+
+    call calculate_density_derivs(T, S, p, a(:,6), a(:,7), E0, scale=sc)
+    call calculate_density_derivs(Ts, Ss, pss, b(:,6), b(:,7), Es, scale=sc)
+    call cmp_arr(error, b(:,6), (1.0 / (r_kg * degC_C)) * a(:,6), rtol, trim(nm)//" rescaled drho_dT with scale")
+    call cmp_arr(error, b(:,7), (s_ppt / r_kg) * a(:,7), rtol, trim(nm)//" rescaled drho_dS with scale")
+    call calculate_density_derivs(T(3), S(3), p(3), s1, s2, E0, scale=sc)
+    call calculate_density_derivs(Ts(3), Ss(3), pss(3), s3, s4, Es, scale=sc)
+    call check_real(error, s3, (1.0 / (r_kg * degC_C)) * s1, thr=rtol*abs(s1), &
+                    more=trim(nm)//" rescaled scalar drho_dT")
+    call check_real(error, s4, (s_ppt / r_kg) * s2, thr=rtol*abs(s2), more=trim(nm)//" rescaled scalar drho_dS")
+
+    call calculate_specific_vol_derivs(T, S, p, a(:,8), a(:,9), E0, scale=sc)
+    call calculate_specific_vol_derivs(Ts, Ss, pss, b(:,8), b(:,9), Es, scale=sc)
+    call cmp_arr(error, b(:,8), (r_kg / degC_C) * a(:,8), rtol, trim(nm)//" rescaled dSV_dT with scale")
+    call cmp_arr(error, b(:,9), (r_kg * s_ppt) * a(:,9), rtol, trim(nm)//" rescaled dSV_dS with scale")
+
+    call calculate_density_second_derivs(T(2), S(2), p(2), s1, s2, s3, s4, s5, E0)
+    call calculate_density_second_derivs(Ts(2), Ss(2), pss(2), r1, r2, r3, r4, r5, Es)
+    call check_real(error, r1, (s_ppt**2 / r_kg) * s1, thr=rtol*abs(s1), more=trim(nm)//" rescaled d2rho_dS2")
+    call check_real(error, r2, (s_ppt / (r_kg * degC_C)) * s2, thr=rtol*abs(s2), more=trim(nm)//" rescaled d2rho_dSdT")
+    call check_real(error, r3, (1.0 / (r_kg * degC_C**2)) * s3, thr=rtol*abs(s3), more=trim(nm)//" rescaled d2rho_dT2")
+    call check_real(error, r4, (s_ppt * ps / r_kg) * s4, thr=rtol*abs(s4), more=trim(nm)//" rescaled d2rho_dSdP")
+    call check_real(error, r5, (ps / (r_kg * degC_C)) * s5, thr=rtol*abs(s5), more=trim(nm)//" rescaled d2rho_dTdP")
+    call calculate_density_second_derivs(T, S, p, a(:,1), a(:,2), a(:,3), a(:,4), a(:,5), E0)
+    call calculate_density_second_derivs(Ts, Ss, pss, b(:,1), b(:,2), b(:,3), b(:,4), b(:,5), Es)
+    call cmp_arr(error, b(:,1), (s_ppt**2 / r_kg) * a(:,1), rtol, trim(nm)//" rescaled 1-d d2rho_dS2")
+    call cmp_arr(error, b(:,2), (s_ppt / (r_kg * degC_C)) * a(:,2), rtol, trim(nm)//" rescaled 1-d d2rho_dSdT")
+    call cmp_arr(error, b(:,3), (1.0 / (r_kg * degC_C**2)) * a(:,3), rtol, trim(nm)//" rescaled 1-d d2rho_dT2")
+    call cmp_arr(error, b(:,4), (s_ppt * ps / r_kg) * a(:,4), rtol, trim(nm)//" rescaled 1-d d2rho_dSdP")
+    call cmp_arr(error, b(:,5), (ps / (r_kg * degC_C)) * a(:,5), rtol, trim(nm)//" rescaled 1-d d2rho_dTdP")
+
+    call calculate_compress(T, S, p, a(:,10), a(:,11), E0)
+    call calculate_compress(Ts, Ss, pss, b(:,10), b(:,11), Es)
+    call cmp_arr(error, b(:,10), a(:,10) / r_kg, rtol, trim(nm)//" rescaled compress density")
+    call cmp_arr(error, b(:,11), c_vel**2 * a(:,11), rtol, trim(nm)//" rescaled compressibility")
+    call calculate_compress(T(1), S(1), p(1), s1, s2, E0)
+    call calculate_compress(Ts(1), Ss(1), pss(1), s3, s4, Es)
+    call check_real(error, s3, s1 / r_kg, thr=rtol*abs(s1), more=trim(nm)//" rescaled scalar compress density")
+    call check_real(error, s4, c_vel**2 * s2, thr=rtol*abs(s2), more=trim(nm)//" rescaled scalar compressibility")
+
+    if ((id == EOS_LINEAR) .or. (id == EOS_WRIGHT) .or. (id == EOS_WRIGHT_FULL) .or. (id == EOS_WRIGHT_REDUCED)) then
+      call average_specific_vol(T, S, p, dp, a(:,12), E0, scale=sc)
+      call average_specific_vol(Ts, Ss, pss, dps, b(:,12), Es, scale=sc)
+      call cmp_arr(error, b(:,12), r_kg * a(:,12), rtol, trim(nm)//" rescaled average specific volume")
+    endif
+  enddo
+end subroutine test_point_rescaled
 
 end module MOM_EOS_property_tests

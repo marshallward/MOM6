@@ -1791,7 +1791,7 @@ end subroutine EOS_manual_init
 !> Set the dimensional rescaling factors and the thermodynamic variable flags of an equation of state
 !! structure, which EOS_manual_init does not do.  This is exposed only for the unit tests.
 subroutine EOS_set_test_options(EOS, RL2_T2_to_Pa, S_to_ppt, degC_to_C, use_conT_absS, &
-                                TFreeze_S_is_pracS, TFreeze_T_is_potT)
+                                TFreeze_S_is_pracS, TFreeze_T_is_potT, R_to_kg_m3, L_T_to_m_s)
   type(EOS_type), intent(inout) :: EOS !< Equation of state structure
   real,    optional, intent(in) :: RL2_T2_to_Pa !< Convert pressures from R L2 T-2 to Pa [Pa T2 R-1 L-2 ~> 1]
   real,    optional, intent(in) :: S_to_ppt !< Convert salinity from S to ppt [ppt S-1 ~> 1]
@@ -1802,7 +1802,11 @@ subroutine EOS_set_test_options(EOS, RL2_T2_to_Pa, S_to_ppt, degC_to_C, use_conT
                                        !! practical salinity
   logical, optional, intent(in) :: TFreeze_T_is_potT !< True if the freezing point expression
                                        !! yields a potential temperature
+  real,    optional, intent(in) :: R_to_kg_m3 !< Convert densities from R to kg m-3 [kg m-3 R-1 ~> 1]
+  real,    optional, intent(in) :: L_T_to_m_s !< Convert lateral velocities from L T-1 to m s-1 [m T s-1 L-1 ~> 1]
 
+  if (present(R_to_kg_m3)) then ; EOS%R_to_kg_m3 = R_to_kg_m3 ; EOS%kg_m3_to_R = 1.0 / R_to_kg_m3 ; endif
+  if (present(L_T_to_m_s)) EOS%L_T_to_m_s = L_T_to_m_s
   if (present(RL2_T2_to_Pa)) EOS%RL2_T2_to_Pa = RL2_T2_to_Pa
   if (present(S_to_ppt)) then ; EOS%S_to_ppt = S_to_ppt ; EOS%ppt_to_S = 1.0 / S_to_ppt ; endif
   if (present(degC_to_C)) then ; EOS%degC_to_C = degC_to_C ; EOS%C_to_degC = 1.0 / degC_to_C ; endif
