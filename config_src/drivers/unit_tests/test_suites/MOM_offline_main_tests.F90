@@ -453,6 +453,7 @@ subroutine test_update_ale(error)
   integer :: i, j, k, verb
 
   call begin(o, "offline_update_ale", [character(len=100) :: 'READ_SW = False', 'NUM_OFF_ITER = 2'])
+  call insert_offline_main(o%off, debug=.true.)
   associate (G => o%p%fx%G, GV => o%p%fx%GV, US => o%p%fx%US)
     nullify(uhtr, vhtr, eatr, ebtr, h_end)
     call extract_offline_main(o%off, uhtr, vhtr, eatr, ebtr, h_end)
@@ -462,9 +463,22 @@ subroutine test_update_ale(error)
     o%h(:,:,1) = 100.0*GV%m_to_H ; o%h(:,:,2) = 300.0*GV%m_to_H ; o%h(:,:,3) = 200.0*GV%m_to_H
     o%h(:,:,4) = 250.0*GV%m_to_H ; o%h(:,:,5) = 150.0*GV%m_to_H
     verb = MOM_get_verbosity()
+    allocate(o%p%tv%SpV_avg(G%isd:G%ied,G%jsd:G%jed,GV%ke))
+    do k=1,GV%ke ; o%p%tv%SpV_avg(:,:,k) = 1.0 / GV%Rlay(k) ; enddo
+    o%p%tv%SpV_avg(G%iec+3,G%jec+3,:) = 7.0 ! A wrong value in the halo that must be replaced
+    o%p%tv%valid_SpV_halo = 3
     call MOM_set_verbosity(5, may_reset=.true.)
     call update_offline_fields(o%off, G, GV, US, o%h, o%p%fluxes, .true.)
     call MOM_set_verbosity(verb, may_reset=.true.)
+    ! With no equation of state the specific volume of a layer is that of its target density, over a halo of 3 points
+    do k=1,GV%ke
+      call check_real(error, o%p%tv%SpV_avg(G%isc,G%jsc,k) * GV%Rlay(k), 1.0, thr=1.0e-12, &
+                      more="the specific volume of a layer is the inverse of its target density")
+      call check_real(error, o%p%tv%SpV_avg(G%iec+3,G%jec+3,k) * GV%Rlay(k), 1.0, thr=1.0e-12, &
+                      more="the specific volume of a layer is also set in the halo")
+    enddo
+    call check(error, o%p%tv%valid_SpV_halo, 3, more="the specific volume is valid in a halo of 3 points")
+    deallocate(o%p%tv%SpV_avg)
     allocate(uh_col(G%IscB:G%IecB,G%jsc:G%jec), vh_col(G%isc:G%iec,G%JscB:G%JecB))
     do j=G%jsc,G%jec ; do i=G%IscB,G%IecB
       uh_col(i,j) = 0.0
@@ -566,31 +580,36 @@ subroutine test_no_converge(error)
   real, allocatable :: uh0(:,:,:), vh0(:,:,:) ! The transports before [H L2 ~> m3 or kg]
   real :: inv0, vol0 ! The inventory and volume before [conc kg], [m3]
   logical :: converged
-  integer :: verb
+  integer :: verb, pass
 
-  call begin(o, "offline_no_converge", [character(len=100) :: 'NUM_OFF_ITER = 1', 'PRINT_ADV_OFFLINE = True'])
-  associate (G => o%p%fx%G, GV => o%p%fx%GV, US => o%p%fx%US)
-    call set_transports(o, 2.0)
-    uh0 = o%uh ; vh0 = o%vh
-    inv0 = inventory(o, o%t1, o%h) ; vol0 = volume(o, o%h)
-    verb = MOM_get_verbosity()
-    call MOM_set_verbosity(5, may_reset=.true.)
-    call offline_advection_ale(o%p%fluxes, set_time(0), 3600.0*US%s_to_T, G, GV, US, o%off, o%clk, o%h, o%uh, &
-                               o%vh, converged)
-    call MOM_set_verbosity(verb, may_reset=.true.)
-    call check(error, converged, .false., more="twice the volume of transport in one iteration does not converge")
-    call check(error, abs_transport(o, o%uh, o%vh) < abs_transport(o, uh0, vh0), .true., &
-               more="some of the transport was used")
-    call check(error, abs_transport(o, o%uh, o%vh) > 0.0, .true., more="some of the transport is left")
-    call check(error, count(o%uh*uh0 < 0.0) + count(o%vh*vh0 < 0.0), 0, more="no transport changed its sign")
-    call check(error, count(abs(o%uh) > abs(uh0)*(1.0 + 1.0e-12)) + count(abs(o%vh) > abs(vh0)*(1.0 + 1.0e-12)), 0, &
-               more="no transport got larger")
-    call check_real(error, inventory(o, o%t1, o%h) / inv0, 1.0, thr=1.0e-12, more="the tracer inventory is conserved")
-    call check_real(error, volume(o, o%h) / vol0, 1.0, thr=1.0e-12, more="the volume of the ocean is conserved")
-    call check_real(error, uniform_error(o, o%t2, 3.0, o%h), 0.0, thr=1.0e-10, &
-                    more="a uniform tracer is still uniform where there is mass")
-  end associate
-  call finish(o)
+  ! The first pass has only one iteration, and the second has many but stops at once because the remaining transport
+  ! is below the minimum residual, which is larger than any transport of the domain.
+  do pass=1,2
+    call begin(o, "offline_no_converge", [character(len=100) :: merge('NUM_OFF_ITER = 1               ', &
+               'MIN_RESIDUAL_TRANSPORT = 1.0e30', pass == 1), 'PRINT_ADV_OFFLINE = True'])
+    associate (G => o%p%fx%G, GV => o%p%fx%GV, US => o%p%fx%US)
+      call set_transports(o, 2.0)
+      uh0 = o%uh ; vh0 = o%vh
+      inv0 = inventory(o, o%t1, o%h) ; vol0 = volume(o, o%h)
+      verb = MOM_get_verbosity()
+      call MOM_set_verbosity(5, may_reset=.true.)
+      call offline_advection_ale(o%p%fluxes, set_time(0), 3600.0*US%s_to_T, G, GV, US, o%off, o%clk, o%h, o%uh, &
+                                 o%vh, converged)
+      call MOM_set_verbosity(verb, may_reset=.true.)
+      call check(error, converged, .false., more="twice the volume of transport in one iteration does not converge")
+      call check(error, abs_transport(o, o%uh, o%vh) < abs_transport(o, uh0, vh0), .true., &
+                 more="some of the transport was used")
+      call check(error, abs_transport(o, o%uh, o%vh) > 0.0, .true., more="some of the transport is left")
+      call check(error, count(o%uh*uh0 < 0.0) + count(o%vh*vh0 < 0.0), 0, more="no transport changed its sign")
+      call check(error, count(abs(o%uh) > abs(uh0)*(1.0 + 1.0e-12)) + count(abs(o%vh) > abs(vh0)*(1.0 + 1.0e-12)), 0, &
+                 more="no transport got larger")
+      call check_real(error, inventory(o, o%t1, o%h) / inv0, 1.0, thr=1.0e-12, more="the tracer inventory is conserved")
+      call check_real(error, volume(o, o%h) / vol0, 1.0, thr=1.0e-12, more="the volume of the ocean is conserved")
+      call check_real(error, uniform_error(o, o%t2, 3.0, o%h), 0.0, thr=1.0e-10, &
+                      more="a uniform tracer is still uniform where there is mass")
+    end associate
+    call finish(o)
+  enddo
 end subroutine test_no_converge
 
 !> The redistribution of the residual transport, for each method.  When the advection has converged nothing is done.
@@ -661,6 +680,7 @@ subroutine test_diabatic(error)
 
   call begin(o, "offline_diabatic", [character(len=100) :: 'USE_IDEAL_AGE_TRACER = True', 'READ_SW = True', &
                                      'OFFLINE_ADD_DIURNAL_SW = True'], ntr=0)
+  call insert_offline_main(o%off, debug=.true.)
   call set_calendar_type(GREGORIAN)
   call astronomy_init()
   associate (G => o%p%fx%G, GV => o%p%fx%GV, US => o%p%fx%US)
