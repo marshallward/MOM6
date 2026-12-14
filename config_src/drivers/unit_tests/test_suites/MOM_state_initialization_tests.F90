@@ -38,7 +38,7 @@ use MOM_get_input, only : directories
 use MOM_grid, only : ocean_grid_type
 use MOM_io, only : create_MOM_file, MOM_write_field, MOM_field, MOM_infra_file, MOM_netCDF_file
 use MOM_io, only : vardesc, var_desc, SINGLE_FILE
-use MOM_oda_incupd, only : oda_incupd_CS
+use MOM_oda_incupd, only : oda_incupd_CS, apply_oda_incupd, oda_incupd_end
 use MOM_open_boundary, only : ocean_OBC_type
 use MOM_restart, only : MOM_restart_CS, restart_init, restart_end, determine_is_new_run
 use MOM_state_initialization, only : MOM_initialize_state, initialize_user_OBCs
@@ -105,7 +105,8 @@ subroutine collect_tests(tests)
     new_unittest("the other thickness configurations fill the water column", test_more_thickness), &
     new_unittest("the temperature and salinity configurations of the test cases", test_more_ts), &
     new_unittest("the Rossby front and soliton configurations", test_front_soliton), &
-    new_unittest("the Phillips velocity configuration", test_phillips_vel) &
+    new_unittest("the Phillips velocity configuration", test_phillips_vel), &
+    new_unittest("assimilation increments and full fields from a file", test_oda_incupd) &
     ]
 end subroutine collect_tests
 
@@ -138,7 +139,7 @@ subroutine start_test(fx, name, extra)
 end subroutine start_test
 
 !> Allocate the state, set its values to sentinels, and call MOM_initialize_state for a new run
-subroutine run_init(fx, st, ALE_CSp, frac_shelf_h, mass_shelf, sponge_CSp, ALE_sponge_CSp)
+subroutine run_init(fx, st, ALE_CSp, frac_shelf_h, mass_shelf, sponge_CSp, ALE_sponge_CSp, oda_CSp)
   type(test_fixture_type), intent(inout) :: fx !< The test fixture
   type(init_state), target, intent(inout) :: st !< The state, which this initializes
   type(ALE_CS),            pointer       :: ALE_CSp !< The ALE control structure, or a null pointer
@@ -146,6 +147,7 @@ subroutine run_init(fx, st, ALE_CSp, frac_shelf_h, mass_shelf, sponge_CSp, ALE_s
   real, optional, intent(in) :: mass_shelf(:,:) !< The mass per unit area of an ice shelf [R Z ~> kg m-2]
   type(sponge_CS), optional, pointer :: sponge_CSp !< The layered sponge control structure, which is set up
   type(ALE_sponge_CS), optional, pointer :: ALE_sponge_CSp !< The ALE sponge control structure, which is set up
+  type(oda_incupd_CS), optional, pointer :: oda_CSp !< The ODA increment control structure, which is set up
   ! Local variables
   type(tracer_registry_type), pointer :: tracer_Reg => NULL() ! The tracer registry, which is not used
   type(sponge_CS), pointer :: sp_CSp => NULL() ! The layered sponge control structure
@@ -154,6 +156,7 @@ subroutine run_init(fx, st, ALE_CSp, frac_shelf_h, mass_shelf, sponge_CSp, ALE_s
   type(ocean_OBC_type), pointer :: OBC => NULL() ! The open boundary conditions, which are not used
   logical :: new_run ! True if the run is a new one
 
+  nullify(oda_incupd_CSp)
   associate(G => fx%G, GV => fx%GV, US => fx%US)
     allocate(st%u(G%IsdB:G%IedB, G%jsd:G%jed, GV%ke), source=-99.0)
     allocate(st%v(G%isd:G%ied, G%JsdB:G%JedB, GV%ke), source=-99.0)
@@ -176,6 +179,7 @@ subroutine run_init(fx, st, ALE_CSp, frac_shelf_h, mass_shelf, sponge_CSp, ALE_s
     endif
     if (present(sponge_CSp)) sponge_CSp => sp_CSp
     if (present(ALE_sponge_CSp)) ALE_sponge_CSp => ALE_sp_CSp
+    if (present(oda_CSp)) oda_CSp => oda_incupd_CSp
   end associate
 end subroutine run_init
 
@@ -289,7 +293,8 @@ subroutine test_more_ts(error)
   do n=1,size(cfg)
     call start_test(fx, "state_more_ts_"//trim(cfg(n)), [character(len=100) :: &
         'THICKNESS_CONFIG = "uniform"', 'TS_CONFIG = "'//trim(cfg(n))//'"', 'VELOCITY_CONFIG = "zero"', &
-        'SLOSHING_IC_AMPLITUDE = 10.0', 'S_REF = 35.0', 'T_REF = 10.0', 'USE_REGRIDDING = True', 'REGRIDDING_COORDINATE_MODE = "ZSTAR"', &
+        'SLOSHING_IC_AMPLITUDE = 10.0', 'S_REF = 35.0', 'T_REF = 10.0', 'USE_REGRIDDING = True', &
+        'REGRIDDING_COORDINATE_MODE = "ZSTAR"', &
         opt(n,1), opt(n,2), opt(n,3)])
     allocate(T(fx%G%isd:fx%G%ied, fx%G%jsd:fx%G%jed, fx%GV%ke), source=-99.0)
     allocate(S(fx%G%isd:fx%G%ied, fx%G%jsd:fx%G%jed, fx%GV%ke), source=-99.0)
@@ -448,6 +453,76 @@ subroutine test_phillips_vel(error)
   deallocate(u, v)
   call test_fixture_end(fx)
 end subroutine test_phillips_vel
+
+!> The assimilation update with increments from a file adds the increments to the state in one step when the
+!! update is a direct insertion, and with full fields from the file the state is replaced by the fields of the file.
+!! The data have the same layers as the model, so the remapping to the layers of the data does not change them.
+subroutine test_oda_incupd(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type) :: fx ! The test fixture
+  type(init_state) :: st ! The state
+  type(ALE_CS), pointer :: ALE_CSp => NULL() ! No ALE
+  type(oda_incupd_CS), pointer :: oda_CSp => NULL() ! The control structure of the update
+  real, allocatable :: a(:,:,:,:) ! The fields to write [various]
+  real, allocatable :: au(:,:,:), av(:,:,:) ! The velocities to write [m s-1]
+  real, allocatable :: T0(:,:,:), S0(:,:,:) ! The initial temperature [C ~> degC] and salinity [S ~> ppt]
+  real :: dT, dS, du, dv ! The change of the fields, from the file for increments [degC], [ppt], [m s-1]
+  logical :: inc ! True if the file holds increments
+  integer :: i, j, k, n
+
+  do n=1,2
+    inc = (n == 1)
+    call start_test(fx, "state_oda", [character(len=100) :: 'THICKNESS_CONFIG = "uniform"', &
+        'TS_CONFIG = "linear"', 'T_TOP = 20.0', 'T_RANGE = 10.0', 'S_TOP = 35.0', 'S_RANGE = 2.0', &
+        'VELOCITY_CONFIG = "zero"', 'ODA_INCUPD = True', 'ODA_INCUPD_FILE = "state_oda.nc"', 'DT = 100.0', &
+        'ODA_INCUPD_NHOURS = 0.0', 'ODA_TEMPINC_VAR = "temp"', 'ODA_SALTINC_VAR = "salt"', &
+        'ODA_INCUPD_UV = True', 'ODA_INCUPD_UV_FILE = "state_oda_uv.nc"', 'ODA_UINC_VAR = "u"', &
+        'ODA_VINC_VAR = "v"', merge('ODA_INCUPD_INC = True ', 'ODA_INCUPD_INC = False', inc)])
+    associate(G => fx%G, GV => fx%GV)
+      allocate(a(G%isd:G%ied, G%jsd:G%jed, GV%ke, 3), source=0.0)
+      a(:,:,:,1) = 200.0
+      do k=1,GV%ke
+        if (inc) then
+          a(:,:,k,2) = 0.5 ; a(:,:,k,3) = -0.25
+        else
+          a(:,:,k,2) = 12.0 + real(k) ; a(:,:,k,3) = 33.0 + 0.1*real(k)
+        endif
+      enddo
+      call write_grid_file(fx, "state_oda.nc", [character(len=8) :: "h", "temp", "salt"], 'h', 'L', a)
+      allocate(au(G%IsdB:G%IedB, G%jsd:G%jed, GV%ke), source=0.3)
+      allocate(av(G%isd:G%ied, G%JsdB:G%JedB, GV%ke), source=-0.2)
+      call write_uv_file(fx, "state_oda_uv.nc", au, av)
+      call run_init(fx, st, ALE_CSp, oda_CSp=oda_CSp)
+      call check(error, associated(oda_CSp), more="the update is set up")
+      allocate(T0, source=st%tv%T) ; allocate(S0, source=st%tv%S)
+      call apply_oda_incupd(st%h, st%tv, st%u, st%v, 100.0*fx%US%s_to_T, G, GV, fx%US, oda_CSp)
+      do k=1,GV%ke ; do j=G%jsc,G%jec ; do i=G%isc,G%iec
+        dT = 12.0 + real(k) - (T0(i,j,k) * fx%US%C_to_degC) ; dS = 33.0 + 0.1*real(k) - (S0(i,j,k) * fx%US%S_to_ppt)
+        if (inc) then ; dT = 0.5 ; dS = -0.25 ; endif
+        call check_real(error, (st%tv%T(i,j,k) - T0(i,j,k)) * fx%US%C_to_degC, dT, thr=1.0e-9, &
+                        more="the temperature is changed by the increment")
+        call check_real(error, (st%tv%S(i,j,k) - S0(i,j,k)) * fx%US%S_to_ppt, dS, thr=1.0e-9, &
+                        more="the salinity is changed by the increment")
+        call check_real(error, st%h(i,j,k) * GV%H_to_m, 200.0, thr=1.0e-9, more="the thicknesses are not changed")
+      enddo ; enddo ; enddo
+      du = 0.3 ; dv = -0.2
+      do k=1,GV%ke
+        do j=G%jsc,G%jec ; do i=G%IscB,G%IecB
+          if (G%mask2dCu(i,j) > 0.0) call check_real(error, st%u(i,j,k) * fx%US%L_T_to_m_s, du, thr=1.0e-9, &
+                                                     more="the zonal velocity is changed by the increment")
+        enddo ; enddo
+        do j=G%JscB,G%JecB ; do i=G%isc,G%iec
+          if (G%mask2dCv(i,j) > 0.0) call check_real(error, st%v(i,j,k) * fx%US%L_T_to_m_s, dv, thr=1.0e-9, &
+                                                     more="the meridional velocity is changed by the increment")
+        enddo ; enddo
+      enddo
+    end associate
+    call oda_incupd_end(oda_CSp)
+    deallocate(a, au, av, T0, S0)
+    call end_init(st)
+    call test_fixture_end(fx)
+  enddo
+end subroutine test_oda_incupd
 
 !> Release the state
 subroutine end_init(st)
