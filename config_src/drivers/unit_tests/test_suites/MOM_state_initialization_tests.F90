@@ -1287,8 +1287,9 @@ subroutine test_collapse(error)
     ! the adjustment all its layers collapse.  The dilation divides by the sum of the collapsed layers, which is
     ! known to a few parts in 1e4 because it is the difference of two interface heights near 500 m.
     do k=1,fx%GV%ke
-      call check_real(error, st%h(fx%G%isc,fx%G%jsc,k) * fx%GV%H_to_m, merge(100.0, 0.0, n == 2), thr=merge(1.0e-3, 1.0e-6, n == 2), &
-                      rel=(n == 2), more="a column that is flat in the file, "//trim(names(3+n)))
+      call check_real(error, st%h(fx%G%isc,fx%G%jsc,k) * fx%GV%H_to_m, merge(100.0, 0.0, n == 2), &
+                      thr=merge(1.0e-3, 1.0e-6, n == 2), rel=(n == 2), &
+                      more="a column that is flat in the file, "//trim(names(3+n)))
     enddo
     do k=1,fx%GV%ke ; do j=fx%G%jsc,fx%G%jec
       call check_real(error, st%h(fx%G%isc+2,j,k) * fx%GV%H_to_m, h_bad(k), thr=1.0e-6, &
