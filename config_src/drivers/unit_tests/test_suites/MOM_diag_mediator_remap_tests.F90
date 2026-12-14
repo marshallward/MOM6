@@ -457,7 +457,7 @@ subroutine test_remap_output(error)
   real, allocatable :: vals(:) ! The values in the file [a]
   integer :: n ! The number of values
   integer :: id_c, id_p, id_i, id_u, id_v, id_e, id_a, id_sp, id_si, id_su ! Diagnostic ids
-  integer :: id_dd(16) ! Ids of the downsampled diagnostics
+  integer :: id_dd(19) ! Ids of the downsampled diagnostics
   integer :: id_ar(2) ! Ids of the diagnostics of the areas of the tracer and corner cells
   integer :: id_st(7) ! Ids of the diagnostics at staggered points
   real, allocatable :: sB(:,:,:), sBi(:,:,:), sCui(:,:,:), sCvi(:,:,:) ! Fields at staggered points [H ~> m or kg m-2]
@@ -622,6 +622,12 @@ subroutine test_remap_output(error)
         x_cell_method='mean', y_cell_method='mean', v_cell_method='mean', conversion=H_to_m)
   id_dd(16) = register_diag_field('ocean_model', 'dd_T1_mmpk', diag_r%axesT1, set_time(0), 'Mean', 'm', &
         x_cell_method='mean', y_cell_method='mean', v_cell_method='point', conversion=H_to_m)
+  id_dd(17) = register_diag_field('ocean_model', 'dd_T1_mmpc', diag_r%axesT1, set_time(0), 'Mean', 'm', &
+        x_cell_method='mean', y_cell_method='mean', v_cell_method='point', conversion=H_to_m)
+  id_dd(18) = register_diag_field('ocean_model', 'dd_Cu1_pmpc', diag_r%axesCu1, set_time(0), 'Mean', 'm', &
+        x_cell_method='point', y_cell_method='mean', v_cell_method='point', conversion=H_to_m)
+  id_dd(19) = register_diag_field('ocean_model', 'dd_Cv1_mppc', diag_r%axesCv1, set_time(0), 'Mean', 'm', &
+        x_cell_method='mean', y_cell_method='point', v_cell_method='point', conversion=H_to_m)
   call check(error, all(id_dd > 0), dd_on, &
              more="the downsampled diagnostics have positive ids if they are requested")
 
@@ -673,6 +679,12 @@ subroutine test_remap_output(error)
   m3(is+dsamp_fac, js, :) = 0.0 ; m2(is+dsamp_fac, js) = 0.0
   if (dd_on) call post_data(id_dd(15), d3, diag_r, mask=m3)
   if (dd_on) call post_data(id_dd(16), d2, diag_r, mask=m2)
+  ! The means of the points of the faces and cells that are posted with the shape of the computational domain, which
+  ! should be the same as the fields on the data domain.
+  if (dd_on) call post_data(id_dd(17), d2(is:ie, js:je), diag_r, mask=G_r%mask2dT(is:ie, js:je))
+  if (dd_on) call post_data(id_dd(18), d2u(isB:ieB, js:je), diag_r, mask=G_r%mask2dCu(isB:ieB, js:je))
+  if (dd_on) call post_data(id_dd(19), d2v(is:ie, G_r%JscB:G_r%JecB), diag_r, &
+                            mask=G_r%mask2dCv(is:ie, G_r%JscB:G_r%JecB))
   call disable_averaging(diag_r)
 
   call diag_mediator_end(t_post, diag_r, end_diag_manager=.true.)
@@ -826,6 +838,9 @@ subroutine test_remap_output(error)
     deallocate(expect3, expect_w)
     ! The sum of dL points that are the same weight is dL times their mean, which is checked for the points on
     ! the faces of the cells, wherever the points are not masked.
+    call check_ratio(error, ncid, "dd_T1_mmpc", "dd_T1_mmp", 1.0)
+    call check_ratio(error, ncid, "dd_Cu1_pmpc", "dd_Cu1_pmp", 1.0)
+    call check_ratio(error, ncid, "dd_Cv1_mppc", "dd_Cv1_mpp", 1.0)
     if (obc_dir == 0) then
       call check_ratio(error, ncid, "dd_CuL_pss", "dd_CuL_pmm", real(dL))
       call check_ratio(error, ncid, "dd_CvL_sps", "dd_CvL_mpm", real(dL))

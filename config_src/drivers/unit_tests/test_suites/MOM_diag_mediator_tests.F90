@@ -20,7 +20,8 @@ use MOM_diag_mediator, only : register_diag_field, register_scalar_field, regist
 use MOM_diag_mediator, only : enable_averaging, enable_averages, disable_averaging, query_averaging_enabled
 use MOM_diag_mediator, only : get_diag_time_end, diag_mediator_end, diag_mediator_close_registration
 use MOM_diag_mediator, only : post_product_u, post_product_v, post_product_sum_u, post_product_sum_v
-use MOM_diag_mediator, only : post_data_3d_by_column, post_data_3d_final, post_data_3d_by_point
+use MOM_diag_manager_infra, only : diag_manager_set_time_end_infra
+use MOM_diag_mediator, only : MOM_diag_send_complete, post_data_3d_by_column, post_data_3d_final, post_data_3d_by_point
 use MOM_diag_mediator, only : diag_set_state_ptrs, diag_update_remap_grids, diag_grid_storage
 use MOM_diag_mediator, only : diag_grid_storage_init, diag_grid_storage_end, diag_copy_diag_to_storage
 use MOM_diag_mediator, only : diag_copy_storage_to_diag, diag_save_grids, diag_restore_grids
@@ -652,6 +653,8 @@ subroutine test_output(error)
   call post_product_sum_v(id_psv, prod_a, prod_b, fx%G, nk, fx%diag)
   call post_product_v(id_unreq, prod_a, prod_b, fx%G, nk, fx%diag)
   call post_product_sum_v(id_unreq, prod_a, prod_b, fx%G, nk, fx%diag)
+  call diag_manager_set_time_end_infra(t_post) ! The time at the end of the posts
+  call MOM_diag_send_complete() ! Complete the sends of the diagnostics manager before the file is closed
   call disable_averaging(fx%diag)
 
   call check_real_array(error, pack(aTL, .true.), pack(aTL_copy, .true.), &

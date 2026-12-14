@@ -21,7 +21,8 @@ call set_test_diagnostics([character(len=60) :: &
     'ocean_model_d3:dd_CvL_mpm', 'ocean_model_d3:dd_CvL_sps', 'ocean_model_d3:dd_T1_mmp', &
     'ocean_model_d3:dd_T1_ssp', 'ocean_model_d3:dd_Cu1_pmp', 'ocean_model_d3:dd_Cu1_psp', &
     'ocean_model_d3:dd_Cv1_mpp', 'ocean_model_d3:dd_Cv1_spp', &
-    'ocean_model_d3:dd_TL_mmmk', 'ocean_model_d3:dd_T1_mmpk'])
+    'ocean_model_d3:dd_TL_mmmk', 'ocean_model_d3:dd_T1_mmpk', &
+    'ocean_model_d3:dd_T1_mmpc', 'ocean_model_d3:dd_Cu1_pmpc', 'ocean_model_d3:dd_Cv1_mppc'])
 call set_remap_requests(remap=.false., dsamp=.true.)
 call set_remap_dsamp(6, 3, symmetric=.true.)
 call set_remap_obc(.true.)
