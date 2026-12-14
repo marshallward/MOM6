@@ -1,0 +1,20 @@
+! This file is part of MOM6, the Modular Ocean Model version 6.
+! See the LICENSE file for licensing information.
+! SPDX-License-Identifier: Apache-2.0
+
+!> Driver for the unit tests of the OCMIP2 CFC tracer package.
+!! The latitude of the south edge of the grid is -150 km, so that the tracer points are at -100, 0 and 100 km.
+program test_MOM_OCMIP2_CFC
+
+use MOM_OCMIP2_CFC_tests, only : collect_tests
+use MOM_test_fixture, only : set_test_grid_params, test_infra_end, test_infra_init
+use MOM_testdrive_utils, only : run_unit_test_driver
+
+implicit none
+
+call test_infra_init()
+call set_test_grid_params([character(len=40) :: 'SOUTHLAT = -150.0'])
+call run_unit_test_driver(collect_tests, "test_MOM_OCMIP2_CFC")
+call test_infra_end()
+
+end program test_MOM_OCMIP2_CFC

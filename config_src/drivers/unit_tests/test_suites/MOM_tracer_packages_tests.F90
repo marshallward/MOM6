@@ -32,7 +32,7 @@ use testdrive, only : error_type, new_unittest, unittest_type
 
 implicit none ; private
 
-public :: collect_tests
+public :: collect_tests, write_ic_file, check_ic
 
 real, parameter :: pi = 4.0*atan(1.0) !< The ratio of the circumference of a circle to its diameter [nondim]
 
@@ -802,6 +802,5 @@ subroutine test_CFC_cap(error)
   call check_real(error, values(1), pkg_inventory(p, tr), more="the stock of CFC11", rel=.true., thr=1.0e-10)
   call pkg_end(p)
 end subroutine test_CFC_cap
-
 
 end module MOM_tracer_packages_tests
