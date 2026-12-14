@@ -65,6 +65,7 @@ subroutine test_forcing_diags(error)
   real, allocatable :: sw(:,:), lw(:,:), lat(:,:), sens(:,:), hadd(:,:) ! Heat fluxes [W m-2]
   real, allocatable :: before(:), after(:) ! The values of the fluxes before and after posting [various]
   real :: area_m2 ! The area of a cell [m2]
+  real :: salt_in, salt_added, salt_tot ! The totals of the salt fluxes in the file [various]
   real :: dt ! The averaging interval [T ~> s]
   integer :: i, j, is, ie, js, je, isd, ied, jsd, jed, ii, jj, nx, ny, ncid, ierr
   real, allocatable :: vals(:)
@@ -88,6 +89,10 @@ subroutine test_forcing_diags(error)
   call allocate_mech_forcing(fx%G, fo, stress=.true., iceberg=.true.)
   allocate(fl%sw_vis_dir(isd:ied,jsd:jed), fl%sw_vis_dif(isd:ied,jsd:jed), fl%sw_nir_dir(isd:ied,jsd:jed), &
            fl%sw_nir_dif(isd:ied,jsd:jed), source=0.0)
+  ! Fields that are allocated only for some configurations of the coupler
+  allocate(fl%heat_content_evap(isd:ied,jsd:jed), fl%heat_added(isd:ied,jsd:jed), fl%salt_flux_in(isd:ied,jsd:jed), &
+           fl%salt_flux_added(isd:ied,jsd:jed), fl%BBL_tidal_dis(isd:ied,jsd:jed), fl%ustar_shelf(isd:ied,jsd:jed), &
+           fl%omega_w2x(isd:ied,jsd:jed), source=0.0)
   allocate(evap(is:ie,js:je), lprec(is:ie,js:je), fprec(is:ie,js:je), vprec(is:ie,js:je), lrun(is:ie,js:je), &
            frun(is:ie,js:je), sim(is:ie,js:je), sw(is:ie,js:je), lw(is:ie,js:je), lat(is:ie,js:je), sens(is:ie,js:je), &
            hadd(is:ie,js:je))
@@ -111,6 +116,13 @@ subroutine test_forcing_diags(error)
     fl%tau_mag(i,j) = fx%US%Pa_to_RLZ_T2 * fx%US%L_to_Z * (0.1 * pat(ii,jj))
     fl%p_surf(i,j) = fx%US%Pa_to_RL2_T2 * (1.0e4 * pat(ii,jj))
     fl%lamult(i,j) = 1.0 + 0.01*real(ii)
+    fl%heat_content_evap(i,j) = fx%US%W_m2_to_QRZ_T * (-7.0 * pat(ii,jj))
+    fl%heat_added(i,j) = fx%US%W_m2_to_QRZ_T * (3.0 * pat(ii,jj))
+    fl%salt_flux_in(i,j) = fx%US%kg_m2s_to_RZ_T * (4.0e-7 * pat(ii,jj))
+    fl%salt_flux_added(i,j) = fx%US%kg_m2s_to_RZ_T * (-2.0e-7 * pat(ii,jj))
+    fl%BBL_tidal_dis(i,j) = (2.0e-3 * pat(ii,jj)) / (fx%US%L_to_Z**2 * fx%US%RZ3_T3_to_W_m2)
+    fl%ustar_shelf(i,j) = fx%US%m_to_Z * fx%US%T_to_s * (0.02 * pat(ii,jj))
+    fl%omega_w2x(i,j) = 0.3 * pat(ii,jj)
   enddo ; enddo
   fl%dt_buoy_accum = dt
   do j=fx%G%jsd,fx%G%jed ; do i=fx%G%IsdB,fx%G%IedB
@@ -176,6 +188,20 @@ subroutine test_forcing_diags(error)
   call check_var(error, ncid, "tau_mag", e)
   do j=js,je ; do i=is,ie ; e(i-is+1,j-js+1,1) = 1.0e4 * pat(i-is,j-js) ; enddo ; enddo
   call check_var(error, ncid, "p_surf", e)
+  do j=js,je ; do i=is,ie ; e(i-is+1,j-js+1,1) = -7.0 * pat(i-is,j-js) ; enddo ; enddo
+  call check_var(error, ncid, "heat_content_evap", e)
+  do j=js,je ; do i=is,ie ; e(i-is+1,j-js+1,1) = 3.0 * pat(i-is,j-js) ; enddo ; enddo
+  call check_var(error, ncid, "heat_added", e)
+  do j=js,je ; do i=is,ie ; e(i-is+1,j-js+1,1) = 4.0e-7 * pat(i-is,j-js) ; enddo ; enddo
+  call check_var(error, ncid, "salt_flux_in", e)
+  do j=js,je ; do i=is,ie ; e(i-is+1,j-js+1,1) = -2.0e-7 * pat(i-is,j-js) ; enddo ; enddo
+  call check_var(error, ncid, "salt_flux_added", e)
+  do j=js,je ; do i=is,ie ; e(i-is+1,j-js+1,1) = 2.0e-3 * pat(i-is,j-js) ; enddo ; enddo
+  call check_var(error, ncid, "TKE_tidal", e)
+  do j=js,je ; do i=is,ie ; e(i-is+1,j-js+1,1) = 0.02 * pat(i-is,j-js) ; enddo ; enddo
+  call check_var(error, ncid, "ustar_ice_cover", e)
+  do j=js,je ; do i=is,ie ; e(i-is+1,j-js+1,1) = 0.3 * pat(i-is,j-js) ; enddo ; enddo
+  call check_var(error, ncid, "omega_w2x", e)
   ! The stress on the u-faces, which are the faces from the west of the first cell to the east of the last, are
   ! all open.  The v-faces on the walls in the south and north are closed, so only the two faces between rows of cells
   ! are checked.
@@ -197,6 +223,21 @@ subroutine test_forcing_diags(error)
   call check_scalar("evap_ga", sum(evap) / real(nx*ny), 1.0e-6)
   call check_scalar("total_PRCmE", sum(lprec + fprec + evap + vprec + lrun + frun + sim) * area_m2, 1.0e-6)
   call check_scalar("PRCmE_ga", sum(lprec + fprec + evap + vprec + lrun + frun + sim) / real(nx*ny), 1.0e-6)
+  e(:,:,1) = 0.0
+  do j=js,je ; do i=is,ie ; e(i-is+1,j-js+1,1) = pat(i-is,j-js) ; enddo ; enddo
+  call check_scalar("total_heat_content_evap", -7.0 * sum(e(:,:,1)) * area_m2, 1.0e-6)
+  call check_scalar("total_heat_adjustment", 3.0 * sum(e(:,:,1)) * area_m2, 1.0e-6)
+  ! The totals of the salt fluxes are posted in different units from the maps of the fluxes (a factor of 1e-3 less
+  ! than the area integral of the map, see the report on the tests), so only their ratios, which are those of the
+  ! fluxes, are checked.
+  call read_var(ncid, "total_salt_Flux_In", vals, n)
+  salt_in = vals(1)
+  call read_var(ncid, "total_salt_Flux_Added", vals, n)
+  salt_added = vals(1)
+  call read_var(ncid, "total_salt_flux", vals, n)
+  salt_tot = vals(1)
+  call check(error, abs(salt_in/salt_added + 2.0) < 1.0e-6, more="the salt fluxes in and added have the ratio of -2")
+  call check(error, abs(salt_in/salt_tot - 0.4) < 1.0e-6, more="the salt flux in is 0.4 of the total salt flux")
   call check_scalar("total_sw", sum(sw) * area_m2, 1.0e-6)
   call check_scalar("sw_ga", sum(sw) / real(nx*ny), 1.0e-6)
   call check_scalar("total_LwLatSens", sum(lw + lat + sens) * area_m2, 1.0e-6)

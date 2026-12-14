@@ -50,7 +50,7 @@ public :: collect_adiabatic_tests, collect_layered_tests, collect_ale_tests, col
 public :: collect_unsplit_RK2_tests, collect_sigma_tests, collect_diabfirst_tests, collect_rotated_tests
 public :: collect_ale_rescaled_tests, collect_nonbous_tests, collect_obc_tests, collect_waves_tests
 public :: collect_restart_tests, integration_end
-public :: collect_rk2b_opts_tests, collect_waves_pgf_tests, collect_nonbous_obc_tests
+public :: collect_rk2b_obc_tests, collect_rk2b_opts_tests, collect_waves_pgf_tests, collect_nonbous_obc_tests
 public :: collect_ale_opts_tests, collect_nonbous_opts_tests, collect_rotated_obc_tests
 
 !> The description of a run of the model
@@ -257,6 +257,14 @@ subroutine collect_rotated_obc_tests(tests)
   tests = [ new_unittest("rotated layered model with open boundaries for temperature and salinity", &
                          test_rotated_obc) ]
 end subroutine collect_rotated_obc_tests
+
+!> Collect the test of the alternate split RK2 model with open boundaries
+subroutine collect_rk2b_obc_tests(tests)
+  type(unittest_type), allocatable, intent(out) :: tests(:) !< Named tests
+
+  tests = [ new_unittest("non-Boussinesq alternate split RK2 model with open boundaries and a Stokes drift", &
+                         test_rk2b_obc) ]
+end subroutine collect_rk2b_obc_tests
 
 !> Collect the test of the alternate split RK2 model with many optional settings
 subroutine collect_rk2b_opts_tests(tests)
@@ -757,6 +765,39 @@ subroutine test_nonbous_obc(error)
   call check_state(error, res, spec, "non-Boussinesq open boundaries")
 end subroutine test_nonbous_obc
 
+!> A non-Boussinesq alternate split RK2 model with open boundaries with zero inflow on all four sides and a prescribed
+!! Stokes drift with its pressure force, which must remain at rest and conserve its mass.
+subroutine test_rk2b_obc(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(run_spec) :: spec ! The run to make
+  type(run_result) :: res ! The results of the run
+
+  spec%name = "rk2b_obc"
+  spec%params = [character(len=120) :: &
+    'REENTRANT_X = False', 'SPLIT = True', 'SPLIT_RK2B = True', 'USE_POROUS_BARRIER = False', &
+    'ENABLE_THERMODYNAMICS = False', 'ADIABATIC = True', 'BOUSSINESQ = False', 'NIGLOBAL = 8', 'NJGLOBAL = 6', &
+    'NK = 3', 'NIHALO = 4', 'NJHALO = 4', 'DT = 600.0', 'DTBT_RESET_PERIOD = -1.0', 'COORD_CONFIG = "gprime"', &
+    'GFS = 0.5', 'GINT = 0.5', 'MAXIMUM_DEPTH = 300.0', 'KV = 1.0E-04', 'HBBL = 10.0', 'HMIX_FIXED = 1.0', &
+    'MAXVEL = 10.0', 'DEBUG = True', 'OBC_DEBUGGING_TESTS = True', 'VISC_REM_TIMESTEP_BUG = True', &
+    'USE_WAVES = True', 'WAVE_METHOD = "TEST_PROFILE"', 'STOKES_PGF = True', 'PASSIVE_STOKES_PGF = False', &
+    'RAMP_OBCS = True', 'OBC_RAMP_TIMESCALE = 0.5', &
+    'OBC_NUMBER_OF_SEGMENTS = 4', 'OBC_SEGMENT_001 = "J=6,I=8:0,FLATHER,ORLANSKI"', &
+    'OBC_SEGMENT_002 = "J=0,I=0:8,FLATHER,ORLANSKI"', 'OBC_SEGMENT_003 = "I=8,J=0:6,FLATHER,ORLANSKI"', &
+    'OBC_SEGMENT_004 = "I=0,J=6:0,FLATHER,ORLANSKI"', &
+    'OBC_SEGMENT_001_DATA = "U=value:0.0,V=value:0.0,SSH=value:0.0"', &
+    'OBC_SEGMENT_002_DATA = "U=value:0.0,V=value:0.0,SSH=value:0.0"', &
+    'OBC_SEGMENT_003_DATA = "U=value:0.0,V=value:0.0,SSH=value:0.0"', &
+    'OBC_SEGMENT_004_DATA = "U=value:0.0,V=value:0.0,SSH=value:0.0"']
+  spec%dt = 600.0 ; spec%dt_forcing = 1800.0 ; spec%n_rest = 2 ; spec%n_forced = 3
+  spec%taux = 0.0
+  spec%sea_lev_tol = 1.0e-4
+  ! The Stokes drift of the wave model forces a velocity even without a wind stress
+  spec%rest_tol = 1.0e-9
+  call run_model(spec, res)
+
+  call check_state(error, res, spec, "alternate split RK2 open boundaries")
+end subroutine test_rk2b_obc
+
 !> An ALE model with a prescribed Stokes drift profile and the time derivative of the Stokes drift.
 subroutine test_waves(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
@@ -1008,7 +1049,8 @@ subroutine check_state(error, res, spec, label)
   if (spec%taux /= 0.0) then
     ! Wind stress drives the surface flow along the wind, and the surface flow is at least the depth mean.
     if (spec%check_shear) &
-      call check(error, res%u_sfc_mean >= 0.99*res%u_bt_expected, more=label//": surface flow is at least the depth mean")
+      call check(error, res%u_sfc_mean >= 0.99*res%u_bt_expected, &
+                 more=label//": surface flow is at least the depth mean")
     call check_real(error, res%v_sfc_max, 0.0, more=label//": a zonal wind on a non-rotating ocean drives no v", &
                     thr=1.0e-9)
   endif
