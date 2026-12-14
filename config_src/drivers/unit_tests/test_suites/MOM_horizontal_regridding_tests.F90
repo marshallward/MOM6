@@ -43,6 +43,7 @@ subroutine collect_tests(tests)
   tests = [ &
     new_unittest("interpolation of a field that is linear in longitude and latitude", test_linear_field), &
     new_unittest("interpolated data with a scale factor and a flat result", test_scale_homogenize), &
+    new_unittest("data that reach the north pole are not extended to it", test_to_pole), &
     new_unittest("missing input data are filled where they are needed", test_missing_fill), &
     new_unittest("data that are on the model grid", test_ongrid), &
     new_unittest("time-interpolated fields are regridded like the records of files", test_external_field), &
@@ -57,11 +58,12 @@ end subroutine collect_tests
 !> The input data: a field that is linear in longitude and latitude, on a grid of 10 degrees whose points are
 !! 3 degrees to the east and north of the centers of the model cells, so that each model cell center is closest to
 !! the north-eastern corner of the cell of the input grid that it is in, with a different offset at each of the levels
-subroutine write_linear_file(filename, z, missing_point, with_time)
+subroutine write_linear_file(filename, z, missing_point, with_time, to_pole)
   character(len=*), intent(in) :: filename !< The name of the file to write
   real,             intent(in) :: z(:) !< The depths of the levels [m]
   logical,          intent(in) :: missing_point !< If true, the input point at 18 E and 28 N is missing at every level
   logical, optional, intent(in) :: with_time !< If true, the file has a time axis
+  logical, optional, intent(in) :: to_pole !< If true, the latitudes go from 2 S to the north pole
   ! Local variables
   real :: lon(nlon_in), lat(nlat_in) ! The longitudes and latitudes of the data [degrees_E] and [degrees_N]
   real, allocatable :: data(:,:,:,:) ! The data in the file [conc]
@@ -69,6 +71,7 @@ subroutine write_linear_file(filename, z, missing_point, with_time)
 
   lon = [(10.0*real(i-1) - 2.0, i=1,nlon_in)]
   lat = [(10.0*real(j-1) - 2.0, j=1,nlat_in)]
+  if (present(to_pole)) then ; if (to_pole) lat = [(-2.0 + (92.0/real(nlat_in-1))*real(j-1), j=1,nlat_in)] ; endif
   allocate(data(nlon_in, nlat_in, size(z), 1))
   do k=1,size(z) ; do j=1,nlat_in ; do i=1,nlon_in
     data(i,j,k,1) = linear_value(lon(i), lat(j), k)
@@ -86,6 +89,30 @@ function linear_value(lon, lat, k) result(v)
 
   v = 2.0 + 0.1*lon + 0.2*lat + real(k)
 end function linear_value
+
+!> Data with latitudes that reach the north pole are not extended to it, and the field that is linear in longitude
+!! and latitude is still reproduced at the model points
+subroutine test_to_pole(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type) :: fx ! The test fixture
+  real, allocatable :: tr_z(:,:,:), mask_z(:,:,:), z_in(:), z_edges_in(:) ! Outputs of the interpolation
+  real :: miss_out ! The missing value that is returned [conc]
+  integer :: i, j, k
+
+  call remove_files([character(len=60) :: "hregrid_pole.nc"])
+  call test_fixture_init(fx, "hregrid_pole")
+  call write_linear_file("hregrid_pole.nc", [0., 100., 200.], .false., to_pole=.true.)
+  call horiz_interp_and_extrap_tracer("hregrid_pole.nc", "tr", 1, fx%G, tr_z, mask_z, z_in, z_edges_in, miss_out, &
+                                      scale=1.0, m_to_Z=fx%US%m_to_Z, answer_date=20230101)
+  call check(error, size(tr_z, 3), 3, more="number of levels returned from data to the pole")
+  do k=1,3 ; do j=fx%G%jsc,fx%G%jec ; do i=fx%G%isc,fx%G%iec
+    call check_real(error, tr_z(i,j,k), linear_value(fx%G%geoLonT(i,j), fx%G%geoLatT(i,j), k), thr=1.0e-9, &
+                    more="interpolated value of a linear field from data to the pole")
+    call check_real(error, mask_z(i,j,k), 1.0, thr=0.0, more="valid data everywhere from data to the pole")
+  enddo ; enddo ; enddo
+  call test_fixture_end(fx)
+  call remove_files([character(len=60) :: "hregrid_pole.nc"])
+end subroutine test_to_pole
 
 !> Bilinear interpolation reproduces a field that is linear in longitude and latitude at the centers of the model cells,
 !! the depths of the levels and the interfaces between them are returned in the units of the model, and the mask of
