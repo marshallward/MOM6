@@ -23,6 +23,7 @@
 !! consistency.
 module MOM_tracer_hor_diff_tests
 
+use MOM_CVMix_KPP, only : KPP_CS
 use MOM_diabatic_driver, only : diabatic_CS
 use MOM_diag_mediator, only : enable_averaging, disable_averaging
 use MOM_EOS, only : EOS_type, EOS_init
@@ -37,7 +38,7 @@ use testdrive, only : error_type, new_unittest, unittest_type
 
 implicit none ; private
 
-public :: collect_tests, collect_diag_tests, collect_diag_ebt_tests
+public :: collect_tests, collect_diag_tests, collect_diag_ebt_tests, collect_diag_const_tests
 
 real, parameter :: pi = 4.0 * atan(1.0) !< The ratio of the circumference of a circle to its diameter [nondim]
 real, parameter :: dt_s = 3000.0   !< The time step of the tests [s]
@@ -50,7 +51,10 @@ integer, parameter :: n_scen = 10  !< The number of scenarios of diffusivity tha
 type :: hd_state
   type(tracer_registry_type), pointer :: Reg => NULL() !< The tracer registry
   type(tracer_hor_diff_CS), pointer :: CS => NULL()    !< The diffusion control structure
-  type(diabatic_CS), pointer :: diabatic => NULL()     !< No diabatic control structure
+  type(diabatic_CS), pointer :: diabatic => NULL()     !< No diabatic control structure, except for the
+                                                       !! boundary diffusion
+  type(KPP_CS), pointer :: KPP => NULL()               !< The KPP control structure that the boundary diffusion
+                                                       !! needs as a boundary layer scheme
   type(EOS_type) :: EOS                    !< The equation of state
   type(thermo_var_ptrs) :: tv              !< The thermodynamic state
   type(MEKE_type) :: MEKE                  !< The MEKE fields
@@ -89,14 +93,16 @@ subroutine collect_tests(tests)
     new_unittest("debugging output does not change results", test_debug), &
     new_unittest("epipycnal diffusion conserves content and makes no new extrema", test_epipycnal), &
     new_unittest("epipycnal diffusion options", test_epipycnal_options), &
-    new_unittest("neutral diffusion of flat neutral surfaces is diffusion along layers", test_neutral) ]
+    new_unittest("neutral diffusion of flat neutral surfaces is diffusion along layers", test_neutral), &
+    new_unittest("horizontal boundary diffusion conserves content and follows the vertical structure", test_hbd) ]
 end subroutine collect_tests
 
 !> Collect the test of the diagnostics with the structure function of the diffusivity at full depth
 subroutine collect_diag_tests(tests)
   type(unittest_type), allocatable, intent(out) :: tests(:) !< Named tests
 
-  tests = [ new_unittest("diagnostics do not change the diffusion, full depth structure", test_diagnostics_full) ]
+  tests = [ &
+    new_unittest("diagnostics do not change the diffusion, full depth structure", test_diagnostics_full) ]
 end subroutine collect_diag_tests
 
 !> Collect the test of the diagnostics with the equivalent barotropic structure of the diffusivity
@@ -105,6 +111,14 @@ subroutine collect_diag_ebt_tests(tests)
 
   tests = [ new_unittest("diagnostics do not change the diffusion, EBT structure", test_diagnostics_ebt) ]
 end subroutine collect_diag_ebt_tests
+
+!> Collect the test of the diagnostics of a constant diffusivity that is limited by the diffusive CFL number
+subroutine collect_diag_const_tests(tests)
+  type(unittest_type), allocatable, intent(out) :: tests(:) !< Named tests
+
+  tests = [ new_unittest("diagnostics of a limited constant diffusivity do not change the diffusion", &
+                         test_diagnostics_constant) ]
+end subroutine collect_diag_const_tests
 
 ! ----------------------------------------------------------------------------------------------------------------
 !  Helpers
@@ -121,12 +135,14 @@ function real_str(x) result(s)
 end function real_str
 
 !> Allocate the state, initialize the diffusion from the parameters of the fixture and register the tracers.
-subroutine begin_case(fx, st, lines, ntr, flux_diags)
+subroutine begin_case(fx, st, lines, ntr, flux_diags, hbd)
   type(test_fixture_type), target, intent(inout) :: fx  !< The model setup
   type(hd_state), target,  intent(inout) :: st  !< The state, which is allocated here
   character(len=*),        intent(in)    :: lines(:) !< Lines of MOM_input text
   integer,                 intent(in)    :: ntr !< The number of tracers, 1 or 2
   logical,       optional, intent(in)    :: flux_diags !< If true, the first tracer has diffusive flux arrays
+  logical,       optional, intent(in)    :: hbd !< If true, give the module a boundary layer scheme, as
+                                                !! the horizontal boundary diffusion needs
   ! Local variables
   real, pointer :: p_dfx(:,:,:), p_dfy(:,:,:), p_dfx2(:,:), p_dfy2(:,:) ! Pointers to the flux arrays [conc H L2 T-1]
   integer :: isd, ied, jsd, jed, IsdB, IedB, JsdB, JedB, nz
@@ -147,6 +163,10 @@ subroutine begin_case(fx, st, lines, ntr, flux_diags)
   st%VarMix%use_variable_mixing = .false. ; st%VarMix%Resoln_scaled_KhTr = .false.
   call EOS_init(fx%PF, st%EOS, fx%US)
   call tracer_registry_init(fx%PF, st%Reg)
+  if (present(hbd)) then ; if (hbd) then
+    allocate(st%diabatic) ; allocate(st%KPP)
+    st%diabatic%KPP_CSp => st%KPP
+  endif ; endif
   call tracer_hor_diff_init(fx%Time, fx%G, fx%GV, fx%US, fx%PF, fx%diag, st%EOS, st%diabatic, st%CS)
   if (present(flux_diags)) then ; if (flux_diags) then
     p_dfx => st%dfx ; p_dfy => st%dfy ; p_dfx2 => st%dfx2 ; p_dfy2 => st%dfy2
@@ -168,6 +188,8 @@ subroutine end_case(fx, st)
 
   call tracer_hor_diff_end(st%CS)
   call tracer_registry_end(st%Reg)
+  if (associated(st%KPP)) deallocate(st%KPP)
+  if (associated(st%diabatic)) deallocate(st%diabatic)
   call test_fixture_end(fx)
   deallocate(st%t1, st%t2, st%h, st%dfx, st%dfy, st%dfx2, st%dfy2)
   if (allocated(st%T)) deallocate(st%T, st%S)
@@ -753,17 +775,19 @@ subroutine test_neutral(error)
   real :: c0 ! The content before the diffusion [conc H L2 ~> conc m3 or conc kg]
   integer :: i, j, k, n
   character(len=40) :: opt(2) ! Parameters of the variants
-  character(len=40) :: label(5) ! Labels of the variants
+  character(len=40) :: label(6) ! Labels of the variants
+  real, allocatable, target :: psurf(:,:) ! The pressure at the sea surface [R L2 T-2 ~> Pa]
   real :: Kh_n, f_exp ! The diffusivity [m2 s-1] and the expected factor for the mode of a variant [nondim]
 
   label = [character(len=40) :: 'plain', 'with the full depth structure', 'with the EBT structure', &
-                                'iterated, surfaces recalculated', 'iterated, surfaces kept']
-  do n=1,5
+                                'iterated, surfaces recalculated', 'iterated, surfaces kept', &
+                                'iterated, surfaces recalculated with a surface pressure']
+  do n=1,6
     Kh_n = Kh ; if (n > 3) Kh_n = 0.4*(1.0e10/dt_s)
     opt(:) = 'KHTR_PASSIVITY_MIN = 0.5'
     if (n == 2) then ; opt(1) = 'KHTR_MIN = 1.0e3' ; opt(2) = 'FULL_DEPTH_KHTR_MIN = True' ; endif
     if (n >= 4) then
-      opt(1) = 'CHECK_DIFFUSIVE_CFL = True' ; opt(2) = 'RECALC_NEUTRAL_SURF = '//merge('True ', 'False', n == 4)
+      opt(1) = 'CHECK_DIFFUSIVE_CFL = True' ; opt(2) = 'RECALC_NEUTRAL_SURF = '//merge('True ', 'False', (n == 4) .or. (n == 6))
     endif
     call begin_case(fx, st, [character(len=60) :: 'KHTR = '//real_str(Kh_n), 'USE_NEUTRAL_DIFFUSION = True', &
                              'EQN_OF_STATE = "LINEAR"', 'RHO_T0_S0 = 1000.', 'DRHO_DT = -0.2', 'DRHO_DS = 0.8', &
@@ -774,6 +798,10 @@ subroutine test_neutral(error)
       st%T(i,j,k) = (20.0 - 3.0*real(k)) * fx%US%degC_to_C
     enddo ; enddo ; enddo
     st%tv%T => st%T ; st%tv%S => st%S ; st%tv%eqn_of_state => st%EOS ; st%tv%P_Ref = 0.0
+    if (n == 6) then
+      allocate(psurf(fx%G%isd:fx%G%ied,fx%G%jsd:fx%G%jed), source=0.0)
+      st%tv%p_surf => psurf
+    endif
     ! A structure function of 1 leaves the diffusivity as it is, so it is the diffusion along layers.
     if ((n > 1) .and. (n < 4)) call set_varmix(fx, st, 0.4, .false., struct=1.0)
     call set_thickness(fx, st, 0.0)
@@ -788,7 +816,8 @@ subroutine test_neutral(error)
     call check_real(error, mode_error(fx, st, st%t1, 2, f_exp), 0.0, thr=1.0e-10, &
                     more="a zonal mode decays as it does with diffusion along layers, "//label(n))
     deallocate(tu)
-    nullify(st%tv%T, st%tv%S, st%tv%eqn_of_state)
+    nullify(st%tv%T, st%tv%S, st%tv%eqn_of_state, st%tv%p_surf)
+    if (allocated(psurf)) deallocate(psurf)
     call end_case(fx, st)
   enddo
 end subroutine test_neutral
@@ -870,6 +899,101 @@ subroutine run_diagnostics(error, full_depth)
                   more="the meridional mode decays as it does without diagnostics")
   call end_case(fx, st)
 end subroutine run_diagnostics
+
+!> Run the horizontal boundary diffusion on the first tracer, with a boundary layer that is the full depth of the
+!! ocean, and return the tracer, its content and its variance measure before the diffusion and after it.
+subroutine run_hbd(fx, st, lines, struct, tr_out, cont, var)
+  type(test_fixture_type), target, intent(inout) :: fx !< The model setup
+  type(hd_state), target,  intent(inout) :: st   !< The state
+  character(len=*),        intent(in)    :: lines(:) !< Lines of MOM_input text
+  real,          optional, intent(in)    :: struct !< If present, the vertical structure of the diffusivity [nondim]
+  real, allocatable,       intent(out)   :: tr_out(:,:,:) !< The tracer after the diffusion [conc]
+  real,                    intent(out)   :: cont(2) !< The content of the tracer before and after the diffusion
+                                                    !! [conc H L2 ~> conc m3 or conc kg]
+  real,                    intent(out)   :: var(2)  !< The variance measure of the tracer before and after the
+                                                    !! diffusion [conc2 H L2 ~> conc2 m3 or conc2 kg]
+
+  call begin_case(fx, st, [character(len=60) :: 'USE_HORIZONTAL_BOUNDARY_DIFFUSION = True', lines], 1, hbd=.true.)
+  if (present(struct)) call set_varmix(fx, st, 0.4, .false., struct=struct)
+  allocate(st%visc%h_ML(fx%G%isd:fx%G%ied,fx%G%jsd:fx%G%jed), source=1000.0*fx%GV%m_to_H)
+  call set_tracer(fx, st, st%t1, 2)
+  cont(1) = content(fx, st, st%t1) ; var(1) = square_content(fx, st, st%t1)
+  call diffuse(fx, st)
+  cont(2) = content(fx, st, st%t1) ; var(2) = square_content(fx, st, st%t1)
+  allocate(tr_out, source=st%t1)
+  deallocate(st%visc%h_ML) ; nullify(st%visc%h_ML)
+  call end_case(fx, st)
+end subroutine run_hbd
+
+!> Horizontal boundary diffusion, with a boundary layer that is the whole water column, is a flux-form diffusion
+!! of the tracer between the columns, so it keeps the content of the tracer and it reduces the variance of the
+!! tracer.  The vertical structure of the diffusivity scales the coefficient of each layer: a structure of one leaves
+!! the diffusion as it is without a structure, and a smaller structure leaves more variance, with the full-depth
+!! minimum KHTR_MIN that is the diffusivity itself restoring the diffusion of a structure of zero.
+subroutine test_hbd(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type), target :: fx
+  type(hd_state), target :: st
+  real, allocatable :: t_plain(:,:,:), t_one(:,:,:), t_half(:,:,:), t_zero(:,:,:), t_full(:,:,:) ! [conc]
+  real :: cont(2), var(2) ! The content and the variance measure before and after the diffusion
+  real :: var_plain, var_half, var_zero ! The variance measures after the diffusion with each structure
+  character(len=60) :: kh_line ! The parameter line of the diffusivity
+
+  kh_line = 'KHTR = '//real_str(0.1*(1.0e10/dt_s))
+  call run_hbd(fx, st, [character(len=60) :: kh_line], tr_out=t_plain, cont=cont, var=var)
+  call check_real(error, cont(2), cont(1), rel=.true., thr=1.0e-10, &
+                  more="horizontal boundary diffusion conserves the content of the tracer")
+  var_plain = var(2)
+  call check(error, var(2) < var(1) - 1.0e-6*var(1), .true., &
+             more="horizontal boundary diffusion reduces the variance of the tracer")
+
+  ! A structure of one in every layer is no structure
+  call run_hbd(fx, st, [character(len=60) :: kh_line], struct=1.0, tr_out=t_one, cont=cont, var=var)
+  call check_real(error, maxval(abs(t_one - t_plain)), 0.0, thr=1.0e-12, &
+                  more="a vertical structure of one leaves the boundary diffusion as it is")
+  call run_hbd(fx, st, [character(len=60) :: kh_line], struct=0.5, tr_out=t_half, cont=cont, var=var)
+  var_half = var(2)
+  call run_hbd(fx, st, [character(len=60) :: kh_line], struct=0.0, tr_out=t_zero, cont=cont, var=var)
+  var_zero = var(2)
+  call check(error, (var_plain < var_half) .and. (var_half < var_zero) .and. (var_zero < var(1)), .true., &
+             more="a smaller vertical structure of the diffusivity leaves more variance")
+  call check_real(error, cont(2), cont(1), rel=.true., thr=1.0e-10, &
+                  more="the boundary diffusion with a structure of zero conserves the content")
+
+  ! The full-depth minimum diffusivity, which is the diffusivity itself, restores the full diffusion
+  call run_hbd(fx, st, [character(len=60) :: kh_line, 'KHTR_MIN = '//real_str(0.1*(1.0e10/dt_s)), &
+                        'FULL_DEPTH_KHTR_MIN = True'], struct=0.0, tr_out=t_full, cont=cont, var=var)
+  call check_real(error, maxval(abs(t_full - t_plain)), 0.0, thr=1.0e-10, &
+                  more="a full-depth minimum that is the diffusivity restores the boundary diffusion")
+
+  ! A strong diffusivity is applied in several iterations, with a CFL number of 3.2 in 4 iterations
+  call run_hbd(fx, st, [character(len=60) :: 'KHTR = '//real_str(0.4*(1.0e10/dt_s)), 'CHECK_DIFFUSIVE_CFL = True'], &
+               tr_out=t_full, cont=cont, var=var)
+  call check_real(error, cont(2), cont(1), rel=.true., thr=1.0e-10, &
+                  more="the iterated boundary diffusion conserves the content of the tracer")
+  call check(error, var(2) < var_plain, .true., more="four iterations of boundary diffusion reduce the variance more")
+end subroutine test_hbd
+
+!> The diagnostics of the diffusivities are posted for a constant diffusivity that is limited by the diffusive CFL
+!! number, with no variable mixing.  A limit of a CFL number of 0.5 limits the face coefficients to a diffusion number
+!! of 0.5 / 8 = 0.0625, whatever the diffusivity that was asked for, and the diffusion is that of that number.
+subroutine test_diagnostics_constant(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type), target :: fx
+  type(hd_state), target :: st
+
+  call begin_case(fx, st, [character(len=60) :: 'KHTR = '//real_str(0.4*(1.0e10/dt_s)), &
+                           'MAX_TR_DIFFUSION_CFL = 0.5'], 2)
+  call set_tracer(fx, st, st%t1, 2) ; call set_tracer(fx, st, st%t2, 3)
+  call enable_averaging(st%dt, fx%Time, fx%diag)
+  call diffuse(fx, st)
+  call disable_averaging(fx%diag)
+  call check_real(error, mode_error(fx, st, st%t1, 2, factor_x(st, 0.0625)), 0.0, thr=1.0e-12, &
+                  more="with diagnostics a limit of CFL 0.5 limits the zonal diffusion number to 0.0625")
+  call check_real(error, mode_error(fx, st, st%t2, 3, factor_y(st, 0.0625)), 0.0, thr=1.0e-12, &
+                  more="with diagnostics a limit of CFL 0.5 limits the meridional diffusion number to 0.0625")
+  call end_case(fx, st)
+end subroutine test_diagnostics_constant
 
 !> The diagnostics with the diffusivity structure that is enforced to a minimum at full depth
 subroutine test_diagnostics_full(error)
