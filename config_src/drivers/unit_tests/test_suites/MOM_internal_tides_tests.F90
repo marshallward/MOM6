@@ -105,6 +105,8 @@ subroutine collect_tests(tests)
     new_unittest("upwind propagation in subcycles", test_subcycles), &
     new_unittest("PPM propagation conserves energy and moves its center", test_ppm_blob), &
     new_unittest("propagation conserves energy against the walls", test_walls), &
+    new_unittest("energy that is slightly negative is removed on request", test_force_positive), &
+    new_unittest("debugging sums do not change the propagation", test_debug_sums), &
     new_unittest("waves above the critical latitude are turned and get no energy", test_evanescent), &
     new_unittest("energy input from the source", test_forcing), &
     new_unittest("restart power rescales the saved energy", test_restart_power), &
@@ -1385,6 +1387,64 @@ subroutine test_walls(error)
   enddo
   call end_tides(fx, st)
 end subroutine test_walls
+
+!> With INTERNAL_TIDES_FORCE_POS_EN the negative energy that roundoff can leave in a bin is set to zero in the
+!! step, and without it the energy is left alone (no propagation, refraction or loss changes it here).
+subroutine test_force_positive(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type), target :: fx ! The model setup
+  type(it_state) :: st ! The model state and control structures
+  integer :: k, ic, jc
+
+  do k=1,2
+    call setup_test(fx, st, "it_forcepos"//to_string(k), [ character(len=80) :: 'INTERNAL_TIDES_PROPAGATION = False', &
+        'INTERNAL_TIDES_REFRACTION = False', 'INTERNAL_TIDES_FORCE_POS_EN = '//merge('True ', 'False', k == 1) ])
+    ic = lidx(fx, 4) ; jc = ljdx(fx, 4)
+    call set_uniform_En(fx, st, 10.0)
+    call set_restart_En(fx, st, ic, jc, 3, 1, 1, -1.0e-3)
+    call do_step(fx, st, dt_prop_s)
+    if (k == 1) then
+      call check_near(error, restart_En(st, ic, jc, 3, 1, 1) * J_per_int(fx), 0.0, "the negative energy is removed", &
+                      0.0, 0.0)
+    else
+      call check_near(error, restart_En(st, ic, jc, 3, 1, 1) * J_per_int(fx), -1.0e-3, &
+                      "the negative energy is kept without the option", 1.0e-12)
+    endif
+    call check_near(error, restart_En(st, ic, jc, 4, 1, 1) * J_per_int(fx), 10.0, "the neighboring bin is unchanged", &
+                    1.0e-12)
+    call check_near(error, restart_En(st, ic+1, jc, 3, 1, 1) * J_per_int(fx), 10.0, &
+                    "the neighboring cell is unchanged", 1.0e-12)
+    call end_tides(fx, st)
+  enddo
+end subroutine test_force_positive
+
+!> The debugging option DEBUG only sums the energy and prints it, so the energy after a few steps of upwind
+!! propagation is the same with and without it.
+subroutine test_debug_sums(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type), target :: fx ! The model setup
+  type(it_state) :: st ! The model state and control structures
+  real, allocatable :: En0(:,:,:) ! The energy without the debugging option [H Z2 T-2 ~> m3 s-2 or J m-2]
+  integer :: k, n
+
+  do k=1,2
+    call setup_test(fx, st, "it_debug"//to_string(k), [ character(len=80) :: 'UNIFORM_TEST_CG = 3.0', &
+        'DEBUG = '//merge('True ', 'False', k == 2) ])
+    st%CS%En_restart_mode1(:,:,:,:) = 0.0
+    st%CS%En_restart_mode1(lidx(fx, 4),ljdx(fx, 4),7,1) = 100.0 / J_per_int(fx)
+    st%CS%En_restart_mode1(lidx(fx, 4),ljdx(fx, 4),1,1) = 50.0 / J_per_int(fx)
+    do n=1,3 ; call do_step(fx, st, dt_prop_s) ; enddo
+    if (k == 1) then
+      allocate(En0(size(st%CS%En_restart_mode1,1), size(st%CS%En_restart_mode1,2), size(st%CS%En_restart_mode1,3)))
+      En0(:,:,:) = st%CS%En_restart_mode1(:,:,:,1)
+      call check(error, maxval(abs(En0)) > 0.0, .true., more="the energy is not zero")
+    else
+      call check_near(error, maxval(abs(st%CS%En_restart_mode1(:,:,:,1) - En0(:,:,:))), 0.0, &
+                      "debugging does not change the energy", 0.0, 0.0)
+    endif
+    call end_tides(fx, st)
+  enddo
+end subroutine test_debug_sums
 
 !> Where f is larger than the tidal frequency the waves do not propagate, take no energy from the source, and are
 !! turned by the critical latitude: the bins from 15 to 165 degrees are mirrored about the east-west axis for f > 0
