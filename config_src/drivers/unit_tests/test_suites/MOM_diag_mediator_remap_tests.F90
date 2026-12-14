@@ -41,7 +41,7 @@ use testdrive, only : error_type, new_unittest, unittest_type
 
 implicit none ; private
 
-public :: collect_tests, set_remap_grid_params, set_remap_requests, set_remap_obc, build_model
+public :: collect_tests, set_remap_grid_params, set_remap_requests, set_remap_obc, build_model, set_remap_dsamp
 public :: G_r, GV_r, US_r, diag_r, h_r
 
 character(len=200), allocatable :: extra_params(:) !< Parameters for the grid from the driver
@@ -55,6 +55,11 @@ logical, save :: built = .false. !< True once the model has been built
 logical, save :: want_remap = .true. !< True if the driver requests the diagnostics on diagnostic coordinates
 logical, save :: want_dsamp = .false. !< True if the driver requests the downsampled diagnostics
 logical, save :: want_obc = .false. !< True if the model has open boundary faces for the diagnostics
+integer, save :: obc_dir = 0 !< If nonzero, every face has an open boundary with this direction (-1 for western or
+                             !! southern, 1 for eastern or northern), and the thicknesses vary from point to point
+integer, save :: ni_grid = 4 !< The number of points of the grid along each direction
+integer, save :: dsamp_fac = 2 !< The factor by which the diagnostics are downsampled
+logical, save :: want_sym = .true. !< True if the grid has symmetric memory
 real, parameter :: h_layers(5) = [100.0, 100.0, 200.0, 300.0, 300.0] !< Layer thicknesses of the state [m]
 
 contains
@@ -76,11 +81,24 @@ subroutine set_remap_requests(remap, dsamp)
 end subroutine set_remap_requests
 
 !> Set whether the diagnostics have open boundary faces, which a driver does before it runs the tests
-subroutine set_remap_obc(obc)
+subroutine set_remap_obc(obc, direction)
   logical, intent(in) :: obc !< True if the diagnostics are told about open boundary faces
+  integer, optional, intent(in) :: direction !< If present and nonzero, every face is an open boundary face in
+                                !! this direction and the thicknesses vary from point to point [nondim]
 
   want_obc = obc
+  if (present(direction)) obc_dir = direction
 end subroutine set_remap_obc
+
+!> Set the size and memory of the grid and the factor of the downsampling, which a driver does before it runs
+!! the tests
+subroutine set_remap_dsamp(ni, factor, symmetric)
+  integer, intent(in) :: ni !< The number of points along each direction, which the factor must divide
+  integer, intent(in) :: factor !< The factor by which the diagnostics are downsampled
+  logical, intent(in) :: symmetric !< True if the grid has symmetric memory
+
+  ni_grid = ni ; dsamp_fac = factor ; want_sym = symmetric
+end subroutine set_remap_dsamp
 
 !> Collect the tests of the diagnostic remapping
 subroutine collect_tests(testsuite)
@@ -103,17 +121,20 @@ subroutine build_model()
   type(thermo_var_ptrs) :: tv ! An empty thermodynamic state, for setting the layer coordinates
   character(len=200), allocatable :: lines(:) ! The parameter lines
   integer, allocatable :: obc_u(:,:), obc_v(:,:) ! Open boundary faces at u and v points [nondim]
-  integer :: unit, n, k ! A file unit and indices
+  integer :: unit, n, i, j, k ! A file unit and indices
+  character(len=12) :: ni_str, ds_str ! The grid size and downsampling factor as text
 
   if (built) return
   allocate(lines(0))
   if (allocated(extra_params)) lines = [ lines, extra_params ]
-  lines = [ lines, [ character(len=200) :: 'NIGLOBAL = 4', 'NJGLOBAL = 4', 'NK = 5', 'NIHALO = 2', 'NJHALO = 2', &
+  write(ni_str, '(i0)') ni_grid ; write(ds_str, '(i0)') dsamp_fac
+  lines = [ lines, [ character(len=200) :: 'NIGLOBAL = '//trim(ni_str), 'NJGLOBAL = '//trim(ni_str), 'NK = 5', &
+      'NIHALO = '//trim(ds_str), 'NJHALO = '//trim(ds_str), &
       'GRID_CONFIG = "cartesian"', 'AXIS_UNITS = "k"', 'SOUTHLAT = 0.0', 'LENLAT = 400.0', 'WESTLON = 0.0', &
       'LENLON = 400.0', 'TOPO_CONFIG = "flat"', 'MAXIMUM_DEPTH = 1000.0', 'ROTATION = "beta"', &
       'DOCUMENT_FILE = ""', 'NUM_DIAG_COORDS = 3', &
       'DIAG_COORDS = "z Z ZSTAR", "sigma SIGMA SIGMA", "zu ZU ZSTAR"', &
-      'NUM_DIAG_DOWNSAMP_LEV = 1', 'DIAG_DOWNSAMP_LEVS = 2', &
+      'NUM_DIAG_DOWNSAMP_LEV = 1', 'DIAG_DOWNSAMP_LEVS = '//trim(ds_str), &
       'DIAG_COORD_DEF_Z = "UNIFORM:3"', 'DIAG_COORD_DEF_SIGMA = "UNIFORM:4"', 'DIAG_COORD_DEF_ZU = "UNIFORM:2"' ] ]
   open(newunit=unit, file='remap_grid_input', status='replace', action='write')
   do n=1,size(lines) ; write(unit, '(a)') trim(lines(n)) ; enddo
@@ -122,7 +143,7 @@ subroutine build_model()
   call remove_file('remap_grid_input') ! The parameters were read when the file was opened
   call unit_scaling_init(PF, US_r)
 
-  call MOM_domains_init(G_r%domain, PF, symmetric=.true.)
+  call MOM_domains_init(G_r%domain, PF, symmetric=want_sym)
   call hor_index_init(G_r%Domain, HI, PF)
   call create_dyn_horgrid(dG, HI)
   call clone_MOM_domain(G_r%Domain, dG%Domain)
@@ -152,6 +173,7 @@ subroutine build_model()
     allocate(obc_v(G_r%isd:G_r%ied, G_r%JsdB:G_r%JedB), source=0)
     obc_u(G_r%isc+1,G_r%jsc) = -1 ; obc_u(G_r%isc+3,G_r%jsc+2) = 1
     obc_v(G_r%isc,G_r%jsc+1) = -1 ; obc_v(G_r%isc+2,G_r%jsc+3) = 1
+    if (obc_dir /= 0) then ; obc_u(:,:) = obc_dir ; obc_v(:,:) = obc_dir ; endif
     call diag_mediator_set_OBC_info(G_r, obc_u, obc_v, diag_r)
   endif
   call close_param_file(PF, quiet_close=.true.)
@@ -445,9 +467,17 @@ subroutine test_remap_output(error)
   integer :: i, j, k, is, ie, js, je, isB, ieB, nk, ncid, ierr, ni, nj ! Indices
   real :: m_to_H, H_to_m, depth(6) ! Unit conversions and the depths of the interfaces [m]
   type(time_type) :: t_post ! The time of the posts
+  real, allocatable :: expect_w(:,:,:) ! The values expected for the means weighted by the thicknesses [a]
+  real :: half, sum_w, sum_fw, w ! Half of dL - 1, and sums for the weighted means [nondim] and [a]
+  integer :: dL, no, i0, j0, ii, jj ! The downsampling factor, the points downsampled and indices
 
   call build_model()
   nk = GV_r%ke
+  if (obc_dir /= 0) then
+    do k=1,GV_r%ke ; do j=G_r%jsd,G_r%jed ; do i=G_r%isd,G_r%ied
+      h_r(i,j,k) = h_thick(i, j, k) * GV_r%m_to_H
+    enddo ; enddo ; enddo
+  endif
   is = G_r%isc ; ie = G_r%iec ; js = G_r%jsc ; je = G_r%jec ; isB = G_r%IscB ; ieB = G_r%IecB
   m_to_H = GV_r%m_to_H ; H_to_m = GV_r%H_to_m
   t_post = set_time(post_secs)
@@ -705,40 +735,119 @@ subroutine test_remap_output(error)
     call check_constant_unmasked(error, ncid, "dz_CvL", 7.5, G_r%mask2dCv(is:ie, G_r%JscB:G_r%JecB), 3)
   endif
   if (want_dsamp) then
-    ! The downsampled fields at h-points are the means or sums over blocks of 2 by 2 points, which have the
-    ! first points at i=3 and 5 and j=3 and 5 here.  Each of the points of a block has the same area and
-    ! thickness, so the mean weights each equally.  The field is 100 k + 10 j + i, so the mean over the block
-    ! with the first point (i0, j0) is 100 k + 10 (j0 + 1/2) + (i0 + 1/2), and the sum is four times that.
-    allocate(expect3(2, 2, nk))
-    do k=1,nk ; do j=1,2 ; do i=1,2
-      expect3(i,j,k) = dval(is + 2*i - 2, js + 2*j - 2, k) + 5.0 + 0.5
+    ! The downsampled fields at h-points are the means or sums over blocks of dL by dL points, which have the
+    ! first points at i = is + dL (ib - 1) and j = js + dL (jb - 1).  The field is 100 k + 10 j + i, so the sum of
+    ! a block is dL**2 times the mean of its points, which is 100 k + 10 (j0 + (dL-1)/2) + (i0 + (dL-1)/2).  The
+    ! mean over volumes weights the points by their thicknesses, which are the same everywhere unless the
+    ! open boundary faces are in every face, and the mean over areas weights them equally.
+    dL = dsamp_fac ; no = ni_grid / dL ; half = 0.5 * real(dL - 1)
+    allocate(expect3(no, no, nk), expect_w(no, no, nk))
+    do k=1,nk ; do j=1,no ; do i=1,no
+      i0 = is + dL*(i-1) ; j0 = js + dL*(j-1)
+      expect3(i,j,k) = dval(i0, j0, k) + 11.0*half
+      sum_w = 0.0 ; sum_fw = 0.0
+      do jj=0,dL-1 ; do ii=0,dL-1
+        w = 1.0 ; if (obc_dir /= 0) w = h_thick(i0+ii, j0+jj, k)
+        sum_w = sum_w + w ; sum_fw = sum_fw + w*dval(i0+ii, j0+jj, k)
+      enddo ; enddo
+      expect_w(i,j,k) = sum_fw / sum_w
     enddo ; enddo ; enddo
-    call check_var(error, ncid, "dd_TL_mmm", expect3)
-    call check_var(error, ncid, "dd_TL_sss", 4.0*expect3)
-    ! The area-weighted mean of the layers, with the vertical method that is not a mean, is the mean of the points
-    ! as the thicknesses of the layers are the same at every point.
+    call check_var(error, ncid, "dd_TL_mmm", expect_w)
+    call check_var(error, ncid, "dd_TL_sss", real(dL*dL)*expect3)
+    ! The area-weighted mean of the layers, with the vertical method that is not a mean, is the mean of the points.
     call check_var(error, ncid, "dd_TL_mmp", expect3)
     call check_var(error, ncid, "dd_TL_mms", expect3)
-    deallocate(expect3)
-    allocate(expect3(2, 2, 1))
-    do j=1,2 ; do i=1,2
-      expect3(i,j,1) = dval(is + 2*i - 2, js + 2*j - 2, 0) + 5.0 + 0.5
+    deallocate(expect3, expect_w)
+    allocate(expect3(no, no, 1))
+    do j=1,no ; do i=1,no
+      expect3(i,j,1) = dval(is + dL*(i-1), js + dL*(j-1), 0) + 11.0*half
     enddo ; enddo
     call check_var(error, ncid, "dd_T1_mmp", expect3)
-    call check_var(error, ncid, "dd_T1_ssp", 4.0*expect3)
+    call check_var(error, ncid, "dd_T1_ssp", real(dL*dL)*expect3)
     deallocate(expect3)
-    ! The sum of a pair of points that are the same weight is twice their mean, which is checked for the points on
+    ! The sum of dL points that are the same weight is dL times their mean, which is checked for the points on
     ! the faces of the cells, wherever the points are not masked.
-    call check_ratio(error, ncid, "dd_CuL_pss", "dd_CuL_pmm", 2.0)
-    call check_ratio(error, ncid, "dd_CvL_sps", "dd_CvL_mpm", 2.0)
-    call check_ratio(error, ncid, "dd_Cu1_psp", "dd_Cu1_pmp", 2.0)
-    call check_ratio(error, ncid, "dd_Cv1_spp", "dd_Cv1_mpp", 2.0)
-    ! The values of the unmasked points in the mean of the face points increase by 10 j from one block to the next
-    call check_step(error, ncid, "dd_Cu1_pmp", 2, 20.0)
-    call check_step(error, ncid, "dd_CuL_pmm", 2, 20.0)
+    if (obc_dir == 0) then
+      call check_ratio(error, ncid, "dd_CuL_pss", "dd_CuL_pmm", real(dL))
+      call check_ratio(error, ncid, "dd_CvL_sps", "dd_CvL_mpm", real(dL))
+      call check_ratio(error, ncid, "dd_Cu1_psp", "dd_Cu1_pmp", real(dL))
+      call check_ratio(error, ncid, "dd_Cv1_spp", "dd_Cv1_mpp", real(dL))
+      ! The values of the unmasked points in the mean of the face points increase by 10 j from one block to the next
+      call check_step(error, ncid, "dd_Cu1_pmp", no, 10.0*real(dL))
+      call check_step(error, ncid, "dd_CuL_pmm", no, 10.0*real(dL))
+    elseif (.not.want_sym) then
+      ! This is not checked with symmetric memory because the thicknesses and the open boundary directions that are
+      ! used for the face means there are those of cells and faces that are one point away from the faces that are
+      ! downsampled.  The arrays of the faces have a point at the western or southern boundary that the arrays of
+      ! the cells do not, but downsample_field_3d and downsample_field_2d in MOM_diag_mediator.F90 index both with
+      ! the same i-index or j-index (diag_cs%h and diag_cs%OBC_u, diag_cs%OBC_v at lines 4713-4718 and 4747-4754).
+      call check_face_means(error, ncid, dL, no, nk, is, js, G_r%IscB, G_r%JscB, obc_dir)
+    endif
   endif
   ierr = nf90_close(ncid)
 end subroutine test_remap_output
+
+!> Check the means over the faces of a block of points of the downsampled fields at u and v points, when every
+!! face is an open boundary face in the same direction.  The thickness at the faces is that of the cell on the
+!! open side of each face, and the field is 100 k + 10 j + i and the thicknesses are given by h_thick.
+subroutine check_face_means(error, ncid, dL, no, nk, is, js, isB, jsB, dir)
+  type(error_type), allocatable, intent(inout) :: error !< All failures, if any
+  integer,          intent(in) :: ncid !< The netCDF file
+  integer,          intent(in) :: dL   !< The downsampling factor
+  integer,          intent(in) :: no   !< The number of blocks along each direction
+  integer,          intent(in) :: nk   !< The number of layers
+  integer,          intent(in) :: is   !< The first i-index of the computational domain
+  integer,          intent(in) :: js   !< The first j-index of the computational domain
+  integer,          intent(in) :: isB  !< The first i-index of the u points of the computational domain
+  integer,          intent(in) :: jsB  !< The first j-index of the v points of the computational domain
+  integer,          intent(in) :: dir  !< The direction of the open boundaries, -1 or 1 [nondim]
+  real, allocatable :: v(:) ! The values in the file [a]
+  real :: sw, sfw, w, want, val ! Sums of the weights [m] and weighted values [m2], a weight [m] and values [m]
+  integer :: n, nx, ny, ib, jb, k, d, ig, jg, ii, jj, n_bad, n_checked ! Counts and indices
+  character(len=10) :: nm(2) ! The names of the diagnostics
+
+  nm = [character(len=10) :: "dd_CuL_pmm", "dd_CvL_mpm"]
+  do d=1,2
+    call read_var(ncid, trim(nm(d)), v, n)
+    call check(error, n > 0, more="the means of "//trim(nm(d))//" at the open boundary faces are in the file")
+    if (n <= 0) cycle
+    ! The points of the downsampled faces are every dL faces, starting with the first face of the domain.
+    if (d == 1) then ; nx = n / (no * nk) ; ny = no ; else ; nx = no ; ny = n / (no * nk) ; endif
+    n_bad = 0 ; n_checked = 0
+    do k=1,nk ; do jb=1,ny ; do ib=1,nx
+      val = v(ib + nx*(jb-1) + nx*ny*(k-1))
+      if (val > 0.5*1.0e20) cycle
+      sw = 0.0 ; sfw = 0.0
+      if (d == 1) then
+        ig = isB + dL*(ib-1) ; jg = js + dL*(jb-1)
+        do jj=0,dL-1
+          if (dir < 0) then ; w = h_thick(ig+1, jg+jj, k) ; else ; w = h_thick(ig, jg+jj, k) ; endif
+          sw = sw + w ; sfw = sfw + w*dval(ig, jg+jj, k)
+        enddo
+      else
+        ig = is + dL*(ib-1) ; jg = jsB + dL*(jb-1)
+        do ii=0,dL-1
+          if (dir < 0) then ; w = h_thick(ig+ii, jg+1, k) ; else ; w = h_thick(ig+ii, jg, k) ; endif
+          sw = sw + w ; sfw = sfw + w*dval(ig+ii, jg, k)
+        enddo
+      endif
+      want = sfw / sw
+      n_checked = n_checked + 1
+      if (abs(val - want) > 1.0e-6*abs(want)) n_bad = n_bad + 1
+    enddo ; enddo ; enddo
+    call check(error, n_bad, 0, more="the mean over faces of "//trim(nm(d))//" at open boundaries uses the open side")
+    call check(error, n_checked > 0, more="there are unmasked faces of "//trim(nm(d)))
+  enddo
+end subroutine check_face_means
+
+!> The thickness of a layer at a point if the thicknesses vary from point to point, which is linear in each index [m]
+real function h_thick(i, j, k)
+  integer, intent(in) :: i !< The i-index of the point
+  integer, intent(in) :: j !< The j-index of the point
+  integer, intent(in) :: k !< The layer
+
+  h_thick = h_layers(k) * (1.0 + 0.2*real(i) + 0.5*real(j))
+end function h_thick
 
 !> The value of a field that is posted to be downsampled, which is linear in each index [m]
 real function dval(i, j, k)
