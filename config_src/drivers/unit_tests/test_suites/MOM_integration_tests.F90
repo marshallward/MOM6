@@ -40,6 +40,8 @@ use MOM_diag_mediator, only : diag_ctrl, diag_mediator_end
 use MOM_EOS, only : calculate_density
 use MOM_verticalGrid, only : verticalGrid_type
 use testdrive, only : error_type, new_unittest, unittest_type
+use netcdf, only : nf90_open, nf90_close, nf90_inq_varid, nf90_get_var, nf90_inquire_variable, NF90_NOWRITE, NF90_NOERR
+use netcdf, only : nf90_inquire_dimension
 use MOM_testdrive_utils, only : check, check_real, fail, set_failure_hook, to_string
 
 implicit none ; private
@@ -52,12 +54,13 @@ public :: collect_ale_rescaled_tests, collect_nonbous_tests, collect_obc_tests, 
 public :: collect_restart_tests, integration_end
 public :: collect_rk2b_obc_tests, collect_rk2b_opts_tests, collect_waves_pgf_tests, collect_nonbous_obc_tests
 public :: collect_unsplit_obc_tests
-public :: collect_ale_opts_tests, collect_nonbous_opts_tests, collect_rotated_obc_tests
+public :: collect_ale_opts_tests, collect_nonbous_opts_tests, collect_rotated_obc_tests, collect_resolved_tests
 
 !> The description of a run of the model
 type :: run_spec
   character(len=40) :: name = "" !< A name for the run, used for the parameter files
   character(len=120), allocatable :: params(:) !< Lines of MOM_input text for the run
+  character(len=40), allocatable :: diags(:) !< The diagnostics to request, as module:field, or unallocated
   real :: dt = 3600.0           !< The nominal dynamics time step, DT [s]
   real :: dt_forcing = 3600.0   !< The coupling interval, over which the forcing is constant [s]
   real :: dt_therm = -1.0       !< The thermodynamic time step, DT_THERM, or a negative number if it is DT [s]
@@ -250,6 +253,14 @@ subroutine collect_ale_opts_tests(tests)
 
   tests = [ new_unittest("ALE model with an atmospheric pressure and many optional settings", test_ale_opts) ]
 end subroutine collect_ale_opts_tests
+
+!> Collect the test of the diagnostics of the resolved and parameterized tracer advection
+subroutine collect_resolved_tests(tests)
+  type(unittest_type), allocatable, intent(out) :: tests(:) !< Named tests
+
+  tests = [ new_unittest("ALE model with resolved and parameterized advection diagnostics and an interface filter", &
+                         test_resolved) ]
+end subroutine collect_resolved_tests
 
 !> Collect the test of a non-Boussinesq model with thermodynamics that span the coupling interval
 subroutine collect_nonbous_opts_tests(tests)
@@ -665,6 +676,56 @@ subroutine test_ale_opts(error)
 
   call check_state(error, res, spec, "ALE options")
 end subroutine test_ale_opts
+
+!> The ALE model of test_ale with the diagnostics of the advection of temperature, salinity and the ideal age by the
+!! resolved and the parameterized transports, which are accumulated over the dynamics steps, and with the filter of
+!! the interfaces.
+subroutine test_resolved(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(run_spec) :: spec ! The run to make
+  type(run_result) :: res ! The results of the run
+
+  spec = ale_spec("resolved", .false.)
+  spec%params = [character(len=120) :: spec%params, 'APPLY_INTERFACE_FILTER = True', &
+    'INTERFACE_FILTER_TIME = 86400.0']
+  spec%diags = [character(len=40) :: 'ocean_model:T_adx_resolved', 'ocean_model:T_ady_resolved', &
+                'ocean_model:S_adx_resolved', 'ocean_model:S_ady_resolved', 'ocean_model:T_adx_param', &
+                'ocean_model:T_ady_param', 'ocean_model:S_adx_param', 'ocean_model:S_ady_param']
+  call run_model(spec, res)
+
+  call check_state(error, res, spec, "resolved advection diagnostics")
+  ! The wind is zonal, so that the heat and salt transports by the resolved flow are nonzero, and the transports of
+  ! the diffusion of the thicknesses (KHTH = 1 m2 s-1) and the filter are smaller than those by the resolved flow.
+  call check(error, abs(file_max_abs("integration_diags.nc", "T_adx_resolved")) > 1.0e6, &
+             more="resolved zonal advection of heat is written and nonzero")
+  call check(error, abs(file_max_abs("integration_diags.nc", "S_adx_resolved")) > 1.0e3, &
+             more="resolved zonal advection of salt is written and nonzero")
+  call check(error, file_max_abs("integration_diags.nc", "T_adx_param") <= &
+                    file_max_abs("integration_diags.nc", "T_adx_resolved"), &
+             more="parameterized zonal advection of heat does not exceed the resolved advection")
+  call check(error, file_max_abs("integration_diags.nc", "S_ady_param") >= 0.0, &
+             more="parameterized meridional advection of salt is written")
+end subroutine test_resolved
+
+!> The largest absolute value of a variable of a netCDF file, or -1 if the file or variable cannot be read
+real function file_max_abs(filename, varname)
+  character(len=*), intent(in) :: filename !< The name of the file
+  character(len=*), intent(in) :: varname  !< The name of the variable
+  real(kind=4), allocatable :: a(:,:,:,:) ! The values of the variable [various]
+  integer :: ncid, id, ndims, dimids(4), dimlen(4), n
+
+  file_max_abs = -1.0
+  if (nf90_open(filename, NF90_NOWRITE, ncid) /= NF90_NOERR) return
+  if (nf90_inq_varid(ncid, varname, id) == NF90_NOERR) then
+    if ((nf90_inquire_variable(ncid, id, ndims=ndims, dimids=dimids) == NF90_NOERR) .and. (ndims == 4)) then
+      do n=1,4 ; if (nf90_inquire_dimension(ncid, dimids(n), len=dimlen(n)) /= NF90_NOERR) dimlen(n) = 0 ; enddo
+      allocate(a(dimlen(1), dimlen(2), dimlen(3), dimlen(4)))
+      if (nf90_get_var(ncid, id, a) == NF90_NOERR) file_max_abs = real(maxval(abs(a)))
+      deallocate(a)
+    endif
+  endif
+  if (nf90_close(ncid) /= NF90_NOERR) file_max_abs = -1.0
+end function file_max_abs
 
 !> A non-Boussinesq model whose thermodynamic step is two coupling intervals long, and whose tracer advection
 !! step is as long, with an atmospheric pressure.
@@ -1475,7 +1536,7 @@ end subroutine set_forcing_values
 !! earlier run so that the program can be run again in the same directory.
 subroutine write_input_files(spec)
   type(run_spec), intent(in) :: spec !< The description of the run
-  integer :: unit, n ! A file unit and a line index
+  integer :: unit, n, m ! A file unit, a line index and the position of a colon
 
   ! Remove only the directories and files that this suite and the model write for it.  The names are listed
   ! because the program may be run in a directory that holds other files.
@@ -1513,6 +1574,14 @@ subroutine write_input_files(spec)
   open(newunit=unit, file='diag_table', status='replace', action='write')
   write(unit, '(a)') 'MOM6 integration test'
   write(unit, '(a)') '1 1 1 0 0 0'
+  if (allocated(spec%diags)) then
+    write(unit, '(a)') '"integration_diags", 1, "hours", 1, "hours", "time"'
+    do n = 1, size(spec%diags)
+      m = index(spec%diags(n), ':')
+      write(unit, '(a)') '"'//spec%diags(n)(1:m-1)//'", "'//trim(spec%diags(n)(m+1:))//'", "'// &
+                         trim(spec%diags(n)(m+1:))//'", "integration_diags", "all", .false., "none", 2'
+    enddo
+  endif
   close(unit)
 
   open(newunit=unit, file='MOM_input', status='replace', action='write')
