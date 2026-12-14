@@ -83,7 +83,8 @@ subroutine collect_tests(tests)
     new_unittest("bulk mixed layer entrains a thin interior layer", test_bulk_thin_layer), &
     new_unittest("bulk mixed layer with a large diffusivity", test_bulk_large_kd), &
     new_unittest("bulk mixed layer density correction", test_bulk_correction), &
-    new_unittest("bulk mixed layer sweep of states keeps the entrainment valid", test_bulk_sweep) ]
+    new_unittest("bulk mixed layer sweep of states keeps the entrainment valid", test_bulk_sweep), &
+    new_unittest("bulk mixed layer fine sweep of states keeps the entrainment valid", test_bulk_fine_sweep) ]
 end subroutine collect_tests
 
 ! ----------------------------------------------------------------------------------------------------------------
@@ -996,5 +997,40 @@ subroutine test_bulk_sweep(error)
   enddo
   call test_fixture_end(fx)
 end subroutine test_bulk_sweep
+
+!> A finer sweep of the density of the buffer layers, the thickness of the top interior layer and the diffusivity,
+!! which includes states in which the entrainment that is allowed by the density of the interior layers has a maximum
+!! inside its range, so that the iteration that brackets and then refines that maximum is used.
+subroutine test_bulk_fine_sweep(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type), target :: fx ! The model setup
+  type(entrain_diffusive_CS) :: CS ! The control structure
+  type(ed_state), target :: st ! The state
+  real :: rho_b ! The density of the lower buffer layer [kg m-3]
+  real :: Kd_mks, h_int ! The diffusivity [m2 s-1] and the thickness of the top interior layer [m]
+  integer :: nkml_s, nkmb_s ! The saved numbers of layers
+  integer :: ir, ik, ih ! Loop indices
+  character(len=80) :: label ! A description of the case
+
+  call test_fixture_init(fx, "ed_bulk_fine", base_lines)
+  call set_bulk(fx, 1, 2, nkml_s, nkmb_s)
+  call init_ed(fx, CS)
+  call set_up_bulk_state(fx, st, Kd_mks_ref, 2)
+  do ir=0,30 ; do ik=-6,2 ; do ih=0,6
+    rho_b = 1034.0 + 0.12*real(ir)
+    Kd_mks = 10.0**real(ik) ; h_int = 0.02 * 3.0**real(ih)
+    call set_layer_density(fx, st, 1, rho_b - 0.2)
+    call set_layer_density(fx, st, 2, rho_b)
+    st%h(:,:,:) = layer_m * fx%GV%m_to_H
+    st%h(:,:,3) = h_int * fx%GV%m_to_H
+    st%Kd_lay(:,:,:) = Kd_mks * fx%GV%m2_s_to_HZ_T ; st%Kd_int(:,:,:) = Kd_mks * fx%GV%m2_s_to_HZ_T
+    call run_ed(fx, st, CS, use_tv=.true.)
+    write(label, '("bulk fine sweep rho=",i2," Kd=",i2," h=",i1)') ir, ik, ih
+    call check_entrainment_basics(error, fx, st, trim(label))
+  enddo ; enddo ; enddo
+  call clean_up_state(st)
+  call restore_bulk(fx, nkml_s, nkmb_s)
+  call test_fixture_end(fx)
+end subroutine test_bulk_fine_sweep
 
 end module MOM_entrain_diffusive_tests
