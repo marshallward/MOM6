@@ -20,8 +20,9 @@ use MOM_grid, only : ocean_grid_type
 use MOM_ice_shelf, only : ice_shelf_CS, initialize_ice_shelf, shelf_calc_flux, ice_shelf_query, ice_shelf_end
 use MOM_ice_shelf, only : add_shelf_forces, adjust_ice_sheet_frazil, ice_sheet_calving_to_ocean_sfc
 use MOM_ice_shelf, only : initialize_ice_shelf_fluxes, initialize_ice_shelf_forces, add_shelf_pressure
+use MOM_ice_shelf, only : solo_step_ice_shelf, change_thickness_using_precip, initialize_ice_SMB, update_ice_smb
 use MOM_ice_shelf, only : change_thickness_using_melt, integrate_over_ice_sheet_area, ice_shelf_save_restart
-use MOM_ice_shelf_test_utils, only : write_T_file
+use MOM_ice_shelf_test_utils, only : write_T_file, write_TB_file
 use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end
 use MOM_testdrive_utils, only : check, check_real, check_real_array, fail, remove_file, remove_files
 use MOM_time_manager, only : time_type, set_time
@@ -71,7 +72,9 @@ subroutine collect_tests(tests)
     new_unittest("fluxes added to the ocean", test_add_flux), &
     new_unittest("shelf thinning by melt", test_thinning), &
     new_unittest("frazil refreezing onto the shelf", test_frazil), &
-    new_unittest("constant sea level balancing flux", test_constant_sea_level) ]
+    new_unittest("constant sea level balancing flux", test_constant_sea_level), &
+    new_unittest("surface mass flux and balance", test_precip_smb), &
+    new_unittest("step of the shelf on its own", test_solo_step) ]
 end subroutine collect_tests
 
 !> Collect the test of the diagnostics, which has to run in a program of its own with the diagnostics requested
@@ -83,12 +86,13 @@ end subroutine collect_diag_tests
 
 !> Set up a shelf with the thicknesses and areas of the module description, which are read from a file, plus extra
 !! parameters, and allocate the forcing and the ocean surface state.
-subroutine setup_shelf(fx, name, extra, S, with_mask)
+subroutine setup_shelf(fx, name, extra, S, with_mask, dyn_files)
   type(test_fixture_type), target, intent(inout) :: fx !< The model setup
   character(len=*),        intent(in)    :: name  !< A name for the test
   character(len=*),        intent(in)    :: extra(:) !< Extra lines of MOM_input text
   type(shelf_setup),       intent(inout) :: S !< The shelf, its forcing and ocean state
   logical,       optional, intent(in)    :: with_mask !< If true, the file has the shelf mask h_mask
+  logical,       optional, intent(in)    :: dyn_files !< If true, write the files that the shelf dynamics reads
   ! Local variables
   character(len=60), allocatable :: lines(:) ! All of the lines of MOM_input text
   real, allocatable :: data(:,:,:) ! The fields of the thickness file [various]
@@ -116,12 +120,36 @@ subroutine setup_shelf(fx, name, extra, S, with_mask)
   endif ; else
     call write_T_file(fx, name//"_thick.nc", ["h_shelf      ", "area_shelf_h"], data(:,:,1:2))
   endif
+  if (present(dyn_files)) then ; if (dyn_files) then
+    call write_dyn_files(fx, name)
+  endif ; endif
   Time0 = set_time(0)
   ! As in the drivers, the shelf is initialized and then the forcing is set up from it.
   call initialize_ice_shelf(fx%PF, fx%G, Time0, S%CS, fx%diag, Time0, "./", sfc_state_in=S%sfc)
   call initialize_ice_shelf_fluxes(S%CS, fx%G, fx%US, S%fluxes)
   call initialize_ice_shelf_forces(S%CS, fx%G, fx%US, S%forces)
 end subroutine setup_shelf
+
+!> Write the files of the flow of the shelf, of the bed depth and of the boundary conditions of the ice, with the
+!! velocity of the nodes at zero, the ice floating, the bed at 1000 m and the west edge of the shelf held.
+subroutine write_dyn_files(fx, name)
+  type(test_fixture_type), intent(in) :: fx !< The model setup
+  character(len=*),        intent(in) :: name !< A name for the test
+  real, allocatable :: tdat(:,:,:), bdat(:,:,:) ! The fields at tracer and corner points [various]
+  integer :: i, j
+
+  allocate(tdat(fx%G%isd:fx%G%ied,fx%G%jsd:fx%G%jed,2), source=0.0)
+  allocate(bdat(fx%G%IsdB:fx%G%IedB,fx%G%JsdB:fx%G%JedB,6), source=0.0)
+  tdat(:,:,1) = 1000.0
+  do j=fx%G%JsdB,fx%G%JedB ; do i=fx%G%IsdB,fx%G%IedB
+    if (i == fx%G%isc-1) bdat(i,j,1) = 3.0
+    bdat(i,j,3) = 1.0 ; bdat(i,j,4) = 1.0
+  enddo ; enddo
+  call write_TB_file(fx, name//"_vel.nc", ["float_frac"], tdat(:,:,2:2), ["u_shelf", "v_shelf"], bdat(:,:,5:6))
+  call write_T_file(fx, name//"_bed.nc", ["depth"], tdat(:,:,1:1))
+  call write_TB_file(fx, name//"_bc.nc", [character(len=1) ::], tdat(:,:,1:0), &
+                     ["ufacemask", "vfacemask", "umask    ", "vmask    ", "ubdry_val", "vbdry_val"], bdat)
+end subroutine write_dyn_files
 
 !> End the ice shelf and delete the file of thicknesses that was written for it.
 subroutine end_shelf(S)
@@ -981,5 +1009,156 @@ subroutine test_diagnostics(error)
   call end_shelf(S)
   call test_fixture_end(fx)
 end subroutine test_diagnostics
+
+!> The surface mass flux changes the thickness of the cells that have ice (full or partly covered ones) by
+!! the flux times the time step over the density of the ice, and the mass follows the thickness.  A flux of
+!! +1e-3 kg m-2 s-1 over 1e5 s adds 100 kg m-2, 100/900 m; a flux that removes more than the thickness
+!! (-2 kg m-2 s-1 over 1e5 s removes 2.2e5 kg m-2, more than the 200 m of 900 kg m-3 that the cell has) leaves the
+!! cell with no ice, thickness, area, or mask, while the flux over cells with no ice is ignored.  The surface mass
+!! balance is set from a constant, or read from a file, and is not changed by the update for a field that does
+!! not vary with time.
+subroutine test_precip_smb(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type), target :: fx ! The model setup
+  type(shelf_setup) :: S ! The shelf, its forcing and ocean state
+  type(forcing) :: fl ! The forcing with the surface mass flux
+  type(time_type) :: Time0 ! The model time [s]
+  real, allocatable :: smb(:,:), data(:,:,:) ! The surface mass balance [R Z T-1 ~> kg m-2 s-1] and the file
+  real :: h0(3) ! The thicknesses before [m]
+  integer :: i, j, n, pass
+
+  call setup_shelf(fx, "ishelf_precip", [character(len=60) :: 'SHELF_THREE_EQN = False', &
+                   'SHELF_2EQ_GAMMA_T = 1.0E-4'], S)
+  j = S%CS%Grid%jsc + 1
+  i = S%CS%Grid%isc
+  allocate(fl%shelf_sfc_mass_flux(S%CS%Grid%isd:S%CS%Grid%ied,S%CS%Grid%jsd:S%CS%Grid%jed), source=0.0)
+  fl%shelf_sfc_mass_flux(i,:) = 1.0e-3 * fx%US%kg_m2s_to_RZ_T
+  fl%shelf_sfc_mass_flux(i+1,:) = -2.0 * fx%US%kg_m2s_to_RZ_T
+  fl%shelf_sfc_mass_flux(i+2,:) = -1.0e-3 * fx%US%kg_m2s_to_RZ_T
+  fl%shelf_sfc_mass_flux(i+3,:) = 5.0 * fx%US%kg_m2s_to_RZ_T
+  Time0 = set_time(0)
+  do n=1,3 ; h0(n) = S%CS%ISS%h_shelf(i+n-1,j)*fx%US%Z_to_m ; enddo
+  call change_thickness_using_precip(S%CS, S%CS%ISS, S%CS%Grid, fx%US, fl, 1.0e5*fx%US%s_to_T, Time0)
+  call check_real(error, S%CS%ISS%h_shelf(i,j)*fx%US%Z_to_m, h0(1) + 1.0e-3*1.0e5/rho_ice, thr=1e-12, rel=.true., &
+                  more="surface mass flux: accumulation adds flux times time over density to the thickness")
+  call check_real(error, S%CS%ISS%mass_shelf(i,j)*fx%US%RZ_to_kg_m2, rho_ice*S%CS%ISS%h_shelf(i,j)*fx%US%Z_to_m, &
+                  thr=1e-12, rel=.true., more="surface mass flux: the mass is the thickness times the density")
+  call check_real(error, S%CS%ISS%hmask(i,j), 1.0, more="surface mass flux: the mask is kept where ice remains")
+  call check_real(error, S%CS%ISS%h_shelf(i+1,j), 0.0, &
+                  more="surface mass flux: ablation of all the ice leaves no thickness")
+  call check_real(error, S%CS%ISS%hmask(i+1,j), 0.0, more="surface mass flux: ablation of all the ice leaves no mask")
+  call check_real(error, S%CS%ISS%area_shelf_h(i+1,j), 0.0, &
+                  more="surface mass flux: ablation of all the ice leaves no area")
+  call check_real(error, S%CS%ISS%mass_shelf(i+1,j), 0.0, &
+                  more="surface mass flux: ablation of all the ice leaves no mass")
+  call check_real(error, S%CS%ISS%h_shelf(i+2,j)*fx%US%Z_to_m, h0(3) - 1.0e-3*1.0e5/rho_ice, thr=1e-12, rel=.true., &
+                  more="surface mass flux: ablation thins a partly covered cell")
+  call check_real(error, S%CS%ISS%hmask(i+2,j), 2.0, &
+                  more="surface mass flux: the mask of a partly covered cell is kept")
+  call check_real(error, S%CS%ISS%h_shelf(i+3,j), 0.0, more="surface mass flux: no ice appears where there is none")
+  deallocate(fl%shelf_sfc_mass_flux)
+  call end_shelf(S)
+  call test_fixture_end(fx)
+
+  ! The constant and the file for the surface mass balance
+  do pass=1,2
+    if (pass == 1) then
+      call setup_shelf(fx, "ishelf_smb", [character(len=60) :: 'SHELF_THREE_EQN = False', &
+                       'SHELF_2EQ_GAMMA_T = 1.0E-4', 'ICE_SMB_CONFIG = "CONSTANT"', 'SMB = 2.5e-6'], S)
+    else
+      call setup_shelf(fx, "ishelf_smb", [character(len=60) :: 'SHELF_THREE_EQN = False', &
+                       'SHELF_2EQ_GAMMA_T = 1.0E-4', 'ICE_SMB_CONFIG = "FILE"', &
+                       'ICE_SMB_FILE = "ishelf_smb_in.nc"', 'ICE_SMB_VARNAME = "SMB"'], S)
+      allocate(data(fx%G%isd:fx%G%ied,fx%G%jsd:fx%G%jed,1), source=0.0)
+      do j=fx%G%jsd,fx%G%jed ; do i=fx%G%isd,fx%G%ied ; data(i,j,1) = 1.0e-6*real(i - fx%G%isc + 1) ; enddo ; enddo
+      call write_T_file(fx, "ishelf_smb_in.nc", ["SMB"], data)
+      deallocate(data)
+    endif
+    allocate(smb(fx%G%isd:fx%G%ied,fx%G%jsd:fx%G%jed), source=-1.0)
+    call initialize_ice_SMB(S%CS, smb, fx%G, fx%US, fx%PF)
+    do i=fx%G%isc,fx%G%iec
+      call check_real(error, smb(i,fx%G%jsc+1)*fx%US%RZ_T_to_kg_m2s, &
+                      merge(2.5e-6, 1.0e-6*real(i - fx%G%isc + 1), pass == 1), &
+                      thr=1e-9, rel=.true., more="surface mass balance: the constant or the field of the file")
+    enddo
+    call update_ice_SMB(S%CS, fx%G, smb, Time0)
+    call check_real(error, smb(fx%G%isc+1,fx%G%jsc+1)*fx%US%RZ_T_to_kg_m2s, merge(2.5e-6, 2.0e-6, pass == 1), &
+                    thr=1e-9, rel=.true., more="surface mass balance: a field with no time axis is not updated")
+    deallocate(smb)
+    call end_shelf(S)
+    if (pass == 2) call remove_file("ishelf_smb_in.nc")
+    call test_fixture_end(fx)
+  enddo
+end subroutine test_precip_smb
+
+!> A step of the shelf on its own, with the movement of the ice turned off, changes the thickness of the cells only by
+!! the surface mass flux: +1e-3 kg m-2 s-1 over the 3600 s is 0.004 m of ice of 900 kg m-3, -2 kg m-2 s-1 takes off 8 m
+!! and -0.5 kg m-2 s-1 takes off 2 m of the partly covered cell.  The area is not changed, the mass is the thickness
+!! times the density, the rate of change of the thickness that is kept is the change over the interval and the
+!! number of steps is increased by that of the internal steps, 1 for the short interval.  With the ice allowed to move,
+!! and the west edge of the shelf held, the volume of ice is conserved by the advection.  The energy file is written.
+subroutine test_solo_step(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type), target :: fx ! The model setup
+  type(shelf_setup) :: S ! The shelf, its forcing and ocean state
+  type(forcing) :: fl ! The forcing with the surface mass flux
+  type(time_type) :: Time ! The model time [s]
+  real :: h0(3), vol0, vol1 ! The thicknesses [m] and the volumes [m3] before and after
+  integer :: i, j, n, nsteps, pass, ii, jj
+
+  do pass=1,2
+    call setup_shelf(fx, "ishelf_solo", [character(len=60) :: 'SHELF_THREE_EQN = False', &
+                     'SHELF_2EQ_GAMMA_T = 1.0E-4', 'DYNAMIC_SHELF_MASS = True', 'ICE_VELOCITY_TIMESTEP = 1.0e9', &
+                     'BASAL_FRICTION_EXP = 1.0', 'ICE_BASAL_FRICTION_CONFIG = "CONSTANT"', &
+                     'BASAL_FRICTION_COEFF = 2.0e8', &
+                     'ICE_VELOCITY_FILE = "ishelf_solo_vel.nc"', 'BED_TOPO_FILE = "ishelf_solo_bed.nc"', &
+                     'ICE_SHELF_BC_FILE = "ishelf_solo_bc.nc"', &
+                     'ICE_A_GLEN_CONFIG = "CONSTANT"', 'A_GLEN = 2.261e-25', &
+                     'ICE_SHELF_ENERGYFILE = "ishelf_solo.stats"', &
+                     'ADVECT_SHELF = '//merge('True ', 'False', pass == 2)], &
+                     S, with_mask=.true., dyn_files=.true.)
+    i = S%CS%Grid%isc ; j = S%CS%Grid%jsc + 1
+    allocate(fl%shelf_sfc_mass_flux(S%CS%Grid%isd:S%CS%Grid%ied,S%CS%Grid%jsd:S%CS%Grid%jed), source=0.0)
+    if (pass == 1) then
+      fl%shelf_sfc_mass_flux(i,:) = 1.0e-3 * fx%US%kg_m2s_to_RZ_T
+      fl%shelf_sfc_mass_flux(i+1,:) = -2.0 * fx%US%kg_m2s_to_RZ_T
+      fl%shelf_sfc_mass_flux(i+2,:) = -0.5 * fx%US%kg_m2s_to_RZ_T
+    endif
+    do n=1,3 ; h0(n) = S%CS%ISS%h_shelf(i+n-1,j)*fx%US%Z_to_m ; enddo
+    vol0 = 0.0
+    do jj=S%CS%Grid%jsc,S%CS%Grid%jec ; do ii=S%CS%Grid%isc,S%CS%Grid%iec
+      vol0 = vol0 + S%CS%ISS%h_shelf(ii,jj)*S%CS%ISS%area_shelf_h(ii,jj)*fx%US%Z_to_m*fx%US%L_to_m**2
+    enddo ; enddo
+    Time = set_time(0) ; nsteps = 0
+    call solo_step_ice_shelf(S%CS, set_time(3600), nsteps, Time, fluxes_in=fl)
+    vol1 = 0.0
+    do jj=S%CS%Grid%jsc,S%CS%Grid%jec ; do ii=S%CS%Grid%isc,S%CS%Grid%iec
+      vol1 = vol1 + S%CS%ISS%h_shelf(ii,jj)*S%CS%ISS%area_shelf_h(ii,jj)*fx%US%Z_to_m*fx%US%L_to_m**2
+    enddo ; enddo
+    call check(error, nsteps >= 1, .true., more="solo step: the number of steps is increased")
+    if (pass == 1) then
+      call check_real(error, S%CS%ISS%h_shelf(i,j)*fx%US%Z_to_m, h0(1) + 1.0e-3*3600.0/rho_ice, thr=1e-12, rel=.true., &
+                      more="solo step: accumulation thickens the ice")
+      call check_real(error, S%CS%ISS%h_shelf(i+1,j)*fx%US%Z_to_m, h0(2) - 2.0*3600.0/rho_ice, thr=1e-12, rel=.true., &
+                      more="solo step: ablation thins the ice")
+      call check_real(error, S%CS%ISS%h_shelf(i+2,j)*fx%US%Z_to_m, h0(3) - 0.5*3600.0/rho_ice, thr=1e-12, rel=.true., &
+                      more="solo step: ablation thins the partly covered cell")
+      call check_real(error, S%CS%ISS%dhdt_shelf(i+1,j)*fx%US%Z_to_m*fx%US%s_to_T, -2.0/rho_ice, thr=1e-9, rel=.true., &
+                      more="solo step: the rate of change of the thickness is the change over the interval")
+      call check_real(error, S%CS%ISS%mass_shelf(i+1,j)*fx%US%RZ_to_kg_m2, &
+                      rho_ice*S%CS%ISS%h_shelf(i+1,j)*fx%US%Z_to_m, thr=1e-12, rel=.true., &
+                      more="solo step: the mass is the thickness times the density")
+      call check_real(error, S%CS%ISS%area_shelf_h(i+2,j)/S%CS%Grid%areaT(i+2,j), 0.5, thr=1e-12, &
+                      more="solo step: the area of the partly covered cell is not changed")
+    else
+      call check_real(error, vol1, vol0, thr=1e-9*vol0, more="solo step: the advection conserves the volume of ice")
+    endif
+    deallocate(fl%shelf_sfc_mass_flux)
+    call end_shelf(S)
+    call remove_files([character(len=40) :: "ishelf_solo.stats", "ishelf_solo_vel.nc", "ishelf_solo_bed.nc", &
+                       "ishelf_solo_bc.nc"])
+    call test_fixture_end(fx)
+  enddo
+end subroutine test_solo_step
 
 end module MOM_ice_shelf_tests
