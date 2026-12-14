@@ -14,6 +14,9 @@ module MOM_EOS_property_tests
 
 use MOM_EOS, only : EOS_type, EOS_manual_init, list_of_EOS, get_EOS_name
 use MOM_EOS, only : EOS_set_test_options
+use MOM_EOS_base_type, only : EOS_base
+use MOM_EOS_Wright_full, only : Wright_full_EOS
+use MOM_EOS_TEOS10, only : TEOS10_EOS
 use MOM_EOS, only : EOS_LINEAR, EOS_ROQUET_RHO, EOS_WRIGHT, EOS_WRIGHT_FULL, EOS_WRIGHT_REDUCED, EOS_TEOS10
 use MOM_EOS, only : calculate_density, calculate_density_elem, calculate_density_derivs
 use MOM_EOS, only : calculate_density_second_derivs, calculate_spec_vol, calculate_specific_vol_derivs
@@ -81,6 +84,8 @@ subroutine collect_tests(tests)
     new_unittest("analytic int_spec_vol_dp vs Gauss-Legendre quadrature", test_int_spec_vol_dp), &
     new_unittest("Wright int_density_dz horizontal integrals and mass weighting", test_int_density_dz_horiz), &
     new_unittest("Wright int_spec_vol_dp horizontal integrals and mass weighting", test_int_spec_vol_dp_horiz), &
+    new_unittest("linear int_spec_vol_dp horizontal integrals and mass weighting", test_linear_spec_vol_horiz), &
+    new_unittest("all EOS: type-bound function and scalar forms", test_type_bound_forms), &
     new_unittest("Wright integrals: height of zero pressure shift invariance", test_int_density_dz_z0p), &
     new_unittest("Wright integrals: dimensional rescaling", test_int_rescaled), &
     new_unittest("all EOS: dimensional rescaling of point values", test_point_rescaled) ]
@@ -1010,6 +1015,181 @@ contains
     boole_dza = (7.0*(v(1)+v(5)) + 32.0*(v(2)+v(4)) + 12.0*v(3)) / 90.0
   end function boole_dza
 end subroutine test_int_spec_vol_dp_horiz
+
+!> Check the horizontal specific volume integrals of the linear equation of state, including the mass weighted
+!! interpolation in both directions.  The expected values are Boole's rule applied to the point integrals
+!! alpha_anom * dp, where alpha_anom is evaluated at the interpolated temperature, salinity and layer mean pressure
+!! (or, when there is no mass weighting, Simpson-like weights of the end values), written out here from the
+!! definition of the linear density.
+subroutine test_linear_spec_vol_horiz(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(EOS_type) :: EOS ! The equation of state structure
+  type(hor_index_type) :: HI ! The horizontal index type
+  real, dimension(4,4) :: T, S, z_t, z_b, p_t, p_b ! The fields [degC], [ppt], [m], [m], [Pa], [Pa]
+  real, dimension(4,4) :: dza, intp_dza, bathyP, P_surf ! The integrals [m2 s-2], [Pa m2 s-2], bathymetric and
+                           ! surface pressures [Pa]
+  real, dimension(0:4,4) :: intx_dza ! The x integrals [m2 s-2]
+  real, dimension(4,0:4) :: inty_dza ! The y integrals [m2 s-2]
+  real, parameter :: alpha_ref = 1.0/1030.0 ! The reference specific volume [m3 kg-1]
+  real, parameter :: dP_neglect = 1.0 ! A negligible pressure thickness [Pa]
+  real :: expect ! The expected integral [m2 s-2]
+  real :: hW ! The raw mass weighting measure [Pa]
+  real :: tol ! The tolerance [m2 s-2]
+  integer :: mw, i, j
+
+  call small_HI(HI)
+  call set_horiz_fields(T, S, z_t, z_b, p_t, p_b)
+  do j=1,4 ; do i=1,4
+    T(i,j) = 6.0 + (1.3*i - 0.7*j)
+    bathyP(i,j) = 1.0e5*i ; P_surf(i,j) = 7.0e6 - 1.0e5*j
+  enddo ; enddo
+
+  do mw=0,3
+    call init_EOS(EOS, EOS_LINEAR)
+    dza(:,:) = 0.0 ; intp_dza(:,:) = 0.0 ; intx_dza(:,:) = 0.0 ; inty_dza(:,:) = 0.0
+    call analytic_int_specific_vol_dp(T, S, p_t, p_b, alpha_ref, HI, EOS, dza, intp_dza, intx_dza, inty_dza, &
+                                      bathyP=bathyP, P_surf=P_surf, dP_tiny=dP_neglect, MassWghtInterp=mw)
+    do j=HI%jsc,HI%jec ; do i=HI%IscB,HI%IecB
+      hW = 0.0
+      if (btest(mw,0)) hW = max(0., p_t(i+1,j)-bathyP(i,j), p_t(i,j)-bathyP(i+1,j))
+      if (btest(mw,1)) hW = max(hW, P_surf(i,j)-p_b(i+1,j), P_surf(i+1,j)-p_b(i,j))
+      expect = boole(T(i,j), T(i+1,j), S(i,j), S(i+1,j), p_t(i,j), p_t(i+1,j), p_b(i,j), p_b(i+1,j), &
+                     dza(i,j), dza(i+1,j), hW)
+      tol = 1.0e-11 * alpha_ref * (p_b(i,j) - p_t(i,j))
+      call check_real(error, intx_dza(i,j), expect, thr=tol, more="linear intx_dza mass weighting "//to_string(mw))
+    enddo ; enddo
+    do j=HI%JscB,HI%JecB ; do i=HI%isc,HI%iec
+      hW = 0.0
+      if (btest(mw,0)) hW = max(0., p_t(i,j+1)-bathyP(i,j), p_t(i,j)-bathyP(i,j+1))
+      if (btest(mw,1)) hW = max(hW, P_surf(i,j)-p_b(i,j+1), P_surf(i,j+1)-p_b(i,j))
+      expect = boole(T(i,j), T(i,j+1), S(i,j), S(i,j+1), p_t(i,j), p_t(i,j+1), p_b(i,j), p_b(i,j+1), &
+                     dza(i,j), dza(i,j+1), hW)
+      tol = 1.0e-11 * alpha_ref * (p_b(i,j) - p_t(i,j))
+      call check_real(error, inty_dza(i,j), expect, thr=tol, more="linear inty_dza mass weighting "//to_string(mw))
+    enddo ; enddo
+  enddo
+
+contains
+
+  !> The geopotential anomaly integral across a layer at one point, for the linear EOS of init_EOS [m2 s-2]
+  real function point_int(T0, S0, pt, pb)
+    real, intent(in) :: T0 !< Temperature [degC]
+    real, intent(in) :: S0 !< Salinity [ppt]
+    real, intent(in) :: pt !< Layer top pressure [Pa]
+    real, intent(in) :: pb !< Layer bottom pressure [Pa]
+    real :: drho ! The density anomaly from the density at T=S=p=0 [kg m-3]
+
+    drho = ((-0.25*T0) + (0.75*S0)) + (5.0e-7 * (0.5*(pt + pb)))
+    point_int = (((1.0 - (1000.0*alpha_ref)) - (drho*alpha_ref)) / (1000.0 + drho)) * (pb - pt)
+  end function point_int
+
+  !> The expected integral between two columns [m2 s-2]
+  real function boole(T_L, T_R, S_L, S_R, pt_L, pt_R, pb_L, pb_R, dza_L, dza_R, hW)
+    real, intent(in) :: T_L  !< Temperature of the left column [degC]
+    real, intent(in) :: T_R  !< Temperature of the right column [degC]
+    real, intent(in) :: S_L  !< Salinity of the left column [ppt]
+    real, intent(in) :: S_R  !< Salinity of the right column [ppt]
+    real, intent(in) :: pt_L !< Layer top pressure of the left column [Pa]
+    real, intent(in) :: pt_R !< Layer top pressure of the right column [Pa]
+    real, intent(in) :: pb_L !< Layer bottom pressure of the left column [Pa]
+    real, intent(in) :: pb_R !< Layer bottom pressure of the right column [Pa]
+    real, intent(in) :: dza_L !< The integral at the left column [m2 s-2]
+    real, intent(in) :: dza_R !< The integral at the right column [m2 s-2]
+    real, intent(in) :: hW   !< The raw mass weighting measure [Pa]
+
+    real :: wLL, wLR, wRL, wRR ! Weights [nondim]
+    real :: wt_L, wt_R, wtT_L, wtT_R ! Linear weights and tracer weights [nondim]
+    real :: v(5) ! The integrals at the five points [m2 s-2]
+    integer :: m
+
+    if (hW <= 0.0) then
+      ! Without the mass weighting the integral is a weighted mean of the point values at the two columns, using
+      ! the midpoint form of the integrands.
+      boole = ((2.0*(point_int(T_L, S_L, pt_L, pb_L) + point_int(T_R, S_R, pt_R, pb_R))) + &
+               ((((pb_L - pt_L) * ((1.0 - (1000.0*alpha_ref)) - (alpha_ref*aa_drho(T_R, S_R, pt_R, pb_R))) / &
+                  (1000.0 + aa_drho(T_R, S_R, pt_R, pb_R))) + &
+                 ((pb_R - pt_R) * ((1.0 - (1000.0*alpha_ref)) - (alpha_ref*aa_drho(T_L, S_L, pt_L, pb_L))) / &
+                  (1000.0 + aa_drho(T_L, S_L, pt_L, pb_L)))))) / 6.0
+    else
+      call horiz_weights(hW, pb_L-pt_L, pb_R-pt_R, dP_neglect, wLL, wLR, wRL, wRR)
+      v(1) = dza_L ; v(5) = dza_R
+      do m=2,4
+        wt_L = 0.25*real(5-m) ; wt_R = 1.0 - wt_L
+        wtT_L = (wt_L*wLL) + (wt_R*wRL) ; wtT_R = (wt_L*wLR) + (wt_R*wRR)
+        v(m) = point_int((wtT_L*T_L) + (wtT_R*T_R), (wtT_L*S_L) + (wtT_R*S_R), &
+                         (wt_L*pt_L) + (wt_R*pt_R), (wt_L*pb_L) + (wt_R*pb_R))
+      enddo
+      boole = (7.0*(v(1)+v(5)) + 32.0*(v(2)+v(4)) + 12.0*v(3)) / 90.0
+    endif
+  end function boole
+
+  !> The density anomaly from the density at T=S=p=0 at a point [kg m-3]
+  real function aa_drho(T0, S0, pt, pb)
+    real, intent(in) :: T0 !< Temperature [degC]
+    real, intent(in) :: S0 !< Salinity [ppt]
+    real, intent(in) :: pt !< Layer top pressure [Pa]
+    real, intent(in) :: pb !< Layer bottom pressure [Pa]
+
+    aa_drho = ((-0.25*T0) + (0.75*S0)) + (5.0e-7 * (0.5*(pt + pb)))
+  end function aa_drho
+end subroutine test_linear_spec_vol_horiz
+
+!> Check that the type-bound functions and scalar subroutines of the base equation of state type, which the
+!! extended types inherit, return the same values as the generic interfaces, with and without a reference.
+!! They are applied directly to a Wright_full_EOS and a TEOS10_EOS, whose components EOS_type keeps private.
+subroutine test_type_bound_forms(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(EOS_type) :: EOS ! The equation of state structure
+  type(Wright_full_EOS) :: wr ! The Wright full-range equation of state
+  type(TEOS10_EOS) :: te ! The TEOS-10 equation of state
+  real :: rho, rho_a, spv, spv_a ! Values from the generic interfaces [kg m-3], [kg m-3], [m3 kg-1], [m3 kg-1]
+  real :: spv_ref ! The reference specific volume [m3 kg-1]
+  integer :: n, ip
+
+  spv_ref = 1.0 / 1027.0
+  do n=1,2 ; do ip=1,n_test_pts
+    if (n == 1) call init_EOS(EOS, EOS_WRIGHT_FULL)
+    if (n == 2) call init_EOS(EOS, EOS_TEOS10)
+    call calculate_density(T_pts(ip), S_pts(ip), p_pts(ip), rho, EOS)
+    call calculate_density(T_pts(ip), S_pts(ip), p_pts(ip), rho_a, EOS, rho_ref=1027.0)
+    call calculate_spec_vol(T_pts(ip), S_pts(ip), p_pts(ip), spv, EOS)
+    call calculate_spec_vol(T_pts(ip), S_pts(ip), p_pts(ip), spv_a, EOS, spv_ref=spv_ref)
+    if (n == 1) then
+      call check_forms(wr)
+    else
+      call check_forms(te)
+    endif
+  enddo ; enddo
+
+contains
+
+  !> Check the inherited forms of one equation of state against the generic values at the current point
+  subroutine check_forms(eos_t)
+    class(EOS_base), intent(in) :: eos_t !< The equation of state to check
+    real :: r1, r2 ! Values from the type-bound scalar subroutines [kg m-3] or [m3 kg-1]
+    character(len=40) :: nm ! The name of the equation of state
+
+    if (n == 1) then ; nm = "Wright full" ; else ; nm = "TEOS10" ; endif
+    call check_real(error, eos_t%density_fn(T_pts(ip), S_pts(ip), p_pts(ip)), rho, thr=0.0, &
+          more=trim(nm)//" density_fn "//to_string(ip))
+    call check_real(error, eos_t%density_fn(T_pts(ip), S_pts(ip), p_pts(ip), rho_ref=1027.0), rho_a, thr=0.0, &
+          more=trim(nm)//" density_fn with a reference "//to_string(ip))
+    call check_real(error, eos_t%spec_vol_fn(T_pts(ip), S_pts(ip), p_pts(ip)), spv, thr=0.0, &
+          more=trim(nm)//" spec_vol_fn "//to_string(ip))
+    call check_real(error, eos_t%spec_vol_fn(T_pts(ip), S_pts(ip), p_pts(ip), spv_ref=spv_ref), spv_a, thr=0.0, &
+          more=trim(nm)//" spec_vol_fn with a reference "//to_string(ip))
+    call eos_t%calculate_density_scalar(T_pts(ip), S_pts(ip), p_pts(ip), r1)
+    call eos_t%calculate_density_scalar(T_pts(ip), S_pts(ip), p_pts(ip), r2, rho_ref=1027.0)
+    call check_real(error, r1, rho, thr=0.0, more=trim(nm)//" calculate_density_scalar "//to_string(ip))
+    call check_real(error, r2, rho_a, thr=0.0, more=trim(nm)//" calculate_density_scalar with a reference "// &
+                    to_string(ip))
+    call eos_t%calculate_spec_vol_scalar(T_pts(ip), S_pts(ip), p_pts(ip), r1)
+    call eos_t%calculate_spec_vol_scalar(T_pts(ip), S_pts(ip), p_pts(ip), r2, spv_ref=spv_ref)
+    call check_real(error, r1, spv, thr=0.0, more=trim(nm)//" calculate_spec_vol_scalar "//to_string(ip))
+    call check_real(error, r2, spv_a, thr=0.0, more=trim(nm)//" calculate_spec_vol_scalar with a reference "// &
+                    to_string(ip))
+  end subroutine check_forms
+end subroutine test_type_bound_forms
 
 !> Check that the Boussinesq integrals are unchanged when all heights and the height at which the
 !! pressure is zero (Z_0p) are shifted by the same amount, which is a change of the origin of the height.
