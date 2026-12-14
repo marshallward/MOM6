@@ -43,6 +43,7 @@ subroutine collect_tests(tests)
     new_unittest("the ideal age tracers are set to the land value at land points", test_ideal_age_land), &
     new_unittest("the ideal age tracer ages below the surface and is reset at the surface", test_ideal_age), &
     new_unittest("the ideal age tracer is read from a file in depth space", test_ideal_age_zfile), &
+    new_unittest("the oil tracers are read from a file in depth space", test_oil_zfile), &
     new_unittest("the ideal age tracer is kept by a restart unless it is reset by the initialization", &
                  test_ideal_age_restart), &
     new_unittest("the vintage, dated age and boundary layer residence tracers follow their rules", &
@@ -223,6 +224,31 @@ subroutine test_ideal_age_zfile(error)
   call pkg_end(p)
   call remove_file("flow_age_zic.nc")
 end subroutine test_ideal_age_zfile
+
+!> The oil tracers can start from a file in depth space.  A file that has 1.5 kg m-3 of the first tracer and 2.5 kg m-3
+!! of the second at every depth is regridded to those values in every layer.
+subroutine test_oil_zfile(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(pkg_type), target :: p
+  real :: zdata(4,3,4,2) ! The oil in the file [kg m-3]
+  real, allocatable :: oil(:,:,:), expected(:,:,:) ! The oil and its expected value [kg m-3]
+
+  zdata(:,:,:,1) = 1.5 ; zdata(:,:,:,2) = 2.5
+  call remove_file("flow_oil_zic.nc")
+  call write_lonlatz_file("flow_oil_zic.nc", [50., 150., 250., 350.], [-100., 0., 100.], [0., 500., 1000., 1500.], &
+                          [character(len=8) :: "oil_01", "oil_02"], zdata, -1.0e34)
+  call pkg_setup(p, "flow_oil_zfile", [character(len=60) :: 'USE_OIL_TRACER = True', 'OIL_SOURCE_LONGITUDE = 150.0', &
+                 'OIL_SOURCE_LATITUDE = 0.0', 'OIL_SOURCE_LAYER = 2, -1, 0, 0', 'OIL_IC_FILE = "flow_oil_zic.nc"', &
+                 'OIL_IC_FILE_IS_Z = True'])
+  oil = pkg_get(p, "oil_01")
+  allocate(expected, mold=oil) ; expected(:,:,:) = 1.5
+  call pkg_check(error, p, oil, expected, more="the first oil tracer is read from a file in depth space", thr=1.0e-12)
+  expected(:,:,:) = 2.5
+  call pkg_check(error, p, pkg_get(p, "oil_02"), expected, more="the second oil tracer is read from a file", &
+                 thr=1.0e-12)
+  call pkg_end(p)
+  call remove_file("flow_oil_zic.nc")
+end subroutine test_oil_zfile
 
 !> A restart that has the tracer keeps its values, whereas a start from scratch sets them to the initial value,
 !! zero.  The tracer is also kept if the tracers may be reinitialized but have already been marked as initialized.
