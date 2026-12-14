@@ -86,6 +86,10 @@ subroutine collect_tests(tests)
     new_unittest("dz: PLM reconstruction of a linear EOS", test_dz_plm_linear), &
     new_unittest("dz: PPM reconstruction of a linear EOS", test_dz_ppm_linear), &
     new_unittest("dz: PLM and PPM reduce to PCM for uniform layers", test_dz_recon_reduces_to_pcm), &
+    new_unittest("dz: PLM use_inaccurate_form is mathematically equivalent", test_dz_plm_inaccurate), &
+    new_unittest("dz: PLM and PPM strong mass weighting", test_dz_recon_massweight), &
+    new_unittest("dz: PLM and PPM with the Stanley equation of state", test_dz_stanley), &
+    new_unittest("spv: mass weighting vanishes for equal thicknesses", test_spv_massweight_equal), &
     new_unittest("dz: mass weighting vanishes for equal thicknesses", test_dz_massweight_equal), &
     new_unittest("dz: strong mass weighting gives thickness weighted T", test_dz_massweight_strong), &
     new_unittest("dz: mass weighting of only vanished layers", test_dz_massweight_vanonly), &
@@ -464,6 +468,190 @@ subroutine test_dz_recon_reduces_to_pcm(error)
   call check_field(error, "PPM vs PCM intx", intx_p, intx, 0, 1, 1, nI-1, 2, nJ-1, tol_dpa)
   call check_field(error, "PPM vs PCM inty", inty_p, inty, 1, 0, 2, nI-1, 1, nJ-1, tol_dpa)
 end subroutine test_dz_recon_reduces_to_pcm
+
+!> The PLM integrals with use_inaccurate_form subtract the reference density after the density is calculated, which
+!! is mathematically the same as passing it to the equation of state.
+subroutine test_dz_plm_inaccurate(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(EOS_type) :: EOS ! The equation of state structure
+  type(hor_index_type) :: HI ! The horizontal index type
+  type(unit_scale_type) :: US ! A unit scaling type, which is not used by the routines being tested
+  type(verticalGrid_type) :: GV ! A vertical grid type, of which only the number of layers is used
+  type(thermo_var_ptrs) :: tv ! Thermodynamic variables, none of which are used by the PLM integrals
+  real, dimension(nI,nJ,1) :: T_t, T_b, S_t, S_b ! The top and bottom values [degC], [ppt]
+  real, dimension(nI,nJ,2) :: e ! The interface heights [m]
+  real, dimension(nI,nJ) :: T, S, z_t, z_b, bathyT ! The layer properties [degC], [ppt], [m]
+  real, dimension(nI,nJ) :: dpa, intz, dpa2, intz2 ! The integrals [Pa], [Pa m]
+  real, dimension(0:nI,nJ) :: intx, intx2 ! The x-integrals [Pa]
+  real, dimension(nI,0:nJ) :: inty, inty2 ! The y-integrals [Pa]
+
+  call small_HI(HI)
+  GV%ke = 1
+  call fill_columns(T, S, z_t, z_b)
+  call fill_edges(T, S, T_t, T_b, S_t, S_b)
+  e(:,:,1) = z_t(:,:) ; e(:,:,2) = z_b(:,:) ; bathyT(:,:) = 5000.0
+  call init_wright(EOS, .true.)
+  dpa(:,:) = 0.0 ; intz(:,:) = 0.0 ; intx(:,:) = 0.0 ; inty(:,:) = 0.0
+  call int_density_dz_generic_plm(1, tv, T_t, T_b, S_t, S_b, e, rho_ref, rho_0, G_e, 1.0e-20, bathyT, HI, GV, EOS, &
+                                  US, .false., dpa, intz, intx, inty)
+  dpa2(:,:) = 0.0 ; intz2(:,:) = 0.0 ; intx2(:,:) = 0.0 ; inty2(:,:) = 0.0
+  call int_density_dz_generic_plm(1, tv, T_t, T_b, S_t, S_b, e, rho_ref, rho_0, G_e, 1.0e-20, bathyT, HI, GV, EOS, &
+                                  US, .false., dpa2, intz2, intx2, inty2, use_inaccurate_form=.true.)
+  call check_field(error, "PLM inaccurate form dpa", dpa2, dpa, 1, 1, 1, nI, 1, nJ, tol_dpa)
+  call check_field(error, "PLM inaccurate form intz", intz2, intz, 1, 1, 1, nI, 1, nJ, tol_intz)
+  call check_field(error, "PLM inaccurate form intx", intx2, intx, 0, 1, 1, nI-1, 2, nJ-1, tol_dpa)
+  call check_field(error, "PLM inaccurate form inty", inty2, inty, 1, 0, 2, nI-1, 1, nJ-1, tol_dpa)
+  call check(error, maxval(abs(dpa)) > 1.0e3 * tol_dpa, .true., more="PLM inaccurate form: the integrals are not zero")
+end subroutine test_dz_plm_inaccurate
+
+!> With a huge distance by which the cells violate hydrostatic consistency, the PLM and PPM integrals of layers that
+!! are uniform tend to those of the thickness weighted interpolation, which is the limit that test_dz_massweight_strong
+!! checks for the piecewise constant integrals.  Bit 2 of MassWghtInterp (the top of the column) only adds to the
+!! distance.
+subroutine test_dz_recon_massweight(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(EOS_type) :: EOS ! The equation of state structure
+  type(hor_index_type) :: HI ! The horizontal index type
+  type(unit_scale_type) :: US ! A unit scaling type, which is not used by the routines being tested
+  type(verticalGrid_type) :: GV ! A vertical grid type, of which only the number of layers is used
+  type(thermo_var_ptrs) :: tv ! Thermodynamic variables, of which the layer mean T and S are used
+  real, dimension(nI,nJ,1), target :: Tbar, Sbar ! The layer means [degC], [ppt]
+  real, dimension(nI,nJ,2) :: e ! The interface heights [m]
+  real, dimension(nI,nJ) :: T, S, z_t, z_b, bathyT ! The layer properties [degC], [ppt], [m]
+  real, dimension(nI,nJ) :: dpa, intz ! The integrals [Pa], [Pa m]
+  real, dimension(0:nI,nJ) :: intx, e_intx ! The x-integrals and the expected values [Pa]
+  real, dimension(nI,0:nJ) :: inty, e_inty ! The y-integrals and the expected values [Pa]
+  integer :: iw, ip
+
+  call small_HI(HI)
+  GV%ke = 1
+  call fill_columns(T, S, z_t, z_b)
+  e(:,:,1) = z_t(:,:) ; e(:,:,2) = z_b(:,:) ; bathyT(:,:) = -1.0e15
+  Tbar(:,:,1) = T(:,:) ; Sbar(:,:,1) = S(:,:)
+  tv%T => Tbar ; tv%S => Sbar
+  call init_linear(EOS, .true., 0.0)
+  call mw_expected(T, S, z_t, z_b, rho_ref, e_intx, e_inty)
+  do ip=1,2 ; do iw=1,3,2
+    dpa(:,:) = 0.0 ; intz(:,:) = 0.0 ; intx(:,:) = 0.0 ; inty(:,:) = 0.0
+    if (ip == 1) then
+      call int_density_dz_generic_plm(1, tv, Tbar, Tbar, Sbar, Sbar, e, rho_ref, rho_0, G_e, 1.0e-9, bathyT, HI, GV, &
+                                      EOS, US, .false., dpa, intz, intx, inty, MassWghtInterp=iw)
+    else
+      call int_density_dz_generic_ppm(1, tv, Tbar, Tbar, Sbar, Sbar, e, rho_ref, rho_0, G_e, 1.0e-9, bathyT, HI, GV, &
+                                      EOS, US, .false., dpa, intz, intx, inty, MassWghtInterp=iw)
+    endif
+    call check_field(error, "reconstruction "//digit(ip)//" strong weighting intx, MassWghtInterp="//digit(iw), &
+                     intx, e_intx, 0, 1, 1, nI-1, 2, nJ-1, tol_dpa)
+    call check_field(error, "reconstruction "//digit(ip)//" strong weighting inty, MassWghtInterp="//digit(iw), &
+                     inty, e_inty, 1, 0, 2, nI-1, 1, nJ-1, tol_dpa)
+  enddo ; enddo
+end subroutine test_dz_recon_massweight
+
+!> With the Stanley equation of state, a layer of uniform T and S with uniform variances and a flat top and bottom has
+!! integrals that follow from Boole's rule applied to the density with the variances at the five pressures, which
+!! are found here with the equation of state.  The integrals are the same as without the variances for a linear
+!! equation of state, which has no curvature, and differ for the Wright equation of state.
+subroutine test_dz_stanley(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(EOS_type) :: EOS ! The equation of state structure
+  type(hor_index_type) :: HI ! The horizontal index type
+  type(unit_scale_type) :: US ! A unit scaling type, which is not used by the routines being tested
+  type(verticalGrid_type) :: GV ! A vertical grid type, of which only the number of layers is used
+  type(thermo_var_ptrs) :: tv ! Thermodynamic variables, of which the layer mean T and S and variances are used
+  real, dimension(nI,nJ,1), target :: Tbar, Sbar, varT, covTS, varS ! The layer means and variances
+  real, dimension(nI,nJ,2) :: e ! The interface heights [m]
+  real, dimension(nI,nJ) :: bathyT ! The depth of the bathymetry [m]
+  real, dimension(nI,nJ) :: dpa, intz, dpa0, intz0, e_dpa, e_intz ! The integrals and expected values [Pa], [Pa m]
+  real, dimension(0:nI,nJ) :: intx, intx0, e_intx ! The x-integrals and the expected values [Pa]
+  real, dimension(nI,0:nJ) :: inty, inty0, e_inty ! The y-integrals and the expected values [Pa]
+  real, parameter :: dz = 200.0 ! The layer thickness [m]
+  real, parameter :: z_top = -100.0 ! The height of the top of the layer [m]
+  real, parameter :: c1_90 = 1.0 / 90.0 ! One over 90 [nondim]
+  real :: u(5), p, rho_anom ! The density anomalies [kg m-3], the pressure [Pa] and the layer mean anomaly
+  integer :: ie, ip, n
+
+  call small_HI(HI)
+  GV%ke = 1
+  e(:,:,1) = z_top ; e(:,:,2) = z_top - dz ; bathyT(:,:) = 5000.0
+  Tbar(:,:,1) = 10.0 ; Sbar(:,:,1) = 35.0
+  varT(:,:,1) = 0.3 ; covTS(:,:,1) = -0.01 ; varS(:,:,1) = 0.02
+  tv%T => Tbar ; tv%S => Sbar ; tv%varT => varT ; tv%covarTS => covTS ; tv%varS => varS
+  do ie=1,2
+    if (ie == 1) then ; call init_linear(EOS, .true., c_p) ; else ; call init_wright(EOS, .true.) ; endif
+    do n=1,5
+      p = -(G_e * rho_0) * (z_top - 0.25*real(n-1)*dz)
+      call calculate_density(10.0, 35.0, p, 0.3, -0.01, 0.02, u(n), EOS, rho_ref=rho_ref)
+    enddo
+    rho_anom = c1_90 * (7.0*(u(1)+u(5)) + 32.0*(u(2)+u(4)) + 12.0*u(3))
+    e_dpa(:,:) = G_e * dz * rho_anom
+    e_intz(:,:) = 0.5 * G_e * dz**2 * (rho_anom - c1_90*(16.0*(u(4)-u(2)) + 7.0*(u(5)-u(1))))
+    e_intx(:,:) = e_dpa(1,1) ; e_inty(:,:) = e_dpa(1,1)
+    do ip=1,2
+      dpa(:,:) = 0.0 ; intz(:,:) = 0.0 ; intx(:,:) = 0.0 ; inty(:,:) = 0.0
+      dpa0(:,:) = 0.0 ; intz0(:,:) = 0.0 ; intx0(:,:) = 0.0 ; inty0(:,:) = 0.0
+      if (ip == 1) then
+        call int_density_dz_generic_plm(1, tv, Tbar, Tbar, Sbar, Sbar, e, rho_ref, rho_0, G_e, 1.0e-20, bathyT, HI, &
+                                        GV, EOS, US, .true., dpa, intz, intx, inty)
+        call int_density_dz_generic_plm(1, tv, Tbar, Tbar, Sbar, Sbar, e, rho_ref, rho_0, G_e, 1.0e-20, bathyT, HI, &
+                                        GV, EOS, US, .false., dpa0, intz0, intx0, inty0)
+      else
+        call int_density_dz_generic_ppm(1, tv, Tbar, Tbar, Sbar, Sbar, e, rho_ref, rho_0, G_e, 1.0e-20, bathyT, HI, &
+                                        GV, EOS, US, .true., dpa, intz, intx, inty)
+        call int_density_dz_generic_ppm(1, tv, Tbar, Tbar, Sbar, Sbar, e, rho_ref, rho_0, G_e, 1.0e-20, bathyT, HI, &
+                                        GV, EOS, US, .false., dpa0, intz0, intx0, inty0)
+      endif
+      call check_field(error, "Stanley dpa, EOS "//digit(ie)//", reconstruction "//digit(ip), dpa, e_dpa, 1, 1, 1, &
+                       nI, 1, nJ, tol_dpa)
+      call check_field(error, "Stanley intz, EOS "//digit(ie)//", reconstruction "//digit(ip), intz, e_intz, 1, 1, &
+                       1, nI, 1, nJ, tol_intz)
+      call check_field(error, "Stanley intx, EOS "//digit(ie)//", reconstruction "//digit(ip), intx, e_intx, 0, 1, &
+                       1, nI-1, 2, nJ-1, tol_dpa)
+      call check_field(error, "Stanley inty, EOS "//digit(ie)//", reconstruction "//digit(ip), inty, e_inty, 1, 0, &
+                       2, nI-1, 1, nJ-1, tol_dpa)
+      if (ie == 1) then
+        call check_field(error, "Stanley linear EOS dpa is as without variances, reconstruction "//digit(ip), &
+                         dpa, dpa0, 1, 1, 1, nI, 1, nJ, tol_dpa)
+      else
+        call check(error, abs(dpa(2,2) - dpa0(2,2)) > 1.0e3 * tol_dpa, .true., &
+                   more="Stanley Wright EOS: the variances change dpa, reconstruction "//digit(ip))
+      endif
+    enddo
+  enddo
+end subroutine test_dz_stanley
+
+!> For layers of equal pressure thickness the mass weights of the specific volume integrals vanish, so that the
+!! integrals with mass weighting are those without, even where the cells are in violation of hydrostatic consistency
+!! at the bottom or the top.
+subroutine test_spv_massweight_equal(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(EOS_type) :: EOS ! The equation of state structure
+  type(hor_index_type) :: HI ! The horizontal index type
+  type(unit_scale_type) :: US ! A unit scaling type, which is not used by the routines being tested
+  real, dimension(nI,nJ) :: T, S, z_t, z_b, p_t, p_b, bathyP, P_surf ! The layer properties and the pressure bounds
+  real, dimension(nI,nJ) :: dza, intp, dza0, intp0 ! The integrals [m2 s-2], [Pa m2 s-2]
+  real, dimension(0:nI,nJ) :: intx, intx0 ! The x-integrals [m2 s-2]
+  real, dimension(nI,0:nJ) :: inty, inty0 ! The y-integrals [m2 s-2]
+  integer :: iw
+
+  call small_HI(HI)
+  call fill_columns(T, S, z_t, z_b)
+  call fill_pressures(p_t, p_b)
+  p_b(:,:) = p_t(:,:) + 2.0e6 ! Equal pressure thicknesses
+  bathyP(:,:) = 1.0e5 ; P_surf(:,:) = 5.0e7
+  call init_linear(EOS, .true., 0.0)
+  call run_spv(EOS, HI, T, S, p_t, p_b, alpha_ref, dza0, intp0, intx0, inty0)
+  do iw=1,3
+    dza(:,:) = 0.0 ; intp(:,:) = 0.0 ; intx(:,:) = 0.0 ; inty(:,:) = 0.0
+    call int_specific_vol_dp(T, S, p_t, p_b, alpha_ref, HI, EOS, US, dza, intp, intx, inty, bathyP=bathyP, &
+                             P_surf=P_surf, dP_tiny=1.0e-3, MassWghtInterp=iw)
+    call check_field(error, "equal pressure thickness spv intx, MassWghtInterp="//digit(iw), intx, intx0, 0, 1, 1, &
+                     nI-1, 2, nJ-1, tol_dza)
+    call check_field(error, "equal pressure thickness spv inty, MassWghtInterp="//digit(iw), inty, inty0, 1, 0, 2, &
+                     nI-1, 1, nJ-1, tol_dza)
+    call check_field(error, "equal pressure thickness spv dza, MassWghtInterp="//digit(iw), dza, dza0, 1, 1, 1, nI, &
+                     1, nJ, tol_dza)
+  enddo
+end subroutine test_spv_massweight_equal
 
 !> The mass weighting only acts where the thicknesses of neighboring layers differ (the weight is scaled by
 !! ((hL-hR)/(hL+hR))**2).  For layers of equal thickness the mass weighted result is therefore identical to the
