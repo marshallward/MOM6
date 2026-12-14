@@ -127,8 +127,9 @@ end subroutine collect_tests
 subroutine collect_turned_tests(testsuite)
   type(unittest_type), allocatable, intent(out) :: testsuite(:) !< The tests in this suite
 
-  testsuite = [ new_unittest("segment data from a file are rotated for a grid that has been turned", &
-                             test_file_data_turned) ]
+  testsuite = [ &
+    new_unittest("segment data from a file are rotated for a grid that has been turned", test_file_data_turned), &
+    new_unittest("temperature on southern and salinity on eastern segments from files", test_file_tracers) ]
 end subroutine collect_turned_tests
 
 !> Oblique radiation, and nudging, of the tangential velocity and its normal gradient.  For velocity profiles that
@@ -343,6 +344,14 @@ subroutine test_thickness_reservoirs(error)
                  more=mode_name(mode)//": restart arrays of the thickness reservoirs")
       call check(error, associated(OBC%segment(2)%h_Reg), .true., more=mode_name(mode)//": h_Reg is allocated")
       call check(error, OBC%segment(2)%h_Reg%is_initialized, .false., more=mode_name(mode)//": not yet initialized")
+
+      ! Before the reservoirs are initialized the restart arrays are set from the thicknesses of the segments
+      OBC%segment(2)%h_Reg%h(8+io,:,:) = 30.0 ; OBC%segment(3)%h_Reg%h(:,3+jo,:) = 40.0
+      call setup_OBC_thickness_reservoirs(G, GV, OBC)
+      call check_real(error, OBC%h_res_x(8+io,4+jo,2)*US%Z_to_m, 30.0, rel=.true., thr=1.0e-14, &
+                      more=mode_name(mode)//": the restart array of the east follows the thickness before filling")
+      call check_real(error, OBC%h_res_y(4+io,3+jo,3)*US%Z_to_m, 40.0, rel=.true., thr=1.0e-14, &
+                      more=mode_name(mode)//": the restart array of the south follows the thickness before filling")
 
       ! The thicknesses of the interior vary with position, so that the cell that the reservoir uses is identified
       do j=G%jsd,G%jed ; do i=G%isd,G%ied ; do k=1,GV%ke
@@ -1208,7 +1217,7 @@ end function make_var
 subroutine write_obc_file(filename, transposed)
   character(len=*), intent(in) :: filename !< The name of the file to write
   logical, optional, intent(in) :: transposed !< If true, exchange the horizontal axes of the variables
-  type(nc_var) :: v(17)
+  type(nc_var) :: v(21)
   integer :: ncid, dim_x(3), dim_y(3), dim_z(2), dim_t, var_t, n, k, ids(4)
   real, allocatable :: tmp(:,:,:,:) ! A variable before its axes are exchanged [various]
 
@@ -1224,6 +1233,8 @@ subroutine write_obc_file(filename, transposed)
   v(15) = make_var("dz_dudy_segment_003", 9, 1, 2, 0.0, [600.0, 400.0])
   v(16) = make_var("salt_segment_003", 9, 1, 2, 34.0)
   v(17) = make_var("dz_salt_segment_003", 9, 1, 2, 0.0, [400.0, 600.0])
+  v(18) = make_var("temp_segment_003", 9, 1, 2, 5.0) ; v(19) = make_var("dz_temp_segment_003", 9, 1, 2, 0.0, [500.0, 500.0])
+  v(20) = make_var("salt_segment_002", 1, 7, 2, 33.0) ; v(21) = make_var("dz_salt_segment_002", 1, 7, 2, 0.0, [300.0, 700.0])
   if (present(transposed)) then ; if (transposed) then
     do n=1,size(v)
       allocate(tmp(size(v(n)%a, 1), size(v(n)%a, 2), size(v(n)%a, 3), 2))
@@ -1662,6 +1673,52 @@ subroutine test_file_data_turned(error)
   enddo
   call remove_file("obc_turn.nc")
 end subroutine test_file_data_turned
+
+!> The temperature from a file on a southern segment and the salinity from a file on an eastern segment, which are
+!! the other orientations than in file_segments, mark the reservoirs of the tracers that are used on the y faces for
+!! temperature and the x faces for salinity, and are read and remapped as the other data of files.
+subroutine test_file_tracers(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type), target :: fx
+  type(obc_state), target :: st
+  type(ocean_OBC_type), pointer :: OBC ! The open boundaries
+  character(len=140) :: params(11)
+  real :: dz_dst(5), vals(2) ! The new thicknesses [m] and source values [various]
+  real, parameter :: dzA(2) = [500.0, 500.0], dzB(2) = [300.0, 700.0] ! The thicknesses of the source columns [m]
+  integer :: m, kz, io, jo
+  type(time_type) :: Time
+
+  call set_calendar_type(GREGORIAN)
+  call write_obc_file("obc_data.nc")
+  dz_dst(:) = 200.0
+  params = file_segments
+  params(7) = 'OBC_SEGMENT_002_DATA = "U=file:obc_data.nc(u),V=file:obc_data.nc(v),'// &
+              'TEMP=value:12.0,SALT=file:obc_data.nc(salt)"'
+  params(9) = 'OBC_SEGMENT_003_DATA = "V=file:obc_data.nc(v),DUDY=file:obc_data.nc(dudy),'// &
+              'TEMP=file:obc_data.nc(temp),SALT=value:34.0"'
+  call setup_obc_state(fx, st, "obc_file_tracers", params)
+  OBC => st%cs%OBC
+  io = fx%G%isc - 1 ; jo = fx%G%jsc - 1
+  call check(error, OBC%tracer_x_reservoirs_used(1), .true., more="temperature from a file on the west has x reservoirs")
+  call check(error, OBC%tracer_y_reservoirs_used(1), .true., more="temperature from a file on the south has y reservoirs")
+  call check(error, OBC%tracer_x_reservoirs_used(2), .true., more="salinity from a file on the east has x reservoirs")
+  Time = set_time(5*86400)
+  call read_OBC_tracer_data(fx%G, fx%GV, fx%US, OBC, Time, st%h, st%tv)
+  call update_OBC_tracer_data(OBC)
+  do m=1,8
+    vals = [(file_value(5.0, m, kz, 0) + 0.25, kz=1,2)]
+    call check_real_array(error, OBC%segment(3)%tr_Reg%Tr(1)%t(m+io,2+jo,:)*fx%US%C_to_degC, &
+                          overlap_average(dzA, vals, dz_dst), thr=1.0e-12, &
+                          more="temperature from the file on the south segment")
+  enddo
+  do m=1,6
+    vals = [(file_value(33.0, m, kz, 0) + 0.25, kz=1,2)]
+    call check_real_array(error, OBC%segment(2)%tr_Reg%Tr(2)%t(8+io,m+jo,:)*fx%US%S_to_ppt, &
+                          overlap_average(dzB, vals, dz_dst), thr=1.0e-12, &
+                          more="salinity from the file on the east segment")
+  enddo
+  call end_obc_state(fx, st)
+end subroutine test_file_tracers
 
 !> A tracer from outside the model, "dye", has its properties set by set_obgc_segments_props (a source file that is
 !! not used, a variable name, and factors of 2 and 3 for the inward and outward length scales of the reservoirs), and
