@@ -10,9 +10,11 @@
 !! equation of state and vertical reconstruction; 2 for the Boussinesq equations with the gradients of the tides and
 !! self-attraction and loading added directly to the force; 3 for the non-Boussinesq equations; 4 for the
 !! semi-Boussinesq equations with answers before 20230701, which have the legacy form of tidal forcing; and 5 for
-!! the Boussinesq equations with these answers.  FMS stops a program that registers a requested diagnostic twice, so
-!! each driver has one test, which sets up the pressure force once.  The posted fields are not read back, but the
-!! accelerations of the self-attraction and loading and of the tides are stored for the caller.  With a top layer that
+!! the Boussinesq equations with these answers; 6 for the non-Boussinesq equations with an equation of state and no
+!! vertical reconstruction; and 7 as 1 but without an atmospheric pressure.  FMS
+!! stops a program that registers a requested diagnostic twice, so each driver has one test, which sets up the pressure
+!! force once.  The posted fields are not read back, but the accelerations of the self-attraction and loading and of
+!! the tides are stored for the caller.  With a top layer that
 !! thickens to the east and equal layers, the self-attraction and loading acceleration of the scalar approximation is
 !! s*g*d(SSH)/dx (times rho_k/Rho0 for the Boussinesq form that shifts the interfaces), where the height of the
 !! sea surface changes by dm in the Boussinesq equations and by dm/rho_1
@@ -43,7 +45,7 @@ contains
 
 !> Set the variant of the test
 subroutine set_variant(n)
-  integer, intent(in) :: n !< The variant of the test, from 1 to 5
+  integer, intent(in) :: n !< The variant of the test, from 1 to 7
 
   variant = n
 end subroutine set_variant
@@ -68,27 +70,32 @@ subroutine test_diags(error)
                     ! layer thickness [m or kg m-2],
                     ! the expected SAL and tide heights [m] and the errors and scales of the accelerations [m s-2]
   integer :: i, j, k, s
-  logical :: bous, eos
+  logical :: bous, eos, stanley
 
-  eos = (variant == 1)
+  eos = ((variant == 1) .or. (variant == 6) .or. (variant == 7))
+  stanley = ((variant == 1) .or. (variant == 7))
   lines = [ character(len=60) :: 'TIDES = True', 'TIDE_M2 = True', 'TIDE_K1 = True', 'CALCULATE_SAL = True', &
             'SAL_SCALAR_APPROX = True', 'SAL_SCALAR_VALUE = 0.1', 'MASS_WEIGHT_IN_PRESSURE_GRADIENT = True', &
             merge('TIDES_ANSWER_DATE = 20230630', 'TIDES_ANSWER_DATE = 20251231', (variant >= 4)), &
             merge('BOUSSINESQ_SAL_TIDES = True ', 'BOUSSINESQ_SAL_TIDES = False', variant == 2) ]
-  if (eos) lines = [ lines, eos_lines, [ character(len=60) :: 'RECONSTRUCT_FOR_PRESSURE = True', &
+  if (stanley) lines = [ lines, eos_lines, [ character(len=60) :: 'RECONSTRUCT_FOR_PRESSURE = True', &
             'PRESSURE_RECONSTRUCTION_SCHEME = 1', 'REGRIDDING_COORDINATE_MODE = "ZSTAR"', &
             'ALE_COORDINATE_CONFIG = "UNIFORM"', 'STOCH_EOS = True', 'USE_STANLEY_PGF = True'] ]
+  ! The variant with an equation of state and no reconstruction of the layers, which is also non-Boussinesq, has
+  ! no Stanley parameterization, which is not available without the Boussinesq approximation.
+  if (variant == 6) lines = [ lines, eos_lines, [ character(len=60) :: 'RECONSTRUCT_FOR_PRESSURE = False', &
+            'REGRIDDING_COORDINATE_MODE = "ZSTAR"', 'ALE_COORDINATE_CONFIG = "UNIFORM"'] ]
   call init_pf(fx, st, "pf_ext_diags", lines, use_sal=.true., use_tides=.true.)
   bous = fx%GV%Boussinesq
   if (eos) then
     call ALE_init(fx%PF, fx%G, fx%GV, fx%US, fx%G%max_depth, st%ALE_CSp)
     call set_eos_state(fx, st, 0.0, 0.4)
-    allocate(st%tv%varT(fx%G%isd:fx%G%ied,fx%G%jsd:fx%G%jed,fx%GV%ke), source=0.2*fx%US%degC_to_C**2)
+    if (stanley) allocate(st%tv%varT(fx%G%isd:fx%G%ied,fx%G%jsd:fx%G%jed,fx%GV%ke), source=0.2*fx%US%degC_to_C**2)
     do k=1,5 ; rho(k) = rho_eos(S_ref_ppt + 0.4*real(k-1)) ; enddo
   else
     do k=1,5 ; rho(k) = fx%GV%Rlay(k) * fx%US%R_to_kg_m3 ; enddo
   endif
-  if (eos) then
+  if (variant == 1) then
     ! A uniform atmospheric pressure, which does not change the force, is used for the Stanley diagnostics.
     allocate(st%p_atm(fx%G%isd:fx%G%ied,fx%G%jsd:fx%G%jed), source=1.0e4*fx%US%Pa_to_RL2_T2)
   endif
@@ -126,7 +133,7 @@ subroutine test_diags(error)
   call check_real(error, err_sal / scale_sal, 0.0, thr=1.0e-8, more="the stored SAL acceleration is s*g*d(SSH)/dx")
   call check_real(error, err_tide / scale_tide, 0.0, thr=1.0e-6, more="the stored tidal acceleration follows the tide")
   deallocate(e_eq, e_sal)
-  if (eos) then
+  if (stanley) then
     deallocate(st%tv%varT) ; st%tv%varT => NULL()
   endif
   call finish_pf(fx, st)
