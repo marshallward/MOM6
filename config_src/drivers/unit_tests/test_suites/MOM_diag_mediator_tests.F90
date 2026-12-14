@@ -181,6 +181,7 @@ subroutine test_register_other(error)
   character(len=8) :: hor_grids(8) ! The horizontal grid codes for a variable description
   character(len=2) :: z_grids(3) ! The vertical grid codes
   character(len=24) :: vname ! The name of a variable
+  type(axes_grp) :: plain_axes ! Axes defined in the test without cell methods
 
   call test_fixture_init(fx, "diagmed_other")
 
@@ -264,6 +265,14 @@ subroutine test_register_other(error)
   id2 = register_diag_field('ocean_model', 'dmr_with_measures_BL', fx%diag%axesBL, fx%Time, 'Layer field at q', &
                             'm', interp_method='none')
   call check(error, id2 > 0, more="a diagnostic with an interpolation method and area has a positive id")
+
+  ! Axes that are defined without cell methods have none, and an identifying string from their handles.
+  call define_axes_group(fx%diag, [fx%diag%axesT1%handles(1), fx%diag%axesT1%handles(2)], plain_axes, &
+                         is_h_point=.true.)
+  call check(error, len_trim(plain_axes%x_cell_method) + len_trim(plain_axes%y_cell_method), 0, &
+             more="axes defined without cell methods have none")
+  call check(error, plain_axes%rank, 2, more="the rank of axes defined from two handles")
+  call check(error, plain_axes%id == fx%diag%axesT1%id, .true., more="the same handles give the same identifier")
 
   call test_fixture_end(fx)
 end subroutine test_register_other
