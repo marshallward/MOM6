@@ -19,8 +19,10 @@ use testdrive, only : error_type, new_unittest, unittest_type
 
 implicit none ; private
 
-public :: collect_tests
+public :: collect_tests, collect_lowmode_test, collect_tidal_test, n_max_cases
 
+integer :: n_max_cases = 100 !< The largest number of cases that a test runs, which a program that registers the
+                         !! diagnostics sets to 1 because they can be registered only once [nondim]
 real, parameter :: tke_W(5) = [1.0, 2.0, 3.0, 4.0, 5.0] * 1.0e-3 !< The energy lost by each mechanism in the column
                          !! (leakage, quadratic drag, wave drag, Froude drag and slopes) [W m-2]
 real, parameter :: eff = 0.2   !< The mixing efficiency of the internal tide losses [nondim]
@@ -35,6 +37,23 @@ subroutine collect_tests(tests)
     new_unittest("low-mode internal tide mixing conserves the energy that it is given", test_lowmode), &
     new_unittest("tidal mixing by the wave drag on the low modes uses the energy that is lost", test_tidal_lowmode) ]
 end subroutine collect_tests
+
+!> Collect the test of the low-mode internal tide mixing alone, for the program that registers the diagnostics, which
+!! can be registered only once in a program
+subroutine collect_lowmode_test(tests)
+  type(unittest_type), allocatable, intent(out) :: tests(:) !< Named tests
+
+  tests = [ new_unittest("low-mode internal tide mixing conserves the energy that it is given", test_lowmode) ]
+end subroutine collect_lowmode_test
+
+!> Collect the test of the tidal mixing by the wave drag on the low modes alone, for the program that registers the
+!! diagnostics
+subroutine collect_tidal_test(tests)
+  type(unittest_type), allocatable, intent(out) :: tests(:) !< Named tests
+
+  tests = [ new_unittest("tidal mixing by the wave drag on the low modes uses the energy that is lost", &
+                         test_tidal_lowmode) ]
+end subroutine collect_tidal_test
 
 !> Set the energy lost by each mechanism in the column [W m-2], with a scale factor
 subroutine set_losses(fx, c, fac)
@@ -63,7 +82,7 @@ subroutine test_lowmode(error)
   integer :: k, is, js, nz, n
 
   nz = 5
-  do n=1,2
+  do n=1,min(2, n_max_cases)
     kmax = merge(1.0, 1.0e-3, n == 1)
     call begin(fx, c, "sd_tides"//char(48+n), [character(len=80) :: it_lines(), &
         'INTERNAL_TIDE_BACKGROUND_DRAG = True', 'INTERNAL_TIDE_WAVE_DRAG = True', 'INTERNAL_TIDE_FROUDE_DRAG = True', &
@@ -140,7 +159,7 @@ subroutine test_tidal_lowmode(error)
   integer, parameter :: nz = 5 ! The number of layers
 
   ! The cases are without the tidal mixing of the low modes, and with it for the energy lost, twice as much and none.
-  do n=1,4
+  do n=1,min(4, n_max_cases)
     call begin(fx, c, "sd_tides_tm"//char(48+n), [character(len=80) :: it_lines(), &
         'INTERNAL_TIDE_WAVE_DRAG = True', 'INTERNAL_TIDES_UPDATE_KD = False', 'MAX_TKE_TO_KD = 1.0e4', &
         'MINTHICK_TKE_TO_KD = 1.0', 'SIMPLE_TKE_TO_KD = True', 'KD_MAX = 1.0', 'MU_ITIDES = 0.1', &
@@ -150,27 +169,35 @@ subroutine test_tidal_lowmode(error)
     is = fx%G%isc ; js = fx%G%jsc
     rho0 = fx%GV%Rho0 * fx%US%R_to_kg_m3
     call check(error, c%CS%use_tidal_mixing, .true., more="the tidal mixing is used")
+    if (n_max_cases < 4) then
+      ! The program that registers the diagnostics runs one case, so the comparisons between cases are not made.
+      call check(error, (c%CS%id_Kd_Work > 0) .and. (c%CS%id_Kd_Work_added > 0) .and. (c%CS%id_maxTKE > 0) .and. &
+                        (c%CS%id_TKE_to_Kd > 0) .and. (c%CS%id_N2 > 0), .true., &
+                 more="the diagnostics of the tidal mixing are registered")
+    endif
     call set_losses(fx, c, merge(2.0, merge(0.0, 1.0, n == 4), n == 3))
     call run_driver(fx, c)
     Kd(:,n) = c%Kd_lay(is,js,:) * fx%GV%HZ_T_to_m2_s
     call finish(fx, c)
   enddo
-  budget = 0.0
-  do k=1,nz
-    N2_lay = merge(0.5, 1.0, (k == 1) .or. (k == nz)) * N2_ref
-    budget = budget + rho0 * (Kd(k,2) - Kd(k,1)) * (N2_lay + omega_s**2) * dz_m
-  enddo
-  call check(error, budget > 0.0, .true., more="the tidal mixing of the low modes adds energy to the mixing [W m-2]")
-  ! The check that the energy used is no more than MU_ITIDES times the wave drag energy is not made: because of the
-  ! bug described above the energy depends on the units, and with rescaled units it exceeds that limit.
-  call check(error, all(Kd(:,2) >= Kd(:,1) - 1.0e-15), .true., more="the low-mode tidal mixing only adds diffusivity")
-  call check(error, Kd(4,2) - Kd(4,1) > Kd(2,2) - Kd(2,1), .true., &
-             more="the added mixing is stronger near the bottom, in layer 4 than in layer 2 [m2 s-1]")
-  call check_real_array(error, Kd(:,3) - Kd(:,1), 2.0 * (Kd(:,2) - Kd(:,1)), &
-                        thr=1.0e-6 * maxval(Kd(:,2) - Kd(:,1)), &
-                        more="twice the energy lost gives twice the added diffusivity [m2 s-1]")
-  call check_real_array(error, Kd(:,4), Kd(:,1), thr=1.0e-12, &
-                        more="without energy lost there is no added tidal mixing [m2 s-1]")
+  if (n_max_cases >= 4) then
+    budget = 0.0
+    do k=1,nz
+      N2_lay = merge(0.5, 1.0, (k == 1) .or. (k == nz)) * N2_ref
+      budget = budget + rho0 * (Kd(k,2) - Kd(k,1)) * (N2_lay + omega_s**2) * dz_m
+    enddo
+    call check(error, budget > 0.0, .true., more="the tidal mixing of the low modes adds energy to the mixing [W m-2]")
+    ! The check that the energy used is no more than MU_ITIDES times the wave drag energy is not made: because of the
+    ! bug described above the energy depends on the units, and with rescaled units it exceeds that limit.
+    call check(error, all(Kd(:,2) >= Kd(:,1) - 1.0e-15), .true., more="the low-mode tidal mixing only adds diffusivity")
+    call check(error, Kd(4,2) - Kd(4,1) > Kd(2,2) - Kd(2,1), .true., &
+               more="the added mixing is stronger near the bottom, in layer 4 than in layer 2 [m2 s-1]")
+    call check_real_array(error, Kd(:,3) - Kd(:,1), 2.0 * (Kd(:,2) - Kd(:,1)), &
+                          thr=1.0e-6 * maxval(Kd(:,2) - Kd(:,1)), &
+                          more="twice the energy lost gives twice the added diffusivity [m2 s-1]")
+    call check_real_array(error, Kd(:,4), Kd(:,1), thr=1.0e-12, &
+                          more="without energy lost there is no added tidal mixing [m2 s-1]")
+  endif
 end subroutine test_tidal_lowmode
 
 end module MOM_set_diffusivity_tides_tests
