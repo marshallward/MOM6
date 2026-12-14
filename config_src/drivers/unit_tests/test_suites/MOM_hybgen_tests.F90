@@ -13,7 +13,9 @@ module MOM_hybgen_tests
 
 use MOM_hybgen_regrid, only : hybgen_regrid_CS, hybgen_column_init, hybgen_column_regrid, cushn
 use MOM_hybgen_unmix,  only : hybgen_unmix_CS, hybgen_column_unmix
-use coord_hycom,       only : hycom_CS, init_coord_hycom, set_hycom_params, build_hycom1_column, end_coord_hycom
+use coord_hycom,       only : hycom_CS, init_coord_hycom, init_3d_coord_hycom, set_hycom_params
+use coord_hycom,       only : build_hycom1_column, end_coord_hycom
+use MOM_grid,          only : ocean_grid_type
 use regrid_interp,     only : interp_CS_type, set_interp_scheme, set_interp_extrap, set_interp_answer_date
 use MOM_remapping,     only : remapping_CS, initialize_remapping, end_remapping
 use MOM_EOS,           only : EOS_type, EOS_manual_init, EOS_LINEAR, calculate_density
@@ -59,7 +61,8 @@ subroutine collect_tests(tests)
     new_unittest("hycom interfaces at least as deep as the z* grid", test_hycom_zstar), &
     new_unittest("hycom maximum depths and thicknesses", test_hycom_maxima), &
     new_unittest("hycom columns with inversions and extreme targets", test_hycom_inversion), &
-    new_unittest("hycom only_improves", test_hycom_only_improves) ]
+    new_unittest("hycom only_improves", test_hycom_only_improves), &
+    new_unittest("hycom with targets that vary in the horizontal", test_hycom_3d) ]
 end subroutine collect_tests
 
 !> Set up the control structure for hybgen_column_regrid with the Hycom default tolerances.
@@ -1020,5 +1023,68 @@ subroutine test_hycom_only_improves(error)
   call end_coord_hycom(CS)
   call end_remapping(remap_CS)
 end subroutine test_hycom_only_improves
+
+!> Check that the HyCOM coordinate with target densities and resolutions that vary in the horizontal gives for each
+!! column the same interfaces as the coordinate with the same targets for all columns, with and without the
+!! only_improves option (whose target anomaly has a separate form for the varying targets), for a column with a
+!! uniform stratification and for one with density steps that are not captured by the piecewise linear profiles.
+subroutine test_hycom_3d(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(hycom_CS), pointer :: CS3 => null() ! The HyCOM coordinate control structure with varying targets
+  type(hycom_CS), pointer :: CS2 => null() ! The HyCOM coordinate control structure with uniform targets
+  type(ocean_grid_type) :: G ! A grid of 3 x 3 ocean points, of which only the extent and mask are set
+  type(EOS_type) :: EOS ! Linear equation of state
+  type(remapping_CS) :: remap_CS ! Remapping control structure
+  type(interp_CS_type) :: interp_CS ! Interpolation controls
+  real :: T(4), S(4), h(4), z(5), p(4), z3(5), z2(5) ! The column and its new grids [degC], [ppt], [m], [Pa]
+  real :: Tnl(4) ! The temperature of a column with density steps [degC]
+  real :: res(4) ! The nominal resolutions [m]
+  real :: tgt(5,2) ! The target densities of the two kinds of column [kg m-3]
+  real, allocatable :: res3(:,:,:), tgt3(:,:,:) ! The nominal resolutions and targets in each column [m], [kg m-3]
+  integer :: ic, io, ix, jy, nk
+  logical :: oi
+  character(len=60) :: lab
+
+  nk = 4
+  G%isd = 1 ; G%ied = 3 ; G%jsd = 1 ; G%jed = 3 ; G%isc = 2 ; G%iec = 2 ; G%jsc = 2 ; G%jec = 2
+  allocate(G%mask2dT(1:3,1:3), source=1.0)
+  call hycom_linear_column(EOS, remap_CS, T, S, h, z, p)
+  call set_plm_interp(interp_CS)
+  Tnl(:) = 20. - ([996.1, 996.5, 996.6, 997.9] - 996.) / 0.2
+  res(:) = [12.0, 10.0, 8.0, 6.0]
+  tgt(:,1) = [995., 996.2, 996.4, 996.6, 997.]
+  tgt(:,2) = [995., 996.4, 996.7, 997.5, 999.]
+  ! The targets and resolutions of the columns at i = 1 and 3 are those of kind 1 and kind 2, respectively
+  allocate(res3(1:3,1:3,nk), tgt3(1:3,1:3,nk+1))
+  do jy=1,3 ; do ix=1,3
+    res3(ix,jy,:) = res(:) * real(ix)
+    tgt3(ix,jy,:) = tgt(:,1) ; if (ix == 3) tgt3(ix,jy,:) = tgt(:,2)
+  enddo ; enddo
+  call init_3d_coord_hycom(CS3, G, nk, res3, tgt3, interp_CS)
+
+  do ic=1,2 ; do io=1,2
+    oi = (io == 2)
+    call set_hycom_params(CS3, only_improves=oi)
+    ! Columns at i = 1 and 3 have the targets of kind 1 and 2, and the resolutions that are 1 and 3 times res
+    do ix=1,3,2
+      call init_coord_hycom(CS2, nk, res * real(ix), tgt(:,merge(1, 2, ix == 1)), interp_CS)
+      call set_hycom_params(CS2, only_improves=oi)
+      lab = "column "//to_string(ic)//", i="//to_string(ix)//", only_improves="//merge("T", "F", oi)
+      z3(:) = 0.0 ; z2(:) = 0.0
+      if (ic == 1) then
+        call build_hycom1_column(CS3, remap_CS, EOS, 4, ix, 2, 40., h, T, S, p, z, z3, h_neglect=1.e-30)
+        call build_hycom1_column(CS2, remap_CS, EOS, 4, 1, 1, 40., h, T, S, p, z, z2, h_neglect=1.e-30)
+      else
+        call build_hycom1_column(CS3, remap_CS, EOS, 4, ix, 2, 40., h, Tnl, S, p, z, z3, h_neglect=1.e-30)
+        call build_hycom1_column(CS2, remap_CS, EOS, 4, 1, 1, 40., h, Tnl, S, p, z, z2, h_neglect=1.e-30)
+      endif
+      call check_real_array(error, z3, z2, more="varying targets match uniform targets, "//trim(lab), thr=1.0e-12)
+      call end_coord_hycom(CS2)
+    enddo
+  enddo ; enddo
+  call end_coord_hycom(CS3)
+  call end_remapping(remap_CS)
+  deallocate(res3, tgt3, G%mask2dT)
+end subroutine test_hycom_3d
 
 end module MOM_hybgen_tests
