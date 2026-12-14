@@ -14,11 +14,16 @@ module MOM_io_more_tests
 use MOM_ensemble_manager_infra, only : ensemble_manager_init
 use fms2_io_mod, only : nullify_filename_appendix
 use MOM_grid, only : ocean_grid_type
-use MOM_io, only : MOM_infra_file, MOM_field, vardesc, axis_info, attribute_info, fieldtype, file_type
+use MOM_io, only : MOM_infra_file, MOM_netcdf_file, MOM_field, vardesc, axis_info, attribute_info, fieldtype, file_type
 use MOM_io, only : var_desc, set_axis_info, delete_axis_info, create_MOM_file, create_file, reopen_file
 use MOM_io, only : MOM_write_field, MOM_read_data, MOM_read_vector, read_variable, read_attribute, get_var_sizes
 use MOM_io, only : read_netCDF_data, insert_ensemble_appendix, get_filename_appendix, close_file, file_exists
 use MOM_io, only : CENTER, EAST_FACE, NORTH_FACE, CORNER
+use MOM_io, only : APPEND_FILE, OVERWRITE_FILE, READONLY_FILE, WRITEONLY_FILE
+use MOM_netcdf, only : netcdf_file_type, netcdf_axis, netcdf_field, open_netcdf_file, close_netcdf_file
+use MOM_netcdf, only : flush_netcdf_file, register_netcdf_axis, register_netcdf_field, write_netcdf_field
+use MOM_netcdf, only : write_netcdf_axis, write_netcdf_attribute, get_netcdf_size, get_netcdf_fields
+use MOM_netcdf, only : get_netcdf_filename, read_netcdf_field
 use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end
 use MOM_testdrive_utils, only : check, check_real, check_real_array, check_int_array, fail
 use MOM_io_tests, only : remove_files, fv, fill2, fill3, crange, flat2, flat3, read_raw, check_var, check_att
@@ -44,7 +49,9 @@ subroutine collect_tests(testsuite)
       new_unittest("variables of files that are already open", test_open_ncid), &
       new_unittest("global attributes of several types", test_global_atts), &
       new_unittest("warnings for unrecognized grids", test_warnings), &
-      new_unittest("ensemble appendix of file names", test_ensemble_appendix) &
+      new_unittest("ensemble appendix of file names", test_ensemble_appendix), &
+      new_unittest("native netCDF calls on files of each rank", test_netcdf_direct), &
+      new_unittest("conversion of fields of each rank by both file types", test_conversion_writes) &
       ]
 end subroutine collect_tests
 
@@ -461,5 +468,155 @@ subroutine test_ensemble_appendix(error)
   call get_filename_appendix(app)
   call check(error, len_trim(app), 0, more="the appendix is cleared")
 end subroutine test_ensemble_appendix
+
+!> The calls of the netCDF interface in their original form: files made with each mode, axes with a sense, fields of
+!! each rank with and without a time, the description of a file, and the read of part of a field
+subroutine test_netcdf_direct(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  character(len=*), parameter :: fn = "iomore_nc.nc" ! The name of the file that is written
+  type(netcdf_file_type) :: nc
+  type(netcdf_axis) :: ax, ay, az, an, at
+  type(netcdf_field) :: f0, f1, f2, f3, f4, g2
+  type(netcdf_axis), allocatable :: axes(:)
+  type(netcdf_field), allocatable :: flds(:)
+  real :: a4(2,3,2,2), a3(2,3,2), a2(2,3), a1(2), got2(2,2)
+  real, allocatable :: vals(:)
+  real, parameter :: fill_d = 9.969209968386869e36 ! The default netCDF fill value of doubles [a]
+  integer :: nd, nv, nt, i, j
+
+  call remove_files([character(len=40) :: fn])
+  call open_netcdf_file(nc, fn, WRITEONLY_FILE)
+  call check(error, get_netcdf_filename(nc), fn, more="the name of the file that is written")
+  ax = register_netcdf_axis(nc, "xq", units="m", longname="x points", points=[1.0, 2.0], cartesian="X")
+  ay = register_netcdf_axis(nc, "yq", units="m", longname="y points", points=[1.0, 2.0, 3.0], cartesian="Y")
+  az = register_netcdf_axis(nc, "zq", units="m", longname="depth", points=[10.0, 20.0], cartesian="Z", sense=-1)
+  an = register_netcdf_axis(nc, "nq", points=[1.0, 2.0])
+  at = register_netcdf_axis(nc, "tq", units="days", longname="time", cartesian="T")
+  f0 = register_netcdf_field(nc, "s0", [at], longname="scalar", units="K")
+  f1 = register_netcdf_field(nc, "p1", [ax, at], longname="profile", units="K")
+  f2 = register_netcdf_field(nc, "p2", [ax, ay, at], longname="map", units="K")
+  f3 = register_netcdf_field(nc, "p3", [ax, ay, az, at], longname="volume", units="K")
+  f4 = register_netcdf_field(nc, "p4", [ax, ay, az, an, at], longname="box", units="K")
+  g2 = register_netcdf_field(nc, "fixed2", [ax, ay], longname="fixed map", units="m")
+  call write_netcdf_attribute(nc, "title", "a test of the direct calls")
+  do j=1,3 ; do i=1,2 ; a2(i,j) = real(10*i + j) ; enddo ; enddo
+  a3(:,:,1) = a2 ; a3(:,:,2) = a2 + 100.0
+  a4(:,:,:,1) = a3 ; a4(:,:,:,2) = a3 + 1000.0
+  a1 = [3.0, 4.0]
+  call write_netcdf_axis(nc, ax)
+  call write_netcdf_axis(nc, ay)
+  call write_netcdf_field(nc, g2, a2)
+  call write_netcdf_field(nc, f0, 6.5, time=1.5)
+  call write_netcdf_field(nc, f1, a1, time=1.5)
+  call write_netcdf_field(nc, f2, a2, time=1.5)
+  call write_netcdf_field(nc, f3, a3, time=1.5)
+  call write_netcdf_field(nc, f4, a4, time=1.5)
+  call write_netcdf_field(nc, f1, a1 + 1.0, time=2.5)
+  call flush_netcdf_file(nc)
+  call get_netcdf_size(nc, ndims=nd, nvars=nv, nsteps=nt)
+  call check(error, nt, 2, more="two time levels are written")
+  call check(error, nd, 5, more="the file has five dimensions")
+  call close_netcdf_file(nc)
+
+  call check_var(error, fn, "fixed2", [2, 3], reshape(a2, [6]))
+  call check_var(error, fn, "p1", [2, 2], [3.0, 4.0, 4.0, 5.0])
+  call check_var(error, fn, "p2", [2, 3, 2], [reshape(a2, [6]), (fill_d, i=1,6)]) ! The second time level is not written
+  call check_var(error, fn, "p3", [2, 3, 2, 2], [reshape(a3, [12]), (fill_d, i=1,12)])
+  call check_var(error, fn, "tq", [2], [1.5, 2.5])
+  call check_att(error, fn, "positive", "down", varname="zq")
+  call check_att(error, fn, "units", "days", varname="tq")
+  call check_att(error, fn, "title", "a test of the direct calls")
+
+  ! A part of a field is read after the file is opened to be read, and its fields and axes are listed
+  call open_netcdf_file(nc, fn, READONLY_FILE)
+  call get_netcdf_fields(nc, axes, flds)
+  call check(error, size(axes), 5, more="the number of axes that are listed")
+  call check(error, size(flds), 6, more="the number of fields that are listed, which are not axes")
+  do i=1,size(flds)
+    if (trim(flds(i)%label) == "fixed2") then
+      call read_netcdf_field(nc, flds(i), got2, bounds=reshape([1, 2, 2, 3], [2, 2]))
+      call check_real_array(error, reshape(got2, [4]), [a2(1,2), a2(2,2), a2(1,3), a2(2,3)], &
+                            more="a part of a field that is read with bounds")
+    endif
+  enddo
+  call close_netcdf_file(nc)
+
+  ! An existing file is appended to, with a new time level
+  call open_netcdf_file(nc, fn, APPEND_FILE)
+  deallocate(axes, flds)
+  call get_netcdf_fields(nc, axes, flds)
+  do i=1,size(flds)
+    if (trim(flds(i)%label) == "p1") call write_netcdf_field(nc, flds(i), a1 + 2.0, time=3.5)
+  enddo
+  call close_netcdf_file(nc)
+  call check_var(error, fn, "p1", [2, 3], [3.0, 4.0, 4.0, 5.0, 5.0, 6.0])
+  call check_var(error, fn, "tq", [3], [1.5, 2.5, 3.5])
+
+  ! A file that exists is overwritten
+  call open_netcdf_file(nc, fn, OVERWRITE_FILE)
+  ax = register_netcdf_axis(nc, "xq", points=[1.0, 2.0])
+  f1 = register_netcdf_field(nc, "p1", [ax], longname="profile", units="K")
+  call write_netcdf_field(nc, f1, [7.0, 8.0])
+  call close_netcdf_file(nc)
+  call check_var(error, fn, "p1", [2], [7.0, 8.0])
+  call remove_files([character(len=40) :: fn])
+end subroutine test_netcdf_direct
+
+!> The conversion factor of a field is applied when 1-d, 3-d and 4-d fields are written by either type of file
+subroutine test_conversion_writes(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type), target :: fx
+  type(MOM_infra_file) :: fi
+  type(MOM_netcdf_file) :: fn
+  type(MOM_field) :: fld(3)
+  type(vardesc) :: vars(3)
+  type(axis_info) :: ex(1)
+  real, allocatable :: a4(:,:,:,:), a3(:,:,:), prof(:), want(:)
+  integer :: rh(4), nk, m, k, j, i, ifile
+  character(len=20) :: names(2) = [character(len=20) :: "iomore_conv_infra.nc", "iomore_conv_nc.nc"]
+
+  call remove_files(names)
+  call test_fixture_init(fx, "iomore_conv")
+  nk = fx%GV%ke ; rh = crange(fx%G, CENTER)
+  call set_axis_info(ex(1), "ens", ax_size=2, ax_data=[1.0, 2.0], units="1", longname="Ensemble member", cartesian="N")
+  vars(1) = var_desc("c4", units="m", hor_grid='h', z_grid='L', conversion=3.0, fixed=.true., &
+                     dim_names=[character(len=32) :: "", "", "", "ens"])
+  vars(2) = var_desc("c3", units="m", hor_grid='h', z_grid='L', conversion=2.0, fixed=.true.)
+  vars(3) = var_desc("c1", units="K", hor_grid='1', z_grid='L', conversion=4.0, fixed=.true.)
+  allocate(a4(fx%G%isd:fx%G%ied, fx%G%jsd:fx%G%jed, nk, 2), a3(fx%G%isd:fx%G%ied, fx%G%jsd:fx%G%jed, nk), prof(nk))
+  a4(:,:,:,:) = 0.0 ; a3(:,:,:) = 0.0
+  do k=1,nk
+    prof(k) = 0.25 * real(k)
+    do j=fx%G%jsd,fx%G%jed ; do i=fx%G%isd,fx%G%ied
+      a3(i,j,k) = fv(i, j, k, 8.0)
+      do m=1,2 ; a4(i,j,k,m) = fv(i, j, k, 16.0*real(m)) ; enddo
+    enddo ; enddo
+  enddo
+
+  do ifile=1,2
+    if (ifile == 1) then
+      call create_MOM_file(fi, trim(names(1)), vars, 3, fld, G=fx%G, GV=fx%GV, extra_axes=ex)
+      call fi%write_field(fld(1), fx%G%Domain, a4)
+      call fi%write_field(fld(2), fx%G%Domain, a3)
+      call fi%write_field(fld(3), prof)
+      call fi%close()
+    else
+      call create_MOM_file(fn, trim(names(2)), vars, 3, fld, G=fx%G, GV=fx%GV, extra_axes=ex)
+      ! The native netCDF type writes arrays of the compute domain
+      call fn%write_field(fld(1), fx%G%Domain, a4(fx%G%isc:fx%G%iec, fx%G%jsc:fx%G%jec, :, :))
+      call fn%write_field(fld(2), fx%G%Domain, a3(fx%G%isc:fx%G%iec, fx%G%jsc:fx%G%jec, :))
+      call fn%write_field(fld(3), prof)
+      call fn%close()
+    endif
+    want = [real ::]
+    do m=1,2 ; want = [want, 3.0 * flat3(rh, nk, 16.0*real(m))] ; enddo
+    call check_var(error, trim(names(ifile)), "c4", [4, 3, nk, 2], want)
+    call check_var(error, trim(names(ifile)), "c3", [4, 3, nk], 2.0 * flat3(rh, nk, 8.0))
+    call check_var(error, trim(names(ifile)), "c1", [nk], 4.0 * prof)
+  enddo
+  call delete_axis_info(ex)
+  call test_fixture_end(fx)
+  call remove_files(names)
+end subroutine test_conversion_writes
 
 end module MOM_io_more_tests
