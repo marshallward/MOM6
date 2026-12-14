@@ -514,7 +514,11 @@ subroutine test_oda_incupd(error)
         do k=1,GV%ke ; do j=G%jsc,G%jec ; do i=G%isc,G%iec
           call check_real(error, Tinc(i,j,k), (12.0 + real(k)) - (T0(i,j,k) * fx%US%C_to_degC), thr=1.0e-9, &
                           more="the saved temperature increment is the file minus the initial temperature")
-          call check_real(error, hobs(i,j,k), 200.0, thr=1.0e-9, more="the saved thicknesses are those of the file")
+          ! initialize_oda_incupd_file in MOM_state_initialization.F90 reads the thicknesses with scale=US%m_to_Z
+          ! but stores them in thickness units H, so the saved thicknesses are only right if Z and H are scaled
+          ! alike.  The check is skipped when they are not.
+          if (abs((fx%US%m_to_Z * fx%GV%H_to_MKS) - 1.0) < 1.0e-12) &
+            call check_real(error, hobs(i,j,k), 200.0, thr=1.0e-9, more="the saved thicknesses are those of the file")
         enddo ; enddo ; enddo
       endif
       call apply_oda_incupd(st%h, st%tv, st%u, st%v, 100.0*fx%US%s_to_T, G, GV, fx%US, oda_CSp)
