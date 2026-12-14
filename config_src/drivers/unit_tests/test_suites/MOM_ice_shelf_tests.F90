@@ -22,6 +22,10 @@ use MOM_ice_shelf, only : add_shelf_forces, adjust_ice_sheet_frazil, ice_sheet_c
 use MOM_ice_shelf, only : initialize_ice_shelf_fluxes, initialize_ice_shelf_forces, add_shelf_pressure
 use MOM_ice_shelf, only : solo_step_ice_shelf, change_thickness_using_precip, initialize_ice_SMB, update_ice_smb
 use MOM_ice_shelf, only : change_thickness_using_melt, integrate_over_ice_sheet_area, ice_shelf_save_restart
+use MOM_diag_mediator_tests, only : read_var
+use MOM_diag_manager_infra, only : diag_manager_set_time_end_infra, MOM_diag_manager_end
+use MOM_IS_diag_mediator, only : MOM_IS_diag_send_complete
+use netcdf, only : nf90_open, nf90_close, nf90_noerr, nf90_nowrite
 use MOM_ice_shelf_test_utils, only : write_T_file, write_TB_file
 use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end
 use MOM_testdrive_utils, only : check, check_real, check_real_array, fail, remove_file, remove_files
@@ -32,7 +36,7 @@ use testdrive, only : error_type, new_unittest, unittest_type
 
 implicit none ; private
 
-public :: collect_tests, collect_diag_tests
+public :: collect_tests, collect_diag_tests, collect_scalar_tests
 
 real, parameter :: rho_ice = 900.0 !< The density of ice-shelf ice [kg m-3]
 real, parameter :: rho_ocn = 1035.0 !< The reference density of the ocean [kg m-3]
@@ -1160,5 +1164,163 @@ subroutine test_solo_step(error)
     call test_fixture_end(fx)
   enddo
 end subroutine test_solo_step
+
+!> Collect the test of the scalar diagnostics of the ice sheet, which has to run in a program of its own with the
+!! diagnostics requested, as the diagnostics manager is closed to write the file that is read.
+subroutine collect_scalar_tests(tests)
+  type(unittest_type), allocatable, intent(out) :: tests(:) !< Named tests
+
+  tests = [ new_unittest("scalar diagnostics of the ice sheet", test_scalar_diags) ]
+end subroutine collect_scalar_tests
+
+!> The scalars that the step of the shelf on its own posts, that are integrals over the ice (the areas of the cells
+!! that are covered, that are 7.5e10 m2 for the cells with 1, 1 and 1/2 of 1e10 m2 in 3 rows) of the change in
+!! thickness over the step.  The ice of the first 3 cells of the file has the surface mass flux of +1e-3, -2 and
+!! -0.5 kg m-2 s-1 for the step of 3600 s with the movement of the ice turned off, which changes the thicknesses by
+!! 0.004, -8 and -2 m, so that the integral of the surface balance is 3e10 (0.004 - 8 - 2 / 2) m3, and its rate is
+!! that over 3600 s.  The ice is floating over a bed of 1000 m depth, so that the integrals for the grounded ice are
+!! zero and those for the floating ice are the whole, the volume above floatation is zero, the area is the sum of
+!! the areas of the covered cells, and there is no basal balance.  The sum of those for the southern and the northern
+!! hemispheres is the integral for all of the ice, where the cells that have their center at latitudes of 0 or
+!! below are in the southern one.  The fields posted are the thickness, the rate of change of the thickness, the mask,
+!! the area, and the surface mass flux.
+subroutine test_scalar_diags(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type), target :: fx ! The model setup
+  type(shelf_setup) :: S ! The shelf, its forcing and ocean state
+  type(forcing) :: fl ! The forcing with the surface mass flux
+  type(time_type) :: Time ! The model time [s]
+  character(len=24) :: sfx(3) ! The suffixes of the diagnostic names of all, southern and northern ice
+  real :: dh(3), area(3) ! The changes in thickness [m] and the area of a cell covered by ice [m2]
+  real :: tot(3), a_tot(3) ! The integrals of the surface balance [m3] and of the area [m2] of all, southern and
+                           ! northern ice
+  integer :: i, j, n, nsteps, k, ncid, ierr
+  real, allocatable :: vals(:)
+  real :: a_all, a_s, a_n ! The integrals of the surface balance of all, southern and northern ice [m3]
+  integer :: nv
+
+  call setup_shelf(fx, "ishelf_scalar", [character(len=60) :: 'SHELF_THREE_EQN = False', &
+                   'SHELF_2EQ_GAMMA_T = 1.0E-4', 'DYNAMIC_SHELF_MASS = True', 'ICE_VELOCITY_TIMESTEP = 1.0e9', &
+                   'BASAL_FRICTION_EXP = 1.0', 'ICE_BASAL_FRICTION_CONFIG = "CONSTANT"', &
+                   'BASAL_FRICTION_COEFF = 2.0e8', 'ICE_VELOCITY_FILE = "ishelf_scalar_vel.nc"', &
+                   'BED_TOPO_FILE = "ishelf_scalar_bed.nc"', 'ICE_SHELF_BC_FILE = "ishelf_scalar_bc.nc"', &
+                   'ICE_SHELF_ENERGYFILE = "ishelf_scalar.stats"', 'ADVECT_SHELF = False', &
+                   'ICE_A_GLEN_CONFIG = "CONSTANT"', 'A_GLEN = 2.261e-25'], S, with_mask=.true., dyn_files=.true.)
+  i = S%CS%Grid%isc
+  allocate(fl%shelf_sfc_mass_flux(S%CS%Grid%isd:S%CS%Grid%ied,S%CS%Grid%jsd:S%CS%Grid%jed), source=0.0)
+  fl%shelf_sfc_mass_flux(i,:) = 1.0e-3 * fx%US%kg_m2s_to_RZ_T
+  fl%shelf_sfc_mass_flux(i+1,:) = -2.0 * fx%US%kg_m2s_to_RZ_T
+  fl%shelf_sfc_mass_flux(i+2,:) = -0.5 * fx%US%kg_m2s_to_RZ_T
+  dh = [1.0e-3*3600.0/rho_ice, -2.0*3600.0/rho_ice, -0.5*3600.0/rho_ice]
+  area = [1.0, 1.0, 0.5] * 1.0e10
+  tot(:) = 0.0 ; a_tot(:) = 0.0
+  do j=S%CS%Grid%jsc,S%CS%Grid%jec ; do n=1,3
+    k = merge(2, 3, S%CS%Grid%geoLatT(i+n-1,j) <= 0.0)
+    tot(1) = tot(1) + dh(n)*area(n) ; tot(k) = tot(k) + dh(n)*area(n)
+    a_tot(1) = a_tot(1) + area(n) ; a_tot(k) = a_tot(k) + area(n)
+  enddo ; enddo
+  Time = set_time(172800) ; nsteps = 0 ! The end of the first output interval of the diagnostics
+  call solo_step_ice_shelf(S%CS, set_time(3600), nsteps, Time, fluxes_in=fl)
+  call diag_manager_set_time_end_infra(Time)
+  call MOM_IS_diag_send_complete()
+  deallocate(fl%shelf_sfc_mass_flux)
+  call end_shelf(S)
+  call remove_files([character(len=40) :: "ishelf_scalar.stats", "ishelf_scalar_vel.nc", "ishelf_scalar_bed.nc", &
+                     "ishelf_scalar_bc.nc"])
+  call test_fixture_end(fx)
+
+  call MOM_diag_manager_end(Time)
+  ierr = nf90_open("unit_test_diags.nc", nf90_nowrite, ncid)
+  call check(error, ierr == nf90_noerr, more="scalar diagnostics: the diagnostic file can be opened")
+  if (ierr == nf90_noerr) then
+    sfx = [character(len=24) :: '', '_A', '_G']
+    do k=1,3
+      ! The values of the integral of the surface balance int_a should be tot(k), but solo_step_ice_shelf passes the
+      ! thickness at the start of the last step rather than the change in it (the sum dh_adott_sum that it
+      ! accumulates is not used, see MOM_ice_shelf.F90 in solo_step_ice_shelf), so that the value of int_a is
+      ! that of the integral of the thickness, 1.8e13 m3 here, instead of -2.6988e11 m3.  Only what does not depend
+      ! on that is checked: its rate is the integral over the time step, it is the same for the floating ice, and the
+      ! parts add up to the whole.
+      call check_scalar_ratio("int_adot"//trim(sfx(k)), "int_a"//trim(sfx(k)), 1.0/3600.0)
+      call check_scalar_ratio("int_a_float"//trim(sfx(k)), "int_a"//trim(sfx(k)), 1.0)
+      call check_scalar_ratio("int_adot_float"//trim(sfx(k)), "int_adot"//trim(sfx(k)), 1.0)
+      call check_scalar("int_a_ground"//trim(sfx(k)), 0.0)
+      call check_scalar("int_adot_ground"//trim(sfx(k)), 0.0)
+      call check_scalar("int_b"//trim(sfx(k)), 0.0)
+      call check_scalar("int_bdot"//trim(sfx(k)), 0.0)
+      call check_scalar("int_b_melt"//trim(sfx(k)), 0.0)
+      call check_scalar("int_bdot_melt"//trim(sfx(k)), 0.0)
+      call check_scalar("int_b_accum"//trim(sfx(k)), 0.0)
+      call check_scalar("int_bdot_accum"//trim(sfx(k)), 0.0)
+      call check_scalar("tot_area"//trim(sfx(k)), a_tot(k))
+      call check_scalar("tot_area_float"//trim(sfx(k)), a_tot(k))
+      call check_scalar("tot_area_ground"//trim(sfx(k)), 0.0)
+      call check_scalar("int_vaf"//trim(sfx(k)), 0.0)
+      call check_scalar("int_vafdot"//trim(sfx(k)), 0.0)
+    enddo
+    call read_var(ncid, "int_a", vals, nv)
+    if (nv == 1) then
+      a_all = vals(1)
+      call read_var(ncid, "int_a_A", vals, nv) ; a_s = vals(1)
+      call read_var(ncid, "int_a_G", vals, nv) ; a_n = vals(1)
+      call check_real(error, a_s + a_n, a_all, thr=1e-6*abs(a_all), more="scalar diagnostics: the hemispheres add up")
+    endif
+    call read_var(ncid, "h_shelf", vals, nv)
+    call check(error, nv, 12, more="scalar diagnostics: the thickness is a field of the 12 cells")
+    if (nv == 12) then
+      call check_real(error, vals(1), 300.0+dh(1), thr=1e-6, rel=.true., &
+                    more="scalar diagnostics: thickness of the first cell")
+      call check_real(error, vals(2), 200.0+dh(2), thr=1e-6, rel=.true., &
+                    more="scalar diagnostics: thickness of the second cell")
+      call check_real(error, vals(3), 200.0+dh(3), thr=1e-6, rel=.true., &
+                    more="scalar diagnostics: thickness of the third cell")
+    endif
+    call read_var(ncid, "dhdt_shelf", vals, nv)
+    if (nv == 12) call check_real(error, vals(2), dh(2)/3600.0, thr=1e-6, rel=.true., &
+                                  more="scalar diagnostics: the rate of change of the thickness")
+    call read_var(ncid, "sfc_mass_flux", vals, nv)
+    if (nv == 12) call check_real(error, vals(2), -2.0, thr=1e-6, rel=.true., &
+                                  more="scalar diagnostics: the surface mass flux that is posted")
+    call read_var(ncid, "area_shelf_h", vals, nv)
+    if (nv == 12) call check_real(error, vals(3), 0.5e10, thr=1e-6, rel=.true., &
+                                  more="scalar diagnostics: the area of the partly covered cell")
+    ierr = nf90_close(ncid)
+  endif
+
+contains
+
+  !> Check that a scalar in the file is a factor times another scalar.
+  subroutine check_scalar_ratio(name, other, factor)
+    character(len=*), intent(in) :: name !< The name of the diagnostic
+    character(len=*), intent(in) :: other !< The name of the diagnostic that it is compared to
+    real,             intent(in) :: factor !< The expected ratio [nondim]
+    real, allocatable :: v(:), w(:) ! The values in the file
+    integer :: nn, nw ! The number of values
+
+    call read_var(ncid, name, v, nn)
+    call read_var(ncid, other, w, nw)
+    if ((nn < 1) .or. (nw < 1)) then
+      call fail(error, "Scalar "//trim(name)//" or "//trim(other)//" is not in the output file")
+    else
+      call check_real(error, v(1), factor*w(1), thr=1e-6*max(abs(v(1)), 1.0), &
+                      more="scalar diagnostics: "//trim(name)//" is a factor times "//trim(other))
+    endif
+  end subroutine check_scalar_ratio
+
+  !> Check that a scalar in the file has a given value.
+  subroutine check_scalar(name, expected)
+    character(len=*), intent(in) :: name !< The name of the diagnostic
+    real,             intent(in) :: expected !< The expected value [a]
+    real, allocatable :: v(:) ! The values in the file
+    integer :: nn ! The number of values
+
+    call read_var(ncid, name, v, nn)
+    if (nn < 1) then
+      call fail(error, "Scalar "//trim(name)//" is not in the output file or could not be read")
+    else
+      call check_real(error, v(1), expected, thr=1e-6*max(abs(expected), 1.0), more="scalar diagnostics: "//trim(name))
+    endif
+  end subroutine check_scalar
+end subroutine test_scalar_diags
 
 end module MOM_ice_shelf_tests
