@@ -27,7 +27,9 @@ use MOM_MEKE_types, only : MEKE_type
 use MOM_open_boundary, only : ocean_OBC_type
 use MOM_stochastics, only : stochastic_CS
 use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end
-use MOM_testdrive_utils, only : check, check_real
+use MOM_testdrive_utils, only : check, check_real, nc_check, remove_file
+use netcdf, only : nf90_create, nf90_def_dim, nf90_def_var, nf90_put_att, nf90_enddef, nf90_put_var, nf90_close
+use netcdf, only : NF90_CLOBBER, NF90_DOUBLE
 use MOM_thickness_diffuse, only : thickness_diffuse, thickness_diffuse_init, thickness_diffuse_end
 use MOM_thickness_diffuse, only : thickness_diffuse_get_KH, thickness_diffuse_CS, streamfn_solver
 use MOM_variables, only : thermo_var_ptrs, cont_diag_ptrs
@@ -82,6 +84,7 @@ subroutine collect_tests(tests)
     new_unittest("flat isopycnals have no transport", test_flat), &
     new_unittest("layered interface diffusion, conservation and energy", test_layered), &
     new_unittest("transport is linear in the diffusivity", test_linear), &
+    new_unittest("diffusivity read from a file", test_read_khth), &
     new_unittest("return flow of the surface layers", test_nkml), &
     new_unittest("stratified density gradients along flat layers", test_eos_gradient), &
     new_unittest("stratified sloped interfaces with uniform layers", test_eos_slopes), &
@@ -663,6 +666,69 @@ subroutine test_linear(error)
     call finish(fx, st)
   enddo
 end subroutine test_linear
+
+!> With READ_KHTH the diffusivity is read from a file at the tracer points and averaged to the faces.  Because
+!! the transport is linear in the diffusivity, the transport at a face is that of a uniform diffusivity K0 times the
+!! mean of the diffusivities in the two cells on either side of the face divided by K0.
+subroutine test_read_khth(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type), target :: fx
+  type(gm_state), target :: st
+  real, parameter :: k0 = 400.0 ! The uniform diffusivity of the reference case [m2 s-1]
+  real, allocatable :: uh1(:,:,:), vh1(:,:,:) ! The transports for the uniform diffusivity [H L2 T-1]
+  real, allocatable :: kf(:,:) ! The diffusivity in the file, with indices of the global domain [m2 s-1]
+  real :: kface, err_u, err_v, sc_u, sc_v ! The diffusivity at a face [m2 s-1], errors and scales of the transports
+  integer :: ni, nj, i, j, k, ncid, dim_x, dim_y, var_x, var_y, var_f
+
+  call setup(fx, st, "gm_khth_ref", std_lines(k0, [character(len=60) :: 'DEBUG = False']), &
+             [2.0, 1.0, 3.0, 0.5], 0.0, 1, .false.)
+  call run_gm(fx, st)
+  allocate(uh1(fx%G%IsdB:fx%G%IedB,fx%G%jsd:fx%G%jed,fx%GV%ke), vh1(fx%G%isd:fx%G%ied,fx%G%JsdB:fx%G%JedB,fx%GV%ke))
+  uh1(:,:,:) = st%CDp%uhGM(:,:,:) ; vh1(:,:,:) = st%CDp%vhGM(:,:,:)
+  ni = fx%G%iec - fx%G%isc + 1 ; nj = fx%G%jec - fx%G%jsc + 1
+  call finish(fx, st)
+
+  allocate(kf(ni,nj))
+  do j=1,nj ; do i=1,ni ; kf(i,j) = k0 * (1.0 + 0.1*real(i) - 0.06*real(j)) ; enddo ; enddo
+  call remove_file("gm_khth_test.nc")
+  call nc_check(nf90_create("gm_khth_test.nc", NF90_CLOBBER, ncid))
+  call nc_check(nf90_def_dim(ncid, "lon", ni, dim_x))
+  call nc_check(nf90_def_dim(ncid, "lat", nj, dim_y))
+  call nc_check(nf90_def_var(ncid, "lon", NF90_DOUBLE, [dim_x], var_x))
+  call nc_check(nf90_put_att(ncid, var_x, "cartesian_axis", "X"))
+  call nc_check(nf90_def_var(ncid, "lat", NF90_DOUBLE, [dim_y], var_y))
+  call nc_check(nf90_put_att(ncid, var_y, "cartesian_axis", "Y"))
+  call nc_check(nf90_def_var(ncid, "khth", NF90_DOUBLE, [dim_x, dim_y], var_f))
+  call nc_check(nf90_enddef(ncid))
+  call nc_check(nf90_put_var(ncid, var_x, [(real(i), i=1,ni)]))
+  call nc_check(nf90_put_var(ncid, var_y, [(real(j), j=1,nj)]))
+  call nc_check(nf90_put_var(ncid, var_f, kf))
+  call nc_check(nf90_close(ncid))
+
+  call setup(fx, st, "gm_khth_file", std_lines(0.0, [character(len=60) :: 'DEBUG = False', 'READ_KHTH = True', &
+             'KHTH_FILE = "gm_khth_test.nc"', 'KHTH_VARIABLE = "khth"']), [2.0, 1.0, 3.0, 0.5], 0.0, 1, .false.)
+  call run_gm(fx, st)
+  err_u = 0.0 ; sc_u = 0.0 ; err_v = 0.0 ; sc_v = 0.0
+  do k=1,fx%GV%ke
+    do j=fx%G%jsc,fx%G%jec ; do i=fx%G%isc,fx%G%iec-1
+      kface = 0.5 * (kf(i-fx%G%isc+1,j-fx%G%jsc+1) + kf(i-fx%G%isc+2,j-fx%G%jsc+1))
+      err_u = max(err_u, abs(st%CDp%uhGM(i,j,k) - uh1(i,j,k) * (kface / k0)))
+      sc_u = max(sc_u, abs(uh1(i,j,k)))
+    enddo ; enddo
+    do j=fx%G%jsc,fx%G%jec-1 ; do i=fx%G%isc,fx%G%iec
+      kface = 0.5 * (kf(i-fx%G%isc+1,j-fx%G%jsc+1) + kf(i-fx%G%isc+1,j-fx%G%jsc+2))
+      err_v = max(err_v, abs(st%CDp%vhGM(i,j,k) - vh1(i,j,k) * (kface / k0)))
+      sc_v = max(sc_v, abs(vh1(i,j,k)))
+    enddo ; enddo
+  enddo
+  call check(error, sc_u > 0.0, .true., more="the reference zonal transport is not zero")
+  call check(error, sc_v > 0.0, .true., more="the reference meridional transport is not zero")
+  call check_real(error, err_u, 0.0, thr=1.0e-10*sc_u, more="zonal transport follows the diffusivity read from a file")
+  call check_real(error, err_v, 0.0, thr=1.0e-10*sc_v, &
+                  more="meridional transport follows the diffusivity read from a file")
+  call finish(fx, st)
+  call remove_file("gm_khth_test.nc")
+end subroutine test_read_khth
 
 !> Check the layers at the top, whose number is that of the mixed layers, which have no streamfunction of their own
 !! but share the return flow of the layers below them, in proportion to the mass that is available in each (the mass
