@@ -50,6 +50,7 @@ public :: collect_adiabatic_tests, collect_layered_tests, collect_ale_tests, col
 public :: collect_unsplit_RK2_tests, collect_sigma_tests, collect_diabfirst_tests, collect_rotated_tests
 public :: collect_ale_rescaled_tests, collect_nonbous_tests, collect_obc_tests, collect_waves_tests
 public :: collect_restart_tests, integration_end
+public :: collect_rk2b_opts_tests, collect_waves_pgf_tests, collect_nonbous_obc_tests
 public :: collect_ale_opts_tests, collect_nonbous_opts_tests, collect_rotated_obc_tests
 
 !> The description of a run of the model
@@ -81,6 +82,9 @@ type :: run_spec
   real :: geo_heat = 0.0        !< The geothermal heat flux, GEOTHERMAL_SCALE, if it is used [W m-2]
   real :: p_atm = 0.0           !< A uniform atmospheric pressure on the ocean surface, which is applied for the
                                 !! whole run and must raise the sea level by p_atm / (rho g) [Pa]
+  logical :: check_shear = .true. !< If true, check that the surface flow is at least the depth mean flow
+  logical :: wind_angle = .false. !< If true, the mechanical forcing has the angle of the wind stress to the wave
+                                !! direction, as the non-local momentum mixing needs
   logical :: p_atm_eos = .false. !< If true, the density in the sea level correction is from the equation of
                                 !! state, as with CALC_RHO_FOR_SEA_LEVEL
 end type run_spec
@@ -253,6 +257,28 @@ subroutine collect_rotated_obc_tests(tests)
   tests = [ new_unittest("rotated layered model with open boundaries for temperature and salinity", &
                          test_rotated_obc) ]
 end subroutine collect_rotated_obc_tests
+
+!> Collect the test of the alternate split RK2 model with many optional settings
+subroutine collect_rk2b_opts_tests(tests)
+  type(unittest_type), allocatable, intent(out) :: tests(:) !< Named tests
+
+  tests = [ new_unittest("alternate split RK2 model with a boundary layer scheme and many optional settings", &
+                         test_rk2b_opts) ]
+end subroutine collect_rk2b_opts_tests
+
+!> Collect the test of an ALE model with a pressure force from the Stokes drift
+subroutine collect_waves_pgf_tests(tests)
+  type(unittest_type), allocatable, intent(out) :: tests(:) !< Named tests
+
+  tests = [ new_unittest("ALE model with a Stokes drift pressure force", test_waves_pgf) ]
+end subroutine collect_waves_pgf_tests
+
+!> Collect the test of a non-Boussinesq model with open boundaries
+subroutine collect_nonbous_obc_tests(tests)
+  type(unittest_type), allocatable, intent(out) :: tests(:) !< Named tests
+
+  tests = [ new_unittest("non-Boussinesq split RK2 model with open boundaries on all sides", test_nonbous_obc) ]
+end subroutine collect_nonbous_obc_tests
 
 !> Collect the test of a restart round trip
 subroutine collect_restart_tests(tests)
@@ -575,7 +601,8 @@ subroutine test_ale_opts(error)
     'DEBUG_TRUNCATIONS = True', 'WRITE_GEOM = 2', 'REMAP_AUXILIARY_VARS = True', 'REMAP_UV_USING_OLD_ALG = True', &
     'DT_TRACER_ADVECT = 3600.0', 'USE_MEKE = True', 'GLOBAL_INDEXING = True', 'USE_PSURF_IN_EOS = True', &
     'HMIX_SFC_PROP = 30.0', 'SURFACE_ANSWER_DATE = 20181231', &
-    'CALC_RHO_FOR_SEA_LEVEL = True', 'BOUND_SALINITY = True', 'DEBUG = True']
+    'CALC_RHO_FOR_SEA_LEVEL = True', 'BOUND_SALINITY = True', 'DEBUG = True', 'BEGW = 0.3', &
+    'VISC_REM_TIMESTEP_BUG = True', 'SET_DTBT_USE_BT_CONT = True', 'NONBLOCKING_UPDATES = True']
   spec%p_atm = 2000.0 ; spec%p_atm_eos = .true.
   call run_model(spec, res)
 
@@ -640,6 +667,95 @@ subroutine test_rotated_obc(error)
 
   call check_state(error, res, spec, "rotated open boundaries")
 end subroutine test_rotated_obc
+
+!> The alternate split RK2 model with an ePBL boundary layer scheme, the non-local momentum mixing, a weighting of
+!! the thicknesses of the pressure force, non-blocking halo updates, the transport of the barotropic continuity in
+!! the time step of the barotropic solver and the debugging output.
+subroutine test_rk2b_opts(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(run_spec) :: spec ! The run to make
+  type(run_result) :: res ! The results of the run
+
+  spec%name = "rk2b_opts"
+  spec%params = [character(len=120) :: &
+    'SPLIT = True', 'SPLIT_RK2B = True', 'USE_POROUS_BARRIER = False', 'NIGLOBAL = 8', 'NJGLOBAL = 6', 'NK = 6', &
+    'NIHALO = 4', 'NJHALO = 4', 'DT = 900.0', 'DT_THERM = 1800.0', 'DIABATIC_FIRST = True', &
+    'USE_REGRIDDING = True', 'COORD_CONFIG = "ALE"', 'REGRIDDING_COORDINATE_MODE = "Z*"', &
+    'THICKNESS_CONFIG = "uniform"', 'TS_CONFIG = "linear"', 'ENERGETICS_SFC_PBL = True', &
+    'T_TOP = 20.0', 'T_RANGE = 10.0', 'S_TOP = 35.0', 'S_RANGE = 1.0', 'MAXIMUM_DEPTH = 1000.0', &
+    'KV = 1.0E-04', 'HBBL = 10.0', 'HMIX_FIXED = 0.5', 'KD = 2.0E-05', 'C_P = 3925.0', 'MAXVEL = 10.0', &
+    'BEGW = 0.3', 'SET_DTBT_USE_BT_CONT = True', 'NONBLOCKING_UPDATES = True', &
+    'DTBT_RESET_PERIOD = 7200.0', 'INTERPOLATE_P_SURF = True', 'HFREEZE = 20.0', 'DEBUG = True', &
+    'EQN_OF_STATE = "WRIGHT"']
+  spec%dt = 900.0 ; spec%dt_forcing = 3600.0 ; spec%dt_therm = 1800.0 ; spec%n_rest = 2 ; spec%n_forced = 3
+  spec%split_calls = .true. ; spec%diabatic_first = .true. ; spec%use_temp = .true. ; spec%check_melt = .false.
+  spec%taux = 0.1 ; spec%heat = -50.0
+  ! The alternate split RK2 stepper does not supply the full impulse of the wind with more than one barotropic substep
+  ! (see test_diabfirst), so the momentum is not checked.
+  spec%check_momentum = .false.
+  call run_model(spec, res)
+
+  call check_state(error, res, spec, "alternate split RK2 options")
+end subroutine test_rk2b_opts
+
+!> An ALE model with a prescribed Stokes drift that also adds the pressure force of the Stokes drift.
+subroutine test_waves_pgf(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(run_spec) :: spec ! The run to make
+  type(run_result) :: res ! The results of the run
+
+  spec%name = "waves_pgf"
+  spec%params = [character(len=120) :: &
+    'SPLIT = True', 'USE_POROUS_BARRIER = False', 'NIGLOBAL = 8', 'NJGLOBAL = 6', 'NK = 5', &
+    'NIHALO = 4', 'NJHALO = 4', 'DT = 1800.0', 'USE_WAVES = True', 'WAVE_METHOD = "TEST_PROFILE"', &
+    'STOKES_PGF = True', 'PASSIVE_STOKES_PGF = False', 'USE_REGRIDDING = True', 'COORD_CONFIG = "ALE"', &
+    'REGRIDDING_COORDINATE_MODE = "Z*"', 'BEGW = 0.5', 'FPMIX = True', &
+    'THICKNESS_CONFIG = "uniform"', 'TS_CONFIG = "linear"', 'ENERGETICS_SFC_PBL = True', &
+    'T_TOP = 20.0', 'T_RANGE = 10.0', 'S_TOP = 35.0', 'S_RANGE = 1.0', 'MAXIMUM_DEPTH = 1000.0', &
+    'KV = 1.0E-04', 'HBBL = 10.0', 'HMIX_FIXED = 0.5', 'KD = 2.0E-05', 'C_P = 3925.0', 'MAXVEL = 10.0', &
+    'HFREEZE = 20.0']
+  spec%dt = 1800.0 ; spec%dt_forcing = 3600.0 ; spec%n_rest = 2 ; spec%n_forced = 3
+  spec%use_temp = .true. ; spec%check_melt = .false. ; spec%wind_angle = .true.
+  ! The non-local momentum mixing, with the Stokes drift of this test, leaves the mean surface flow (0.33 mm s-1) below
+  ! a third of the depth mean (1.04 mm s-1) after nine hours, with the stress of 0.1 Pa, so that check is left out.
+  spec%check_shear = .false.
+  spec%taux = 0.1 ; spec%heat = -50.0
+  spec%check_momentum = .false.
+  ! The Stokes drift of the wave model forces a velocity even before the wind stress is applied
+  spec%rest_tol = 1.0e-9
+  call run_model(spec, res)
+
+  call check_state(error, res, spec, "Stokes pressure force")
+end subroutine test_waves_pgf
+
+!> A non-Boussinesq split RK2 model with open boundaries with zero inflow on all four sides, which must remain at
+!! rest and conserve its mass, with the debugging output of the open boundaries and non-blocking halo updates.
+subroutine test_nonbous_obc(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(run_spec) :: spec ! The run to make
+  type(run_result) :: res ! The results of the run
+
+  spec%name = "nonbous_obc"
+  spec%params = [character(len=120) :: &
+    'REENTRANT_X = False', 'SPLIT = True', 'USE_POROUS_BARRIER = False', 'ENABLE_THERMODYNAMICS = False', &
+    'ADIABATIC = True', 'BOUSSINESQ = False', 'NIGLOBAL = 8', 'NJGLOBAL = 6', 'NK = 3', 'NIHALO = 4', 'NJHALO = 4', &
+    'DT = 600.0', 'DTBT_RESET_PERIOD = -1.0', 'COORD_CONFIG = "gprime"', 'GFS = 0.5', 'GINT = 0.5', &
+    'MAXIMUM_DEPTH = 300.0', 'KV = 1.0E-04', 'HBBL = 10.0', 'HMIX_FIXED = 1.0', 'MAXVEL = 10.0', &
+    'DEBUG = True', 'DEBUG_OBCS = True', 'OBC_DEBUGGING_TESTS = True', 'NONBLOCKING_UPDATES = True', &
+    'OBC_NUMBER_OF_SEGMENTS = 4', 'OBC_SEGMENT_001 = "J=6,I=8:0,FLATHER,ORLANSKI"', &
+    'OBC_SEGMENT_002 = "J=0,I=0:8,FLATHER,ORLANSKI"', 'OBC_SEGMENT_003 = "I=8,J=0:6,FLATHER,ORLANSKI"', &
+    'OBC_SEGMENT_004 = "I=0,J=6:0,FLATHER,ORLANSKI"', &
+    'OBC_SEGMENT_001_DATA = "U=value:0.0,V=value:0.0,SSH=value:0.0"', &
+    'OBC_SEGMENT_002_DATA = "U=value:0.0,V=value:0.0,SSH=value:0.0"', &
+    'OBC_SEGMENT_003_DATA = "U=value:0.0,V=value:0.0,SSH=value:0.0"', &
+    'OBC_SEGMENT_004_DATA = "U=value:0.0,V=value:0.0,SSH=value:0.0"']
+  spec%dt = 600.0 ; spec%dt_forcing = 1800.0 ; spec%n_rest = 2 ; spec%n_forced = 3
+  spec%taux = 0.0
+  spec%sea_lev_tol = 1.0e-4
+  call run_model(spec, res)
+
+  call check_state(error, res, spec, "non-Boussinesq open boundaries")
+end subroutine test_nonbous_obc
 
 !> An ALE model with a prescribed Stokes drift profile and the time derivative of the Stokes drift.
 subroutine test_waves(error)
@@ -891,7 +1007,8 @@ subroutine check_state(error, res, spec, label)
   endif
   if (spec%taux /= 0.0) then
     ! Wind stress drives the surface flow along the wind, and the surface flow is at least the depth mean.
-    call check(error, res%u_sfc_mean >= 0.99*res%u_bt_expected, more=label//": surface flow is at least the depth mean")
+    if (spec%check_shear) &
+      call check(error, res%u_sfc_mean >= 0.99*res%u_bt_expected, more=label//": surface flow is at least the depth mean")
     call check_real(error, res%v_sfc_max, 0.0, more=label//": a zonal wind on a non-rotating ocean drives no v", &
                     thr=1.0e-9)
   endif
@@ -964,6 +1081,7 @@ subroutine run_model(spec, res)
   call allocate_mech_forcing(G, forces, stress=.true., ustar=GV%Boussinesq, press=.true., tau_mag=.not.GV%Boussinesq)
   call allocate_forcing_type(G, fluxes, ustar=GV%Boussinesq, tau_mag=.not.GV%Boussinesq, fix_accum_bug=.true.)
   if (spec%p_atm /= 0.0) forces%p_surf_SSH => forces%p_surf
+  if (spec%wind_angle) allocate(forces%omega_w2x(G%isd:G%ied,G%jsd:G%jed), source=0.0)
   if (use_temp) call allocate_forcing_type(G, fluxes, water=.true., heat=.true., press=.true.)
 
   ! The surface state has the vertically integrated fields and, with thermodynamics, the melt potential
