@@ -640,7 +640,8 @@ subroutine test_rho_bottom(error)
                          ! density [R ~> kg m-3] and the thickness of the bottom layer [H ~> m or kg m-2]
   integer, allocatable :: k_bot(:) ! The index of the top layer of the bottom boundary layer
   real :: hk(5), rho_exp ! The thicknesses of the layers [H ~> m or kg m-2] and the expected density [kg m-3]
-  integer :: k, is, js, isd, ied
+  real :: mask_save ! The mask of the point that is made land [nondim]
+  integer :: k, is, js, isd, ied, ie
 
   call test_fixture_init(fx, "ih_rho_bot", eos_lines)
   call set_up_state(fx, st, 20.0)
@@ -695,6 +696,28 @@ subroutine test_rho_bottom(error)
   if (.not.(fx%GV%Boussinesq .or. fx%GV%semi_Boussinesq)) rho_exp = sum(hk) / sum([(hk(k) / st%rho(k), k=1,5)])
   call check_real(error, Rho_bot(is) * fx%US%R_to_kg_m3, rho_exp, thr=1.0e-9, rel=.true., &
                   more="the column density [kg m-3]")
+
+  ! A massless layer at the bottom has no thickness to add to the bottom boundary layer, so the boundary layer is
+  ! 0.6 of the layer above, and a point on land has the thickness of the roundoff limit and, if the equation of
+  ! state is used for the specific volume, no density (the density of a Boussinesq fluid is always the reference).
+  ie = fx%G%iec
+  dz(ie,5) = 0.0 ; st%h(ie,js,5) = 0.0
+  dz_avg(:) = 0.6*dz(:,4)
+  mask_save = fx%G%mask2dT(is,js) ; fx%G%mask2dT(is,js) = 0.0
+  call find_rho_bottom(fx%G, fx%GV, fx%US, st%tv, st%h, dz, pres, dz_avg, js, Rho_bot, h_bot, k_bot)
+  fx%G%mask2dT(is,js) = mask_save
+  call check_real(error, h_bot(ie) / hk(4), 0.6, thr=1.0e-9, more="a massless bottom layer adds nothing")
+  call check(error, k_bot(ie) == 4, more="the boundary layer starts in the layer above a massless layer")
+  rho_exp = fx%GV%Rho0 * fx%US%R_to_kg_m3
+  if (.not.(fx%GV%Boussinesq .or. fx%GV%semi_Boussinesq)) rho_exp = st%rho(4)
+  call check_real(error, Rho_bot(ie) * fx%US%R_to_kg_m3, rho_exp, thr=1.0e-9, rel=.true., &
+                  more="the density of the boundary layer above a massless layer [kg m-3]")
+  call check_real(error, h_bot(is) / fx%GV%H_subroundoff, 1.0, thr=1.0e-9, &
+                  more="the thickness at a point on land is the roundoff limit")
+  rho_exp = fx%GV%Rho0 * fx%US%R_to_kg_m3
+  if (.not.(fx%GV%Boussinesq .or. fx%GV%semi_Boussinesq)) rho_exp = 0.0
+  call check_real(error, Rho_bot(is) * fx%US%R_to_kg_m3, rho_exp, thr=1.0e-9, &
+                  more="the density at a point on land [kg m-3]")
   call clean_up_state(st)
   call test_fixture_end(fx)
 end subroutine test_rho_bottom

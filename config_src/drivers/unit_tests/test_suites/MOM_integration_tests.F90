@@ -51,6 +51,7 @@ public :: collect_unsplit_RK2_tests, collect_sigma_tests, collect_diabfirst_test
 public :: collect_ale_rescaled_tests, collect_nonbous_tests, collect_obc_tests, collect_waves_tests
 public :: collect_restart_tests, integration_end
 public :: collect_rk2b_obc_tests, collect_rk2b_opts_tests, collect_waves_pgf_tests, collect_nonbous_obc_tests
+public :: collect_unsplit_obc_tests
 public :: collect_ale_opts_tests, collect_nonbous_opts_tests, collect_rotated_obc_tests
 
 !> The description of a run of the model
@@ -185,6 +186,13 @@ subroutine collect_unsplit_tests(tests)
 
   tests = [ new_unittest("unsplit RK3 ALE model", test_unsplit) ]
 end subroutine collect_unsplit_tests
+
+!> Collect the tests of an unsplit RK3 layered model with open boundaries
+subroutine collect_unsplit_obc_tests(tests)
+  type(unittest_type), allocatable, intent(out) :: tests(:) !< Named tests
+
+  tests = [ new_unittest("unsplit RK3 layered model with open boundaries", test_unsplit_obc) ]
+end subroutine collect_unsplit_obc_tests
 
 !> Collect the tests of an unsplit RK2 layered model
 subroutine collect_unsplit_RK2_tests(tests)
@@ -567,6 +575,47 @@ subroutine test_nonbous(error)
 
   call check_state(error, res, spec, "non-Boussinesq")
 end subroutine test_nonbous
+
+!> An unsplit layered model with open boundaries with zero inflow on all four sides, with the RK3 or the RK2 time
+!! stepper, which must remain at rest and conserve its mass.  The boundary data are updated and the normal
+!! components of the accelerations are zeroed on the open boundaries in each stage of the stepper.  Only the RK3
+!! stepper is run, because the RK2 one has a production bug: initialize_dyn_unsplit_RK2 does not set its
+!! update_OBC_CSp from its argument, so that step_MOM_dyn_unsplit_RK2 with open boundaries passes an unassociated
+!! pointer to update_OBC_data (MOM_dynamics_unsplit_RK2.F90, line 329), which is dereferenced and crashes.
+subroutine run_unsplit_obc(error, name, use_rk2)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  character(len=*), intent(in) :: name !< The name of the run
+  logical, intent(in) :: use_rk2 !< If true, use the RK2 time stepper, and otherwise the RK3 one
+  type(run_spec) :: spec ! The run to make
+  type(run_result) :: res ! The results of the run
+
+  spec%name = name
+  spec%params = [character(len=120) :: &
+    'SPLIT = False', merge('USE_RK2 = True ', 'USE_RK2 = False', use_rk2), 'USE_POROUS_BARRIER = False', &
+    'REENTRANT_X = False', 'ENABLE_THERMODYNAMICS = False', 'ADIABATIC = True', 'NIGLOBAL = 8', 'NJGLOBAL = 6', &
+    'NK = 3', 'NIHALO = 4', 'NJHALO = 4', 'DT = 600.0', 'COORD_CONFIG = "gprime"', 'GFS = 0.5', 'GINT = 0.5', &
+    'MAXIMUM_DEPTH = 300.0', 'KV = 1.0E-04', 'HBBL = 10.0', 'HMIX_FIXED = 1.0', 'MAXVEL = 10.0', &
+    'BOTTOMDRAGLAW = False', &
+    'OBC_NUMBER_OF_SEGMENTS = 4', 'OBC_SEGMENT_001 = "J=6,I=8:0,FLATHER,ORLANSKI"', &
+    'OBC_SEGMENT_002 = "J=0,I=0:8,FLATHER,ORLANSKI"', 'OBC_SEGMENT_003 = "I=8,J=0:6,FLATHER,ORLANSKI"', &
+    'OBC_SEGMENT_004 = "I=0,J=6:0,FLATHER,ORLANSKI"', &
+    'OBC_SEGMENT_001_DATA = "U=value:0.0,V=value:0.0,SSH=value:0.0"', &
+    'OBC_SEGMENT_002_DATA = "U=value:0.0,V=value:0.0,SSH=value:0.0"', &
+    'OBC_SEGMENT_003_DATA = "U=value:0.0,V=value:0.0,SSH=value:0.0"', &
+    'OBC_SEGMENT_004_DATA = "U=value:0.0,V=value:0.0,SSH=value:0.0"']
+  spec%dt = 600.0 ; spec%dt_forcing = 1800.0 ; spec%n_rest = 2 ; spec%n_forced = 3
+  spec%taux = 0.0
+  call run_model(spec, res)
+
+  call check_state(error, res, spec, name)
+end subroutine run_unsplit_obc
+
+!> An unsplit RK3 layered model with open boundaries
+subroutine test_unsplit_obc(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+
+  call run_unsplit_obc(error, "unsplit_obc", .false.)
+end subroutine test_unsplit_obc
 
 !> A layered split RK2 model with open boundaries with zero inflow on all four sides, which must remain at
 !! rest and conserve its mass.
