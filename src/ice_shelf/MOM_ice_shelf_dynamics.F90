@@ -49,6 +49,8 @@ public :: calc_shelf_driving_stress, update_velocity_masks, ice_shelf_solve_oute
 public :: calc_shelf_basal_prefactors, calc_shelf_taub, interpolate_H_to_B, ice_shelf_advect
 public :: slope_limiter, quad_area, bilinear_shape_functions, update_OD_ffrac, update_OD_ffrac_uncoupled
 public :: ice_shelf_temp, initialize_diagnostic_fields, ice_visc_diag
+public :: compute_basal_coef, sum_square_matrix, CG_action_subgrid_basal, CG_diagonal_subgrid_basal
+public :: bilinear_shape_functions_subgrid
 #endif
 
 ! SSA inner solver flags

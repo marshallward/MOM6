@@ -22,13 +22,15 @@ use MOM_ice_shelf_dynamics, only : slope_limiter, quad_area, bilinear_shape_func
 use MOM_ice_shelf_dynamics, only : update_OD_ffrac_uncoupled, ice_time_step_CFL, change_in_draft
 use MOM_ice_shelf_dynamics, only : ice_shelf_min_thickness_calve, calve_to_mask, volume_above_floatation
 use MOM_ice_shelf_dynamics, only : masked_var_grounded, IS_dynamics_post_data, ice_visc_diag
-use MOM_ice_shelf_dynamics, only : initialize_diagnostic_fields
+use MOM_ice_shelf_dynamics, only : initialize_diagnostic_fields, shelf_advance_front, ice_shelf_temp
+use MOM_ice_shelf_dynamics, only : write_ice_shelf_energy, compute_basal_coef, sum_square_matrix
+use MOM_ice_shelf_dynamics, only : CG_action_subgrid_basal, CG_diagonal_subgrid_basal, bilinear_shape_functions_subgrid
 use MOM_IS_diag_mediator, only : diag_ctrl, MOM_IS_diag_mediator_init, MOM_IS_diag_mediator_end
 use MOM_IS_diag_mediator, only : MOM_IS_diag_mediator_infrastructure_init, set_IS_axes_info
 use MOM_ice_shelf_state, only : ice_shelf_state, ice_shelf_state_init, ice_shelf_state_end
 use MOM_restart, only : MOM_restart_CS, restart_init
 use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end
-use MOM_testdrive_utils, only : check, check_real, check_real_array, fail
+use MOM_testdrive_utils, only : check, check_real, check_real_array, fail, remove_file
 use MOM_time_manager, only : time_type, set_time
 use testdrive, only : error_type, new_unittest, unittest_type
 
@@ -66,7 +68,15 @@ subroutine collect_tests(tests)
     new_unittest("thickness advection and front movement", test_advect), &
     new_unittest("iceberg calving of the front", test_calve_bergs), &
     new_unittest("calving by thickness and by mask", test_calving), &
-    new_unittest("time step, draft, volume above floatation", test_diagnostics) ]
+    new_unittest("time step, draft, volume above floatation", test_diagnostics), &
+    new_unittest("ice flowing into partial cells and overflow", test_front_overflow), &
+    new_unittest("driving stress of a shelf with ends and options", test_driving_stress_more), &
+    new_unittest("velocity masks from the face codes", test_velocity_masks), &
+    new_unittest("temperature advection and snow accumulation", test_temperature), &
+    new_unittest("energy and mass file", test_energy_file), &
+    new_unittest("basal friction coefficients and matrix sums", test_basal_coef), &
+    new_unittest("sub-grid shape functions", test_subgrid_shape), &
+    new_unittest("sub-grid basal friction of partly grounded elements", test_subgrid_basal) ]
 end subroutine collect_tests
 
 !> Collect the test of the diagnostics, which has to run in a program of its own with the diagnostics requested
@@ -815,5 +825,691 @@ subroutine test_diagnostics_post(error)
   call check_real(error, visc(G%isc+7,G%jsc), 0.0, more="diagnostics: the viscosity is zero where there is no ice")
   call end_dyn(fx, D)
 end subroutine test_diagnostics_post
+
+
+!> Fill the cells i0 to i0+n_ice-1 of the middle row of the grid with ice of thickness h0 + slope*n, where n is the
+!! number of cells from the first, and leave all the other cells empty.  The thickness is in m and the slope in m per
+!! cell.
+subroutine fill_row(fx, D, i0, n_ice, h0, slope)
+  type(test_fixture_type), intent(in)    :: fx !< The model setup
+  type(dyn_setup),         intent(inout) :: D  !< The shelf state and dynamics
+  integer,                 intent(in)    :: i0 !< The i-index of the first cell with ice
+  integer,                 intent(in)    :: n_ice !< The number of cells of ice
+  real,                    intent(in)    :: h0 !< The thickness in the first cell [m]
+  real,                    intent(in)    :: slope !< The increase of the thickness from cell to cell [m]
+  integer :: i, j
+
+  j = fx%G%jsc + 1
+  do i=i0,i0+n_ice-1
+    D%ISS%hmask(i,j) = 1.0
+    D%ISS%h_shelf(i,j) = (h0 + slope*real(i - i0)) * fx%US%m_to_Z
+    D%ISS%area_shelf_h(i,j) = fx%G%areaT(i,j)
+    D%ISS%mass_shelf(i,j) = D%ISS%h_shelf(i,j) * (rho_ice * fx%US%kg_m3_to_R)
+  enddo
+end subroutine fill_row
+
+!> The ice that flows into a cell that is partly covered with ice and that fills it is shared among the cells that it
+!! can flow into: the empty neighbors and the faces that are stress boundaries.  With the interior faces masked as such
+!! (so that the faces beside the partial cell are not counted), a cell that has 0.9 of its area covered and receives
+!! ice of 0.3 of the volume of a full cell is completely covered, and the excess of 0.2 of the volume of a full cell
+!! is divided among the 3 empty neighbors, each of which is then partly covered with 0.2/3 of its area.  The volume of
+!! ice is conserved.  A cell that is empty and receives ice from two neighbors of different thicknesses is covered
+!! over the fraction that the ice fills, with the thickness that is the mean of the thicknesses of the neighbors that
+!! is weighted by the fluxes: (30 A 300 + 10 A 100) / 40 A = 250 m, and an area 40 A / 250 m.  A cell with no empty
+!! neighbors and no stress boundary has nowhere to put the excess, so that its thickness increases to 360 m.  A cell
+!! that receives just enough to be full has the thickness of the ice that flowed in.
+subroutine test_front_overflow(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type), target :: fx ! The model setup
+  type(dyn_setup) :: D ! The shelf state and dynamics
+  type(ocean_grid_type), pointer :: G => NULL() ! The grid
+  real, allocatable :: uh(:,:), vh(:,:) ! The accumulated ice volume fluxes through the faces [Z L2 ~> m3]
+  real :: A, m3 ! The area of a cell [m2] and the conversion of a volume from m3 to [Z L2 ~> m3]
+  real :: vol0, vol1 ! The volume of ice before and after [m3]
+  integer :: i, j, ic, jc, pass
+
+  do pass=1,4
+    call setup_dyn(fx, "idyn_front", [character(len=60) :: 'DEBUG_IS = False'], D)
+    G => fx%G
+    A = G%areaT(G%isc,G%jsc) * fx%US%L_to_m**2
+    m3 = fx%US%m_to_Z * fx%US%m_to_L**2
+    jc = G%jsc + 1 ; ic = G%isc + 3
+    allocate(uh(G%IsdB:G%IedB,G%jsd:G%jed), source=0.0)
+    allocate(vh(G%isd:G%ied,G%JsdB:G%JedB), source=0.0)
+    call fill_slab(fx, D, 3, 300.0, 0.0)
+    select case (pass)
+      case (1)
+        D%ISS%hmask(ic,jc) = 2.0 ; D%ISS%h_shelf(ic,jc) = 300.0*fx%US%m_to_Z
+        D%ISS%area_shelf_h(ic,jc) = 0.9 * G%areaT(ic,jc)
+      case (2)
+        D%ISS%hmask(ic,jc-1) = 1.0 ; D%ISS%h_shelf(ic,jc-1) = 100.0*fx%US%m_to_Z
+        D%ISS%area_shelf_h(ic,jc-1) = G%areaT(ic,jc-1)
+      case (3)
+        ic = G%isc + 1
+        D%ISS%hmask(ic,jc) = 2.0 ; D%ISS%h_shelf(ic,jc) = 300.0*fx%US%m_to_Z
+        D%ISS%area_shelf_h(ic,jc) = 0.9 * G%areaT(ic,jc)
+      case (4)
+        D%ISS%hmask(ic,jc) = 2.0 ; D%ISS%h_shelf(ic,jc) = 300.0*fx%US%m_to_Z
+        D%ISS%area_shelf_h(ic,jc) = 0.5 * G%areaT(ic,jc)
+    end select
+    call finish_dyn(fx, D)
+    ! The masks of the faces are set from the masks of the cells as they are before the advance of the front, with
+    ! stress boundaries on the faces of the cells that are next to partly covered or empty cells.  These are cleared
+    ! so that only the empty cells are candidates to receive the excess.
+    D%dCS%u_face_mask(:,:) = 0.0 ; D%dCS%v_face_mask(:,:) = 0.0
+    vol0 = 0.0
+    do j=G%jsc,G%jec ; do i=G%isc,G%iec
+      vol0 = vol0 + D%ISS%h_shelf(i,j)*D%ISS%area_shelf_h(i,j) * fx%US%Z_to_m*fx%US%L_to_m**2
+    enddo ; enddo
+    select case (pass)
+      case (1) ; uh(ic-1,jc) = 0.3*A*300.0*m3
+      case (2) ; uh(ic-1,jc) = 0.1*A*300.0*m3 ; vh(ic,jc-1) = 0.1*A*100.0*m3
+      case (3) ; uh(ic-1,jc) = 0.3*A*300.0*m3
+      case (4) ; uh(ic-1,jc) = 0.5*A*300.0*m3
+    end select
+    vol0 = vol0 + sum(uh)/m3 + sum(vh)/m3
+    call shelf_advance_front(D%dCS, D%ISS, G, D%ISS%hmask, uh, vh)
+    vol1 = 0.0
+    do j=G%jsc,G%jec ; do i=G%isc,G%iec
+      vol1 = vol1 + D%ISS%h_shelf(i,j)*D%ISS%area_shelf_h(i,j) * fx%US%Z_to_m*fx%US%L_to_m**2
+    enddo ; enddo
+    select case (pass)
+      case (1)
+        call check_real(error, D%ISS%hmask(ic,jc), 1.0, more="overflow: the cell that was partial is full")
+        call check_real(error, D%ISS%area_shelf_h(ic,jc)/G%areaT(ic,jc), 1.0, thr=1e-12, &
+                        more="overflow: the full cell is entirely covered")
+        call check_real(error, D%ISS%h_shelf(ic,jc)*fx%US%Z_to_m, 300.0, thr=1e-12, rel=.true., &
+                        more="overflow: the full cell has the thickness of the ice that flowed into it")
+        call check_real(error, D%ISS%hmask(ic+1,jc), 2.0, more="overflow: the empty cell to the east is partial")
+        call check_real(error, D%ISS%hmask(ic,jc+1), 2.0, more="overflow: the empty cell to the north is partial")
+        call check_real(error, D%ISS%hmask(ic,jc-1), 2.0, more="overflow: the empty cell to the south is partial")
+        call check_real(error, D%ISS%area_shelf_h(ic+1,jc)/G%areaT(ic,jc), 0.2/3.0, thr=1e-12, rel=.true., &
+                        more="overflow: a third of the excess volume is east of the cell")
+        call check_real(error, D%ISS%area_shelf_h(ic,jc+1)/G%areaT(ic,jc), 0.2/3.0, thr=1e-12, rel=.true., &
+                        more="overflow: a third of the excess volume is north of the cell")
+        call check_real(error, D%ISS%area_shelf_h(ic,jc-1)/G%areaT(ic,jc), 0.2/3.0, thr=1e-12, rel=.true., &
+                        more="overflow: a third of the excess volume is south of the cell")
+        call check_real(error, D%ISS%h_shelf(ic+1,jc)*fx%US%Z_to_m, 300.0, thr=1e-12, rel=.true., &
+                        more="overflow: the partial cell has the thickness of the cell that the ice came from")
+        call check_real(error, D%ISS%hmask(ic+2,jc), 0.0, more="overflow: the cell beyond is left empty")
+        call check_real(error, vol1, vol0, thr=1e-9*vol0, more="overflow: the volume of ice is conserved")
+      case (2)
+        call check_real(error, D%ISS%hmask(ic,jc), 2.0, more="two fluxes: the empty cell becomes partial")
+        call check_real(error, D%ISS%h_shelf(ic,jc)*fx%US%Z_to_m, 250.0, thr=1e-12, rel=.true., &
+                        more="two fluxes: the thickness is the mean of the neighbors weighted by the fluxes")
+        call check_real(error, D%ISS%area_shelf_h(ic,jc)/G%areaT(ic,jc), 0.16, thr=1e-12, rel=.true., &
+                        more="two fluxes: the covered fraction is the volume that flowed in over the thickness")
+        call check_real(error, vol1, vol0, thr=1e-9*vol0, more="two fluxes: the volume of ice is conserved")
+      case (3)
+        call check_real(error, D%ISS%hmask(ic,jc), 1.0, more="nowhere to go: the cell is full")
+        call check_real(error, D%ISS%h_shelf(ic,jc)*fx%US%Z_to_m, 360.0, thr=1e-12, rel=.true., &
+                        more="nowhere to go: the excess volume thickens the cell")
+        call check_real(error, vol1, vol0, thr=1e-9*vol0, more="nowhere to go: the volume of ice is conserved")
+      case (4)
+        call check_real(error, D%ISS%h_shelf(ic,jc)*fx%US%Z_to_m, 300.0, thr=1e-12, rel=.true., &
+                        more="exact fill: the thickness is that of the ice that flowed in")
+        call check_real(error, D%ISS%area_shelf_h(ic,jc)/G%areaT(ic,jc), 1.0, thr=1e-9, &
+                        more="exact fill: the cell is entirely covered")
+        call check_real(error, vol1, vol0, thr=1e-9*vol0, more="exact fill: the volume of ice is conserved")
+    end select
+    deallocate(uh, vh)
+    call end_dyn(fx, D)
+  enddo
+end subroutine test_front_overflow
+
+!> The driving stress of a floating shelf of 5 cells in the middle row, with a thickness of 300 + 20 n m in the
+!! n-th cell
+!! (n = 0, ..., 4), which has an empty row on each side and empty cells to the west and east.  The top surface of
+!! the ice is (1 - rho_i/rho_w) h, so that its slope in x is s = (1 - rho_i/rho_w) 20 m / dx at every cell, with the
+!! centered difference in the interior and one-sided differences at the ends (once the bug in the one-sided
+!! differences is fixed), and 0 in y.  The driving stress at a corner is the sum of the stresses -rho_i g h s A/4 of the
+!! cells that share the corner, plus the stress of the pressure of the ice, rho_i g (1 - rho_i/rho_w) h^2 / 2 times
+!! half the width of the face, for each face that is next to empty cells: the west face, the east face and (in y) the
+!! north and south faces of each cell.  This holds for the ground fraction of 0.  With the bug that is left in by
+!! default, the one-sided differences at the ends use the width of two cells, so that the slope there is s/2, and
+!! with a limit on the surface slope of s/2 the slope is limited to that, in every cell.  If the grounding line is
+!! coupled, the surface is the sum of the thickness and the ocean depth minus the depth of the bed, so that for an
+!! ocean depth equal to the depth of the bed the slope is that of the thickness, 20 m / dx.  For grounded ice the
+!! pressure at the faces is that of the ice minus that of the sea water above the bed, if the bed is at 1000 m depth:
+!! rho_i g h^2 / 2 - rho_w g (1000 m)^2 / 2.
+subroutine test_driving_stress_more(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type), target :: fx ! The model setup
+  type(dyn_setup) :: D ! The shelf state and dynamics
+  type(ocean_grid_type), pointer :: G => NULL() ! The grid
+  real, allocatable :: taudx(:,:), taudy(:,:) ! The driving stresses at the nodes [R L3 Z T-2 ~> kg m s-2]
+  real, allocatable :: OD(:,:) ! The ocean depth [Z ~> m]
+  real :: sx(0:4) ! The expected surface slope in x of each cell [nondim]
+  real :: Neu(0:4) ! The expected stress of the pressure of the ice at the faces of each cell [kg s-2]
+  real :: h(0:4) ! The thickness of each cell [m]
+  real :: r ! The ratio of the densities of ice and sea water [nondim]
+  real :: expect_x, expect_y, area ! Expected stresses [kg m s-2] and the area of a cell [m2]
+  real :: rho_w ! The density of the sea water [kg m-3]
+  integer :: I, J, n, pass, ic, jc
+
+  do pass=1,5
+    select case (pass)
+      case (2)
+        call setup_dyn(fx, "idyn_drivemore", [character(len=60) :: 'DEBUG_IS = False', &
+                       'ICE_SHELF_TOP_SLOPE_BUG = False', 'MAX_SURFACE_SLOPE = 1.3e-5'], D)
+      case (3)
+        call setup_dyn(fx, "idyn_drivemore", [character(len=60) :: 'DEBUG_IS = False', &
+                       'ICE_SHELF_TOP_SLOPE_BUG = True'], D)
+      case default
+        call setup_dyn(fx, "idyn_drivemore", [character(len=60) :: 'DEBUG_IS = False', &
+                       'ICE_SHELF_TOP_SLOPE_BUG = False'], D)
+    end select
+    G => fx%G
+    ic = G%isc + 1 ; jc = G%jsc + 1
+    call fill_row(fx, D, ic, 5, 300.0, 20.0)
+    D%dCS%bed_elev(:,:) = 1000.0 * fx%US%m_to_Z
+    D%dCS%ground_frac(:,:) = 0.0
+    if (pass == 5) D%dCS%ground_frac(:,:) = 1.0
+    call finish_dyn(fx, D)
+    r = rho_ice / (D%dCS%density_ocean_avg*fx%US%R_to_kg_m3)
+    rho_w = D%dCS%density_ocean_avg*fx%US%R_to_kg_m3
+    area = G%areaT(ic,jc) * fx%US%L_to_m**2
+    allocate(taudx(G%IsdB:G%IedB,G%JsdB:G%JedB), source=0.0)
+    allocate(taudy(G%IsdB:G%IedB,G%JsdB:G%JedB), source=0.0)
+    allocate(OD(G%isd:G%ied,G%jsd:G%jed), source=0.0)
+    if (pass == 4) then
+      D%dCS%GL_couple = .true.
+      OD(:,:) = D%dCS%bed_elev(:,:)
+      call calc_shelf_driving_stress(D%dCS, D%ISS, G, fx%US, taudx, taudy, OD)
+    else
+      call calc_shelf_driving_stress(D%dCS, D%ISS, G, fx%US, taudx, taudy, D%dCS%OD_av)
+    endif
+    do n=0,4
+      h(n) = 300.0 + 20.0*real(n)
+      sx(n) = (1.0 - r) * 20.0/dx
+      if (pass == 2) sx(n) = 1.3e-5
+      if (pass == 4) sx(n) = 20.0/dx
+      if (pass == 3) then
+        if ((n == 0) .or. (n == 4)) sx(n) = 0.5*sx(n)
+      endif
+      Neu(n) = 0.5*g_earth*(1.0 - r)*rho_ice*h(n)**2
+      if (pass == 5) Neu(n) = 0.5*g_earth*(rho_ice*h(n)**2 - rho_w*1000.0**2)
+      call check_real(error, D%dCS%sx_shelf(ic+n,jc)*fx%US%Z_to_m/fx%US%L_to_m, sx(n), thr=1e-9*abs(sx(n)), &
+                      more="driving stress: the surface slope in x of each cell")
+      call check_real(error, D%dCS%sy_shelf(ic+n,jc), 0.0, more="driving stress: no slope in y of a row of ice")
+    enddo
+    ! The stress in x at the corners between the cells: the corners at the west and east ends have only one cell
+    do I=ic-1,ic+4 ; do J=jc-1,jc
+      expect_x = 0.0
+      if (I >= ic) expect_x = expect_x - 0.25*area*rho_ice*g_earth*h(I-ic)*sx(I-ic)
+      if (I <= ic+3) expect_x = expect_x - 0.25*area*rho_ice*g_earth*h(I-ic+1)*sx(I-ic+1)
+      if (I == ic-1) expect_x = expect_x - 0.5*dx*Neu(0)
+      if (I == ic+4) expect_x = expect_x + 0.5*dx*Neu(4)
+      call check_real(error, taudx(I,J)*fx%US%RLZ_T2_to_Pa*fx%US%L_to_m**2, expect_x, &
+                  thr=1e-9*max(abs(expect_x), 1.0), &
+                      more="driving stress: the x-stress at a corner from the slope and the pressure at the ends")
+      expect_y = 0.0
+      if (I >= ic) expect_y = expect_y + merge(-1.0, 1.0, J == jc-1) * 0.5*dx*Neu(I-ic)
+      if (I <= ic+3) expect_y = expect_y + merge(-1.0, 1.0, J == jc-1) * 0.5*dx*Neu(I-ic+1)
+      call check_real(error, taudy(I,J)*fx%US%RLZ_T2_to_Pa*fx%US%L_to_m**2, expect_y, &
+                  thr=1e-9*max(abs(expect_y), 1.0), &
+                      more="driving stress: the y-stress at a corner from the pressure on the north and south faces")
+    enddo ; enddo
+    deallocate(taudx, taudy, OD)
+    call end_dyn(fx, D)
+  enddo
+end subroutine test_driving_stress_more
+
+!> The velocity masks follow the codes for the boundaries of the faces.  In the middle of a block of ice, where the
+!! faces are shared with ice and are not stress boundaries, a code on all the faces gives these masks at the corners
+!! (the mask of the zonal velocity, the mask of the meridional velocity, the code for the u-face and the code for the
+!! v-face): 5 gives (3, 3, 5, 5), 3 gives (3, 3, 3, 3), 6 gives (3, 3, 6, 6), 2 gives (1, 1, 2, 2), 4 gives
+!! (0, 0, 4, 4), 0 gives (0, 0, 0, 0), 1 gives (0, 0, 0, 0), and any other code gives (1, 1, 0, 0).  Where the ice is
+!! next to empty cells the faces are stress boundaries (code 2) whatever the code is, and the corners that are not
+!! next to ice have the mask 0.
+subroutine test_velocity_masks(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type), target :: fx ! The model setup
+  type(dyn_setup) :: D ! The shelf state and dynamics
+  type(ocean_grid_type), pointer :: G => NULL() ! The grid
+  real, allocatable :: um(:,:), vm(:,:), ufm(:,:), vfm(:,:) ! The masks at the corners and faces [nondim]
+  real :: codes(8) ! The codes of the faces [nondim]
+  real :: expect(4,8) ! The expected masks in the middle of the ice for each code [nondim]
+  integer :: ic, jc, n, I, J
+
+  codes = [5.0, 3.0, 6.0, 2.0, 4.0, 0.0, 1.0, 7.0]
+  expect(:,1) = [3.0, 3.0, 5.0, 5.0] ; expect(:,2) = [3.0, 3.0, 3.0, 3.0] ; expect(:,3) = [3.0, 3.0, 6.0, 6.0]
+  expect(:,4) = [1.0, 1.0, 2.0, 2.0] ; expect(:,5) = [0.0, 0.0, 4.0, 4.0] ; expect(:,6) = [0.0, 0.0, 0.0, 0.0]
+  expect(:,7) = [0.0, 0.0, 0.0, 0.0] ; expect(:,8) = [1.0, 1.0, 0.0, 0.0]
+  call setup_dyn(fx, "idyn_masks", [character(len=60) :: 'DEBUG_IS = False'], D)
+  G => fx%G
+  call fill_slab(fx, D, 5, 300.0, 0.0)
+  D%ISS%hmask(G%isc+4,G%jsc) = 3.0 ! An open boundary with a specified thickness counts as ice
+  call finish_dyn(fx, D)
+  allocate(um(G%IsdB:G%IedB,G%JsdB:G%JedB), vm(G%IsdB:G%IedB,G%JsdB:G%JedB))
+  allocate(ufm(G%IsdB:G%IedB,G%JsdB:G%JedB), vfm(G%IsdB:G%IedB,G%JsdB:G%JedB))
+  ic = G%isc + 2 ; jc = G%jsc + 1
+  do n=1,8
+    D%dCS%u_face_mask_bdry(:,:) = codes(n) ; D%dCS%v_face_mask_bdry(:,:) = codes(n)
+    call update_velocity_masks(D%dCS, G, D%ISS%hmask, um, vm, ufm, vfm)
+    do J=jc-1,jc ; do I=ic-1,ic
+      call check_real(error, um(I,J), expect(1,n), more="masks: the zonal mask in the ice for the face code")
+      call check_real(error, vm(I,J), expect(2,n), more="masks: the meridional mask in the ice for the face code")
+    enddo ; enddo
+    call check_real(error, ufm(ic-1,jc), expect(3,n), more="masks: the u-face code in the ice for the face code")
+    call check_real(error, ufm(ic,jc), expect(3,n), more="masks: the u-face code at the east face in the ice")
+    call check_real(error, vfm(ic,jc-1), expect(4,n), more="masks: the v-face code in the ice for the face code")
+    call check_real(error, vfm(ic,jc), expect(4,n), more="masks: the v-face code at the north face in the ice")
+    ! At the ends, and at the edges of the rows, the faces are stress boundaries
+    call check_real(error, ufm(G%isc-1,jc), 2.0, more="masks: the west face of the ice is a stress boundary")
+    call check_real(error, ufm(G%isc+4,jc), 2.0, more="masks: the east face of the boundary cell is a stress boundary")
+    call check_real(error, vfm(G%isc,G%jsc-1), 2.0, more="masks: the south face of the ice is a stress boundary")
+    call check_real(error, vfm(G%isc,G%jec), 2.0, more="masks: the north face of the ice is a stress boundary")
+    call check_real(error, ufm(G%isc+3,jc), expect(3,n), &
+                    more="masks: the face between a cell and a boundary cell is not a stress boundary")
+  enddo
+  ! Corners that are not next to any ice have the mask 0
+  call check_real(error, um(G%isc+7,jc), 0.0, more="masks: no zonal flow far from the ice")
+  call check_real(error, vm(G%isc+7,jc), 0.0, more="masks: no meridional flow far from the ice")
+  call end_dyn(fx, D)
+end subroutine test_velocity_masks
+
+
+!> The vertically averaged temperature of the shelf is advected with the thickness weighting, so that a profile
+!! that varies linearly with a gradient a per cell, in a shelf of uniform thickness, with a uniform velocity U,
+!! changes by -U dt a / dx where the flux is calculated with the neighbors on both sides (the cells at least two
+!! cells from the ends of the shelf).
+!! The accumulation of snow of 0.1 m per year at -20 degC also changes the temperature of a column of ice with the
+!! thickness 300 m by dt 0.1 m yr-1 (-20 degC) / 300 m, when there is no melting.  Cells with no ice have the
+!! missing value of the temperature, and the cell with a specified thickness has the specified temperature.  The
+!! advection is checked with the velocity in x of both signs, and then with no flow with a boundary cell.  The
+!! advection routines only work in the northernmost row of the single domain of the test, because they compare the
+!! indices of the global domain, that already count the halo, with the offset by the halo, so that is the row of ice
+!! that is tested (this also means that the advection in y has nothing to advect and is not checked).
+subroutine test_temperature(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type), target :: fx ! The model setup
+  type(dyn_setup) :: D ! The shelf state and dynamics
+  type(ocean_grid_type), pointer :: G => NULL() ! The grid
+  type(time_type) :: Time ! The model time [s]
+  real, allocatable :: melt(:,:) ! The melt rate [R Z T-1 ~> kg m-2 s-1]
+  real :: U(3), V(3) ! The velocities [m s-1]
+  real :: dt ! The time step [s]
+  real :: a ! The change in temperature per cell [degC]
+  real :: T0, expect, source ! The temperature before, the expected temperature after and the source [degC]
+  integer :: pass, i, j, jc
+
+  U = [1.0e-3, -1.0e-3, 0.0] ; V = [0.0, 0.0, 0.0]
+  dt = 1.0e6
+  source = dt * (0.1/(365.0*86400.0)) * (-20.0) / 300.0
+  do pass=1,3
+    call setup_dyn(fx, "idyn_temp", [character(len=60) :: 'DEBUG_IS = False'], D)
+    G => fx%G
+    jc = G%jsc + 2
+    call fill_slab(fx, D, 7, 300.0, 0.0)
+    if (pass == 3) D%ISS%hmask(G%isc,:) = 3.0
+    call finish_dyn(fx, D)
+    allocate(melt(G%isd:G%ied,G%jsd:G%jed), source=0.0)
+    D%dCS%u_shelf(:,:) = U(pass) * fx%US%m_s_to_L_T
+    D%dCS%v_shelf(:,:) = V(pass) * fx%US%m_s_to_L_T
+    a = 0.5
+    do j=G%jsd,G%jed ; do i=G%isd,G%ied
+      T0 = -15.0 + a*real(i - G%isc)
+      D%dCS%t_shelf(i,j) = T0 * fx%US%degC_to_C
+    enddo ; enddo
+    D%dCS%t_bdry_val(:,:) = -30.0 * fx%US%degC_to_C
+    ! The mask is allocated on the corner points although ice_shelf_temp does a halo update of it as a field at tracer
+    ! points, which fails in the halo update (the temperature routine is not called in the model, see
+    ! MOM_ice_shelf_dynamics.F90 update_ice_shelf).  It is reallocated here on tracer points to be able to test
+    ! the rest of the routine.
+    deallocate(D%dCS%tmask)
+    allocate(D%dCS%tmask(G%isd:G%ied,G%jsd:G%jed), source=1.0)
+    Time = set_time(0)
+    call ice_shelf_temp(D%dCS, D%ISS, G, fx%US, dt*fx%US%s_to_T, melt, Time)
+    do i=G%isc+2,G%isc+4
+      if (pass == 3) cycle
+      j = jc
+      T0 = -15.0 + a*real(i - G%isc)
+      expect = T0 - U(pass)*dt*a/dx + source
+      call check_real(error, D%dCS%t_shelf(i,j)*fx%US%C_to_degC, expect, thr=1e-9, &
+                      more="temperature: advection of a linear profile and the accumulation of cold snow")
+    enddo
+    if (pass == 3) then
+      call check_real(error, D%dCS%t_shelf(G%isc+3,jc)*fx%US%C_to_degC, -15.0 + 1.5 + source, thr=1e-9, &
+                      more="temperature: with no flow the temperature only changes by the snow")
+      call check_real(error, D%dCS%t_shelf(G%isc,jc)*fx%US%C_to_degC, -30.0, thr=1e-12, &
+                      more="temperature: the cell with a specified thickness has the specified temperature")
+    endif
+    call check_real(error, D%dCS%t_shelf(G%isc+7,jc), D%dCS%T_shelf_missing, &
+                    more="temperature: a cell with no ice has the missing value")
+    deallocate(melt)
+    call end_dyn(fx, D)
+  enddo
+end subroutine test_temperature
+
+!> Return a string with all of its blanks removed
+function no_blanks(s) result(r)
+  character(len=*), intent(in) :: s !< The string
+  character(len=len(s)) :: r !< The string without blanks
+  integer :: k, m
+
+  r = ' ' ; m = 0
+  do k=1,len_trim(s)
+    if (s(k:k) /= ' ') then ; m = m + 1 ; r(m:m) = s(k:k) ; endif
+  enddo
+end function no_blanks
+
+!> Read the lines of a text file.  The number of lines read, up to the size of the array, is returned.
+subroutine read_text_lines(filename, lines, n)
+  character(len=*), intent(in)    :: filename !< The name of the file
+  character(len=*), intent(inout) :: lines(:) !< The lines of the file
+  integer,          intent(out)   :: n        !< The number of lines read
+  integer :: u, ios
+
+  n = 0
+  open(newunit=u, file=trim(filename), status='old', action='read', iostat=ios)
+  if (ios /= 0) return
+  do
+    if (n >= size(lines)) exit
+    read(u, '(a)', iostat=ios) lines(n+1)
+    if (ios /= 0) exit
+    n = n + 1
+  enddo
+  close(u)
+end subroutine read_text_lines
+
+!> The energy file of the shelf has a header of two lines with the unit of the time, and a line for each saved step
+!! with the number of the step, the time in the unit of the time, the kinetic energy per mass and the total mass.  For
+!! the ice of 300 m thickness and density 900 kg m-3 in 4 columns of 3 cells of 1e10 m2, moving with u = 2 mm s-1 and
+!! v = 1 mm s-1, the total mass is 4 3 1e10 900 300 = 3.24e16 kg, and the kinetic energy per mass is
+!! (u^2 + v^2) / 2 = 2.5e-6 m2 s-2.  With an interval of 2 days, the steps at 1 day are skipped and the one at 2 days
+!! is saved, and the file is reopened for appending if it has been closed.  With a geometric progression that starts
+!! at half a day and an interval of 2 days, the steps at 0, 0.5, 1 and 2 days are saved, as the interval doubles from
+!! half a day to a day and then reaches the end of the 2 days, and the steps in between are skipped (so that they are
+!! numbered 0, 2, 3 and 5).  The units of the time in the header and the times in the lines follow the TIMEUNIT.
+subroutine test_energy_file(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type), target :: fx ! The model setup
+  type(dyn_setup) :: D ! The shelf state and dynamics
+  type(ocean_grid_type), pointer :: G => NULL() ! The grid
+  character(len=120) :: lines(12) ! The lines of the file
+  character(len=120) :: cl(12) ! The lines of the file without the blanks
+  character(len=60) :: ef ! The name of the energy file
+  character(len=60) :: pline(4) ! The parameters
+  character(len=24) :: unit_label(5) ! The expected unit label in the header
+  real :: tunit(5) ! The time units [s]
+  real :: en, mass ! The kinetic energy per mass [m2 s-2] and the total mass [kg] that are read
+  integer :: n, pass, i1, i2
+
+  tunit = [86400.0, 86400.0, 3600.0, 3.1536e7, 1.0e5]
+  unit_label = [character(len=24) :: 'days', 'days', 'hours', 'years', '1.00E+05 s']
+  do pass=1,5
+    write(ef, '("idyn_energy_",i0,".stats")') pass
+    call remove_file(ef)
+    write(pline(1), '("ICE_SHELF_ENERGYFILE = ",a)') trim(ef)
+    write(pline(2), '("TIMEUNIT = ",es10.3)') tunit(pass)
+    select case (pass)
+      case (1) ; pline(3) = 'ENERGYSAVEDAYS = 2.0' ; pline(4) = 'ENERGYSAVEDAYS_GEOMETRIC = 0.0'
+      case (2) ; pline(3) = 'ENERGYSAVEDAYS = 2.0' ; pline(4) = 'ENERGYSAVEDAYS_GEOMETRIC = 0.5'
+      case (3) ; pline(3) = 'ENERGYSAVEDAYS = 24.0' ; pline(4) = 'ENERGYSAVEDAYS_GEOMETRIC = 0.0'
+      case default ; pline(3) = 'ENERGYSAVEDAYS = 1.0' ; pline(4) = 'ENERGYSAVEDAYS_GEOMETRIC = 0.0'
+    end select
+    call setup_dyn(fx, "idyn_energy", [character(len=60) :: 'DEBUG_IS = False', pline], D)
+    G => fx%G
+    call fill_slab(fx, D, 4, 300.0, 0.0)
+    call finish_dyn(fx, D)
+    D%dCS%u_shelf(:,:) = 2.0e-3 * fx%US%m_s_to_L_T
+    D%dCS%v_shelf(:,:) = 1.0e-3 * fx%US%m_s_to_L_T
+    D%dCS%IS_fileenergy_ascii = -1
+    call write_ice_shelf_energy(D%dCS, G, fx%US, D%ISS%mass_shelf, D%ISS%area_shelf_h, set_time(0))
+    select case (pass)
+      case (1)
+        call write_ice_shelf_energy(D%dCS, G, fx%US, D%ISS%mass_shelf, D%ISS%area_shelf_h, set_time(86400))
+        close(D%dCS%IS_fileenergy_ascii)
+        call write_ice_shelf_energy(D%dCS, G, fx%US, D%ISS%mass_shelf, D%ISS%area_shelf_h, set_time(2*86400))
+        call write_ice_shelf_energy(D%dCS, G, fx%US, D%ISS%mass_shelf, D%ISS%area_shelf_h, set_time(3*86400))
+      case (2)
+        call write_ice_shelf_energy(D%dCS, G, fx%US, D%ISS%mass_shelf, D%ISS%area_shelf_h, set_time(21600))
+        call write_ice_shelf_energy(D%dCS, G, fx%US, D%ISS%mass_shelf, D%ISS%area_shelf_h, set_time(43200))
+        call write_ice_shelf_energy(D%dCS, G, fx%US, D%ISS%mass_shelf, D%ISS%area_shelf_h, set_time(86400))
+        call write_ice_shelf_energy(D%dCS, G, fx%US, D%ISS%mass_shelf, D%ISS%area_shelf_h, set_time(129600))
+        call write_ice_shelf_energy(D%dCS, G, fx%US, D%ISS%mass_shelf, D%ISS%area_shelf_h, set_time(172800))
+      case (3)
+        call write_ice_shelf_energy(D%dCS, G, fx%US, D%ISS%mass_shelf, D%ISS%area_shelf_h, set_time(86400))
+    end select
+    close(D%dCS%IS_fileenergy_ascii)
+    lines(:) = ' '
+    call read_text_lines(ef, lines, n)
+    do i1=1,12 ; cl(i1) = no_blanks(lines(i1)) ; enddo
+    call check(error, index(lines(1), 'Energy/Mass') > 0, .true., more="energy file: the header names the columns")
+    call check(error, index(lines(2), '['//trim(unit_label(pass))//']') > 0, .true., &
+               more="energy file: the header has the unit of the time")
+    i1 = index(lines(3), 'En ') ; i2 = index(lines(3), ', M ')
+    en = -1.0 ; mass = -1.0
+    if ((i1 > 0) .and. (i2 > i1)) then
+      read(lines(3)(i1+3:i2-1), *) en
+      read(lines(3)(i2+4:), *) mass
+    endif
+    call check_real(error, en, 2.5e-6, thr=1e-12, rel=.true., &
+                    more="energy file: the kinetic energy per mass is half the squared speed")
+    call check_real(error, mass, 3.24e16, thr=1e-5, rel=.true., more="energy file: the total mass of the ice")
+    call check(error, index(cl(3), '0,0.000,En') == 1, .true., more="energy file: the first line is for step 0")
+    select case (pass)
+      case (1)
+        call check(error, n, 4, more="energy file: only the steps at 0 and 2 days are saved with an interval of 2 days")
+        call check(error, index(cl(4), '2,2.000,En') == 1, .true., &
+                   more="energy file: the step at 2 days is saved as step 2")
+      case (2)
+        call check(error, n, 6, more="energy file: four steps are saved with the geometric progression")
+        call check(error, index(cl(4), '2,0.500,En') == 1, .true., more="energy file: the step at half a day")
+        call check(error, index(cl(5), '3,1.000,En') == 1, .true., more="energy file: the step at a day")
+        call check(error, index(cl(6), '5,2.000,En') == 1, .true., more="energy file: the step at 2 days")
+      case (3)
+        call check(error, index(cl(4), '1,24.000,En') == 1, .true., &
+                   more="energy file: the time is in hours for a TIMEUNIT of an hour")
+    end select
+    call remove_file(ef)
+    call end_dyn(fx, D)
+  enddo
+end subroutine test_energy_file
+
+!> The sum of the elements of a square matrix is the same when the matrix is transposed or flipped, to the bit, which
+!! the order of the sum is built to give, and it is equal to the sum of the elements of the matrix.  The sums are
+!! checked for matrices of 1 to 6 elements per side that have elements of irrational ratios.
+!! The friction coefficient of the quadrature points is, for the linear law of Weertman, the pre-computed coefficient
+!! unless it is below the floor of the traction.  For the law with the exponent 3 and a speed of 2 m s-1 it is the
+!! pre-computed coefficient times the speed to the power 2 (4 C) and the coefficient of the Newton term is
+!! (3 - 1)/|u|^2 times that (2 C), with none without Newton.  For the Coulomb law with the exponent 2, the post-peak
+!! exponent 2 and fB = 0.5, the coefficient C |u| / (1 + fB |u|^2)^2 is 2 C / 9, and that of the Newton term is
+!! (1/|u|^2) raw ((m-1) - m q fB u^q/(1 + fB u^q)) = -5 C / 54.  The speed is scaled with the conversion of the units
+!! of the velocity, and a coefficient below the floor is set to the floor with no Newton term.
+subroutine test_basal_coef(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  real, allocatable :: mat(:,:) ! A matrix [nondim]
+  real :: s_ref, s_t, s_f ! The sums of the matrix, its transpose and its flip [nondim]
+  real :: coef, drag ! The friction coefficients [kg s-1] and [kg m-2 s]
+  real :: C ! The coefficient [kg s-1]
+  integer :: n, i, j
+
+  do n=1,6
+    allocate(mat(n,n))
+    do j=1,n ; do i=1,n
+      mat(i,j) = sqrt(real(2*i + 3*j)) / real(i + 7*j) + 1.0e-3*real(i*j)
+    enddo ; enddo
+    call sum_square_matrix(s_ref, mat, n)
+    call sum_square_matrix(s_t, transpose(mat), n)
+    call sum_square_matrix(s_f, mat(n:1:-1,:), n)
+    call check_real(error, s_ref, sum(mat), thr=1e-12, rel=.true., more="square matrix sum: the sum of all elements")
+    call check_real(error, s_t, s_ref, thr=0.0, more="square matrix sum: transposing the matrix gives the same bits")
+    call check_real(error, s_f, s_ref, thr=0.0, more="square matrix sum: flipping the matrix gives the same bits")
+    deallocate(mat)
+  enddo
+
+  C = 10.0
+  ! Linear Weertman
+  call compute_basal_coef(4.0, C, 1.0, 0.0, 1.0, .false., 2.0, 1.0, .true., coef, drag)
+  call check_real(error, coef, C, thr=1e-12, rel=.true., more="basal coefficient: linear law gives the coefficient")
+  call check_real(error, drag, 0.0, more="basal coefficient: linear law has no Newton term")
+  call compute_basal_coef(4.0, C, 30.0, 0.0, 1.0, .false., 2.0, 1.0, .false., coef, drag)
+  call check_real(error, coef, 30.0, thr=1e-12, rel=.true., &
+                    more="basal coefficient: linear law is limited by the floor")
+  ! Nonlinear Weertman
+  call compute_basal_coef(4.0, C, 1.0, 0.0, 3.0, .false., 2.0, 1.0, .true., coef, drag)
+  call check_real(error, coef, 4.0*C, thr=1e-12, rel=.true., more="basal coefficient: nonlinear law is C |u|^(m-1)")
+  call check_real(error, drag, 2.0*C, thr=1e-12, rel=.true., more="basal coefficient: Newton term (m-1) raw / |u|^2")
+  call compute_basal_coef(4.0, C, 1.0, 0.0, 3.0, .false., 2.0, 1.0, .false., coef, drag)
+  call check_real(error, drag, 0.0, more="basal coefficient: no Newton term without Newton")
+  call compute_basal_coef(16.0, C, 1.0, 0.0, 3.0, .false., 2.0, 0.5, .false., coef, drag)
+  call check_real(error, coef, 4.0*C, thr=1e-12, rel=.true., more="basal coefficient: the speed is scaled to m s-1")
+  call compute_basal_coef(4.0, C, 100.0, 0.0, 3.0, .false., 2.0, 1.0, .true., coef, drag)
+  call check_real(error, coef, 100.0, thr=1e-12, rel=.true., &
+                    more="basal coefficient: nonlinear law is limited by the floor")
+  call check_real(error, drag, 0.0, more="basal coefficient: no Newton term at the floor")
+  ! Coulomb
+  call compute_basal_coef(4.0, C, 1.0, 0.5, 2.0, .true., 2.0, 1.0, .true., coef, drag)
+  call check_real(error, coef, 2.0*C/9.0, thr=1e-12, rel=.true., more="basal coefficient: Coulomb law")
+  call check_real(error, drag, -5.0*C/54.0, thr=1e-12, rel=.true., &
+                    more="basal coefficient: Newton term of the Coulomb law")
+  call compute_basal_coef(4.0, C, 1.0, 0.5, 2.0, .true., 2.0, 1.0, .false., coef, drag)
+  call check_real(error, drag, 0.0, more="basal coefficient: no Newton term of the Coulomb law without Newton")
+  call compute_basal_coef(4.0, C, 5.0, 0.5, 2.0, .true., 2.0, 1.0, .true., coef, drag)
+  call check_real(error, coef, 5.0, thr=1e-12, rel=.true., &
+                    more="basal coefficient: Coulomb law is limited by the floor")
+  call check_real(error, drag, 0.0, more="basal coefficient: no Newton term of the Coulomb law at the floor")
+end subroutine test_basal_coef
+
+!> The bilinear shape functions at the quadrature points of the sub-cells of an element, with 2 Gauss points in each
+!! direction of each of n x n sub-cells, are 1 in total at every point (a partition of unity), and integrate, over the
+!! unit square (with the weight 1/(4 n^2) at each point), to 1/4 for one function (so the sum over points is n^2), to
+!! 1/9 for the square of a function (4 n^2/9), to 1/18 for the product of two functions that share an edge and to
+!! 1/36 for those at opposite corners, as the 2-point rule is exact for these quadratics.
+subroutine test_subgrid_shape(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  real, allocatable :: Phisub(:,:,:,:,:,:) ! The weights of the shape functions at the quadrature points [nondim]
+  real :: tot, s1, s2, sa, so ! Sums over the quadrature points [nondim]
+  integer :: ns, i, j, qx, qy, m, n
+
+  do ns=1,4
+    allocate(Phisub(2,2,ns,ns,2,2), source=0.0)
+    call bilinear_shape_functions_subgrid(Phisub, ns)
+    tot = 0.0
+    do j=1,ns ; do i=1,ns ; do qy=1,2 ; do qx=1,2
+      tot = max(tot, abs(sum(Phisub(qx,qy,i,j,:,:)) - 1.0))
+    enddo ; enddo ; enddo ; enddo
+    call check_real(error, tot, 0.0, thr=1e-12, more="sub-grid shape functions: they sum to one at every point")
+    s1 = sum(Phisub(:,:,:,:,1,1))
+    s2 = sum(Phisub(:,:,:,:,1,1)**2)
+    sa = sum(Phisub(:,:,:,:,1,1)*Phisub(:,:,:,:,2,1))
+    so = sum(Phisub(:,:,:,:,1,1)*Phisub(:,:,:,:,2,2))
+    call check_real(error, s1 / (4.0*real(ns**2)), 0.25, thr=1e-12, &
+                    more="sub-grid shape functions: the integral is 1/4")
+    call check_real(error, s2 / (4.0*real(ns**2)), 1.0/9.0, thr=1e-12, &
+                    more="sub-grid shape functions: the integral of the square is 1/9")
+    call check_real(error, sa / (4.0*real(ns**2)), 1.0/18.0, thr=1e-12, &
+                    more="sub-grid shape functions: the integral of the product at an edge is 1/18")
+    call check_real(error, so / (4.0*real(ns**2)), 1.0/36.0, thr=1e-12, &
+                    more="sub-grid shape functions: the integral of the product at opposite corners is 1/36")
+    deallocate(Phisub)
+  enddo
+end subroutine test_subgrid_shape
+
+!> The basal friction of an element with the friction at the sub-cells is the mass matrix of the friction applied to
+!! the velocity, for the linear law with coefficient C: the entry for the same node is C/9, for a node along an edge
+!! it is C/18, and for the opposite node C/36, if the element is entirely grounded, with 2 or 3 sub-cells in
+!! each direction.  If the thickness goes from 100 m on the west to 300 m on the east and the bed is at 180 m
+!! depth with the density ratio 0.9, only the eastern half of the element is grounded (where 0.9 h > 180 m), and
+!! the mass matrix is that of the half element: in x the integrals of the products of the functions over the east half,
+!! 1/24, 1/12 and 7/24 for west-west, west-east and east-east, with the whole element in y (1/3 and 1/6).  The
+!! diagonal of the matrix is C times the integral of the squared function: 1/9 for the entirely grounded element and
+!! the products of the two directions for the half-grounded one.  With the nonlinear law of exponent 2 and the Newton
+!! method and a uniform velocity (u_k, v_k), the effect on a change (du, dv) is the mass matrix times
+!! (coef du + drag u_k (u_k du + v_k dv)) in x and the same with v_k outside in y, and the diagonal is
+!! the integral of the squared function times (coef + drag u_k^2) in x and (coef + drag v_k^2) in y.  Ice that is
+!! floating everywhere has no friction.
+subroutine test_subgrid_basal(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type), target :: fx ! The model setup
+  type(dyn_setup) :: D ! The shelf state and dynamics
+  type(ocean_grid_type), pointer :: G => NULL() ! The grid
+  real, allocatable :: Phisub(:,:,:,:,:,:) ! The weights of the shape functions at the quadrature points [nondim]
+  real, dimension(2,2) :: H, Uc, Vc, Ud, Vd, Uout, Vout, Udg, Vdg ! Element quantities in internal units
+  real, dimension(2,2) :: Uexp, Vexp, cu, cv ! Expected values and the combined coefficient times the change
+  real :: Mx(2,2), My(2,2), Mfull(2,2) ! The integrals of the products of the 1-d shape functions [nondim]
+  real :: C, scl ! The coefficient [R L2 Z T-1 ~> kg s-1] and the scale of the units
+  real :: coef, drag, unorm2, uc0, vc0 ! The friction coefficients and velocity of the Newton case
+  real :: vs ! The conversion of a velocity from m s-1 to internal units
+  integer :: ic, jc, ns, pass, m, n, mm, nn
+
+  call setup_dyn(fx, "idyn_subgrid", [character(len=60) :: 'DEBUG_IS = False'], D)
+  G => fx%G
+  ic = G%isc + 1 ; jc = G%jsc + 1
+  call fill_slab(fx, D, 3, 300.0, 0.0)
+  call finish_dyn(fx, D)
+  scl = fx%US%kg_m3_to_R * fx%US%m_to_Z * fx%US%m_to_L**2 * fx%US%s_to_T
+  vs = fx%US%m_s_to_L_T
+  C = 1.0e6 * scl
+  D%dCS%coef_prefactor(ic,jc) = C
+  D%dCS%min_basal_traction = 0.0
+  D%dCS%CoulombFriction = .false.
+  Ud = reshape([1.0, 3.0, 2.0, 5.0], [2,2]) * vs   ! (west-south, east-south, west-north, east-north)
+  Vd = reshape([-2.0, 1.0, 4.0, 0.5], [2,2]) * vs
+  Mfull(:,:) = reshape([1.0/3.0, 1.0/6.0, 1.0/6.0, 1.0/3.0], [2,2])
+  Mx(:,:) = reshape([1.0/24.0, 1.0/12.0, 1.0/12.0, 7.0/24.0], [2,2])
+  My(:,:) = Mfull(:,:)
+  Uc = 0.0 ; Vc = 0.0
+
+  do pass=1,5
+    ns = merge(3, 2, pass == 2)
+    allocate(Phisub(2,2,ns,ns,2,2), source=0.0)
+    call bilinear_shape_functions_subgrid(Phisub, ns)
+    D%dCS%n_basal_fric = 1.0
+    select case (pass)
+      case (1,2) ; H(:,:) = 500.0 * fx%US%m_to_Z ; Mx(:,:) = Mfull(:,:)
+      case (3) ; H(1,:) = 100.0 * fx%US%m_to_Z ; H(2,:) = 300.0 * fx%US%m_to_Z
+                 Mx(:,:) = reshape([1.0/24.0, 1.0/12.0, 1.0/12.0, 7.0/24.0], [2,2])
+      case (4) ; H(:,:) = 100.0 * fx%US%m_to_Z
+      case (5) ; H(:,:) = 500.0 * fx%US%m_to_Z ; Mx(:,:) = Mfull(:,:) ; D%dCS%n_basal_fric = 2.0
+    end select
+    if (pass == 1) Mx(:,:) = Mfull(:,:)
+    if (pass == 3) Mx(:,:) = reshape([1.0/24.0, 1.0/12.0, 1.0/12.0, 7.0/24.0], [2,2])
+    ! The ice of the thickness 500 m with a density ratio of 0.9 is grounded where the bed depth is 180 m or less.
+    ! The element with the ice of 100 m with the bed at 180 m is floating.
+    if (pass == 5) then
+      uc0 = 3.0*vs ; vc0 = -1.0*vs
+      Uc = uc0 ; Vc = vc0
+      unorm2 = uc0**2 + vc0**2 + D%dCS%eps_glen_min**2 * (G%dxT(ic,jc)**2 + G%dyT(ic,jc)**2)
+      call compute_basal_coef(unorm2, C, 0.0, 0.0, 2.0, .false., 1.0, fx%US%L_T_to_m_s, .true., coef, drag)
+    else
+      coef = C ; drag = 0.0
+    endif
+    call CG_action_subgrid_basal(D%dCS, G, fx%US, Phisub, H, Uc, Vc, Ud, Vd, 180.0*fx%US%m_to_Z, 0.9, ic, jc, 0.0, &
+                                 (pass == 5), Uout, Vout, G%dxCv(ic,jc-1), G%dxCv(ic,jc), G%dyCu(ic-1,jc), &
+                                 G%dyCu(ic,jc), G%IareaT(ic,jc))
+    do n=1,2 ; do m=1,2
+      Uexp(m,n) = 0.0 ; Vexp(m,n) = 0.0
+      do nn=1,2 ; do mm=1,2
+        cu(mm,nn) = coef*Ud(mm,nn) + drag*Uc(mm,nn)*(Uc(mm,nn)*Ud(mm,nn) + Vc(mm,nn)*Vd(mm,nn))
+        cv(mm,nn) = coef*Vd(mm,nn) + drag*Vc(mm,nn)*(Uc(mm,nn)*Ud(mm,nn) + Vc(mm,nn)*Vd(mm,nn))
+        Uexp(m,n) = Uexp(m,n) + Mx(m,mm)*My(n,nn)*cu(mm,nn)
+        Vexp(m,n) = Vexp(m,n) + Mx(m,mm)*My(n,nn)*cv(mm,nn)
+      enddo ; enddo
+      if (pass == 4) then ; Uexp(m,n) = 0.0 ; Vexp(m,n) = 0.0 ; endif
+      call check_real(error, Uout(m,n), Uexp(m,n), thr=1e-9*max(abs(Uexp(m,n)), 1e-3*abs(C*vs)), &
+                      more="sub-grid friction: the zonal friction is the mass matrix of the friction times the change")
+      call check_real(error, Vout(m,n), Vexp(m,n), thr=1e-9*max(abs(Vexp(m,n)), 1e-3*abs(C*vs)), &
+                      more="sub-grid friction: the meridional friction is the mass matrix times the change")
+    enddo ; enddo
+    D%dCS%doing_newton = (pass == 5)
+    call CG_diagonal_subgrid_basal(D%dCS, G, fx%US, Phisub, H, Uc, Vc, 180.0*fx%US%m_to_Z, 0.9, ic, jc, 0.0, &
+                                   Udg, Vdg, G%dxCv(ic,jc-1), G%dxCv(ic,jc), G%dyCu(ic-1,jc), G%dyCu(ic,jc), &
+                                   G%IareaT(ic,jc))
+    do n=1,2 ; do m=1,2
+      Uexp(m,n) = Mx(m,m)*My(n,n)*(coef + drag*Uc(m,n)**2)
+      Vexp(m,n) = Mx(m,m)*My(n,n)*(coef + drag*Vc(m,n)**2)
+      if (pass == 4) then ; Uexp(m,n) = 0.0 ; Vexp(m,n) = 0.0 ; endif
+      call check_real(error, Udg(m,n), Uexp(m,n), thr=1e-9*max(abs(Uexp(m,n)), 1e-3*abs(C)), &
+                      more="sub-grid friction: the zonal diagonal is the integral of the squared function")
+      call check_real(error, Vdg(m,n), Vexp(m,n), thr=1e-9*max(abs(Vexp(m,n)), 1e-3*abs(C)), &
+                      more="sub-grid friction: the meridional diagonal is the integral of the squared function")
+    enddo ; enddo
+    deallocate(Phisub)
+  enddo
+  call end_dyn(fx, D)
+end subroutine test_subgrid_basal
 
 end module MOM_ice_shelf_dynamics_tests
