@@ -41,14 +41,14 @@ use netcdf, only : nf90_create, nf90_def_dim, nf90_def_var, nf90_put_att, nf90_e
 use netcdf, only : nf90_strerror, NF90_CLOBBER, NF90_DOUBLE, NF90_NOERR, NF90_UNLIMITED
 use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end
 use MOM_test_fixture, only : shared_grid_copy, save_shared_grid, restore_shared_grid
-use MOM_testdrive_utils, only : check, check_real, check_real_array
+use MOM_testdrive_utils, only : check, check_real, check_real_array, remove_file
 use testdrive, only : error_type, new_unittest, unittest_type
 
 implicit none ; private
 
 #include <MOM_memory.h>
 
-public :: collect_tests
+public :: collect_tests, collect_turned_tests
 
 !> The parameters of four segments with radiation and oblique conditions, with temperature and salinity given by
 !! value, for the tests of the reservoirs: west and south are Orlanski and east and north are oblique.
@@ -121,6 +121,15 @@ subroutine collect_tests(testsuite)
     new_unittest("the boundary update reads the data of files and updates the tracers", test_update_file_data), &
     new_unittest("tracers from outside the model are registered and filled on the segments", test_obgc_segments) ]
 end subroutine collect_tests
+
+!> Collect the test of the data of files for a grid that is turned, which is run apart from the others because the
+!! input routines have a limited number of fields that they can register
+subroutine collect_turned_tests(testsuite)
+  type(unittest_type), allocatable, intent(out) :: testsuite(:) !< The tests in this suite
+
+  testsuite = [ new_unittest("segment data from a file are rotated for a grid that has been turned", &
+                             test_file_data_turned) ]
+end subroutine collect_turned_tests
 
 !> Oblique radiation, and nudging, of the tangential velocity and its normal gradient.  For velocity profiles that
 !! are uniform along the boundary the gradients along the boundary vanish, so the oblique radiation reduces to
@@ -1194,10 +1203,14 @@ end function make_var
 !! level), the normal velocity of the eastern segment with thicknesses that are too thin (400 and 500 m) and its
 !! tangential velocity with thicknesses that are too thick (500 and 700 m), and the normal velocity, gradient and
 !! salinity of the southern segment and the normal velocity of the northern segment are written, on nodes or faces.
-subroutine write_obc_file(filename)
+!! With transposed, the horizontal axes of every variable are exchanged, as the file data of a grid that has
+!! been turned by an odd number of quarter turns.
+subroutine write_obc_file(filename, transposed)
   character(len=*), intent(in) :: filename !< The name of the file to write
+  logical, optional, intent(in) :: transposed !< If true, exchange the horizontal axes of the variables
   type(nc_var) :: v(17)
-  integer :: ncid, dim_x(2), dim_y(2), dim_z(2), dim_t, var_t, n, k, ids(4)
+  integer :: ncid, dim_x(3), dim_y(3), dim_z(2), dim_t, var_t, n, k, ids(4)
+  real, allocatable :: tmp(:,:,:,:) ! A variable before its axes are exchanged [various]
 
   v(1) = make_var("u_segment_001", 1, 7, 2, 1.0) ; v(2) = make_var("dz_u_segment_001", 1, 7, 2, 0.0, [400.0, 600.0])
   v(3) = make_var("ssh_segment_001", 1, 7, 1, 0.2)
@@ -1211,9 +1224,22 @@ subroutine write_obc_file(filename)
   v(15) = make_var("dz_dudy_segment_003", 9, 1, 2, 0.0, [600.0, 400.0])
   v(16) = make_var("salt_segment_003", 9, 1, 2, 34.0)
   v(17) = make_var("dz_salt_segment_003", 9, 1, 2, 0.0, [400.0, 600.0])
+  if (present(transposed)) then ; if (transposed) then
+    do n=1,size(v)
+      allocate(tmp(size(v(n)%a, 1), size(v(n)%a, 2), size(v(n)%a, 3), 2))
+      tmp(:,:,:,:) = v(n)%a(:,:,:,:)
+      deallocate(v(n)%a)
+      ! One of the horizontal sizes is 1, so reshaping exchanges the axes without moving values along them.
+      allocate(v(n)%a(size(tmp, 2), size(tmp, 1), size(tmp, 3), 2))
+      v(n)%a(:,:,:,:) = reshape(tmp, [size(tmp, 2), size(tmp, 1), size(tmp, 3), 2])
+      deallocate(tmp)
+    enddo
+  endif ; endif
   call nc_check(nf90_create(filename, NF90_CLOBBER, ncid))
-  call nc_check(nf90_def_dim(ncid, "x1", 1, dim_x(1))) ; call nc_check(nf90_def_dim(ncid, "x9", 9, dim_x(2)))
-  call nc_check(nf90_def_dim(ncid, "y7", 7, dim_y(1))) ; call nc_check(nf90_def_dim(ncid, "y1", 1, dim_y(2)))
+  call nc_check(nf90_def_dim(ncid, "x1", 1, dim_x(1))) ; call nc_check(nf90_def_dim(ncid, "x7", 7, dim_x(2)))
+  call nc_check(nf90_def_dim(ncid, "x9", 9, dim_x(3)))
+  call nc_check(nf90_def_dim(ncid, "y1", 1, dim_y(1))) ; call nc_check(nf90_def_dim(ncid, "y7", 7, dim_y(2)))
+  call nc_check(nf90_def_dim(ncid, "y9", 9, dim_y(3)))
   call nc_check(nf90_def_dim(ncid, "z1", 1, dim_z(1))) ; call nc_check(nf90_def_dim(ncid, "z2", 2, dim_z(2)))
   call nc_check(nf90_def_dim(ncid, "Time", NF90_UNLIMITED, dim_t))
   call nc_check(nf90_def_var(ncid, "Time", NF90_DOUBLE, [dim_t], var_t))
@@ -1221,7 +1247,7 @@ subroutine write_obc_file(filename)
   call nc_check(nf90_put_att(ncid, var_t, "units", "days since 0001-01-01 00:00:00"))
   call nc_check(nf90_put_att(ncid, var_t, "calendar", "gregorian"))
   do n=1,size(v)
-    ids(1) = dim_x(merge(1, 2, size(v(n)%a, 1) == 1)) ; ids(2) = dim_y(merge(1, 2, size(v(n)%a, 2) == 7))
+    ids(1) = dim_x(h_dim_index(size(v(n)%a, 1))) ; ids(2) = dim_y(h_dim_index(size(v(n)%a, 2)))
     ids(3) = dim_z(merge(1, 2, size(v(n)%a, 3) == 1)) ; ids(4) = dim_t
     call nc_check(nf90_def_var(ncid, trim(v(n)%name), NF90_DOUBLE, ids, v(n)%id))
   enddo
@@ -1230,6 +1256,13 @@ subroutine write_obc_file(filename)
   do n=1,size(v) ; call nc_check(nf90_put_var(ncid, v(n)%id, v(n)%a)) ; enddo
   call nc_check(nf90_close(ncid))
 end subroutine write_obc_file
+
+!> The index of the dimension that has a length of 1, 7 or 9 points among those of the test files
+integer function h_dim_index(n)
+  integer, intent(in) :: n !< The number of points, 1, 7 or 9
+
+  h_dim_index = merge(1, merge(2, 3, n == 7), n == 1)
+end function h_dim_index
 
 !> Stop with a message if a netCDF call failed
 subroutine nc_check(status)
@@ -1508,6 +1541,127 @@ subroutine test_brushcutter_data(error)
     call end_obc_state(fx, st)
   enddo
 end subroutine test_brushcutter_data
+
+!> The index in the file of the entry that is used for entry m along a segment, when the data of the file are rotated
+!! by a number of quarter turns of the grid.  The entries along the segment are reversed for two and three turns on
+!! eastern and western segments and for one and two turns on northern and southern ones, as seen from the rotation of
+!! a single row or column by rotate_array.  For n entries at the nodes the entry m comes from n+1-m, and for the
+!! faces, which are the first n-1 of them, from n-m.
+integer function turned_entry(m, n, is_E_or_W, turns, on_face)
+  integer, intent(in) :: m !< The entry along the segment, from 1
+  integer, intent(in) :: n !< The number of nodes along the segment
+  logical, intent(in) :: is_E_or_W !< True for an eastern or western segment
+  integer, intent(in) :: turns !< The number of quarter turns, from 1 to 3
+  logical, intent(in) :: on_face !< True for data on faces, false for data at the nodes
+  logical :: reversed ! True if the entries are in the reverse order
+
+  reversed = merge(turns >= 2, turns <= 2, is_E_or_W)
+  turned_entry = m
+  if (reversed) turned_entry = merge(n - m, n + 1 - m, on_face)
+end function turned_entry
+
+!> The data of the segments are read from files for a grid that is turned by one, two and three quarter turns (the
+!! number of turns of the horizontal indices of the grid is set after the segments are set up).  The files have the
+!! horizontal axes exchanged for odd numbers of turns, so that the unrotated array can be read, and the data are
+!! rotated into the model orientation, with the entries along the segment in reverse order as given by turned_entry
+!! for the faces (the last node of the buffer is skipped) and the nodes.  The normal and tangential velocities U and V
+!! change sign for one and two turns (U) and two and three turns (V), and the gradient DUDY for odd turns.  The
+!! source thicknesses are also rotated, and the data remapped to layers of 200 m as in test_file_data.
+subroutine test_file_data_turned(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type), target :: fx
+  type(obc_state), target :: st
+  type(ocean_OBC_type), pointer :: OBC ! The open boundaries
+  real :: dz_dst(5), vals(2), f, su, sv, sg ! The new thicknesses [m], source values [various], time fraction [nondim]
+                                              ! and the signs of U, V and DUDY [nondim]
+  real, parameter :: dzA(2) = [400.0, 600.0], dzC(2) = [500.0, 500.0], dzD(2) = [600.0, 400.0], &
+                     dzE(2) = [700.0, 300.0] ! The thicknesses of the source columns, after any adjustment [m]
+  character(len=140) :: params(11)
+  integer :: turns, m, e, kz, io, jo, n, p
+  type(time_type) :: Time
+
+  call set_calendar_type(GREGORIAN)
+  dz_dst(:) = 200.0
+  f = 0.25
+  do turns=1,3
+    ! The input routines keep the size of a variable that they have read, so a file with exchanged axes has its own
+    ! name; the name of the same length replaces that of the test file in the segment strings.
+    params = file_segments
+    if (modulo(turns, 2) == 1) then
+      call write_obc_file("obc_turn.nc", transposed=.true.)
+      do n=1,size(params)
+        p = index(params(n), "obc_data.nc")
+        do while (p > 0)
+          params(n)(p:p+10) = "obc_turn.nc"
+          p = index(params(n), "obc_data.nc")
+        enddo
+      enddo
+    else
+      call write_obc_file("obc_data.nc")
+    endif
+    su = merge(-1.0, 1.0, turns <= 2) ; sv = merge(-1.0, 1.0, turns >= 2) ; sg = merge(-1.0, 1.0, modulo(turns, 2) == 1)
+    call setup_obc_state(fx, st, "obc_file_turned", params)
+    OBC => st%cs%OBC
+    io = fx%G%isc - 1 ; jo = fx%G%jsc - 1
+    fx%G%HI%turns = turns
+    Time = set_time(nint(f*10.0*86400.0))
+    associate (G => fx%G, GV => fx%GV, US => fx%US)
+      call read_OBC_dynamics_data(G, GV, US, OBC, st%tv, st%h, Time)
+      call update_OBC_dynamics_data(G, GV, US, OBC, st%h, Time)
+      call read_OBC_tracer_data(G, GV, US, OBC, Time, st%h, st%tv)
+      call update_OBC_tracer_data(OBC)
+      do m=1,6
+        e = turned_entry(m, 7, .true., turns, .true.)
+        vals = [(file_value(1.0, e, kz, 0) + 0.5*f, kz=1,2)]
+        call check_real_array(error, OBC%segment(1)%normal_vel(io,m+jo,:)*US%L_T_to_m_s, &
+                              su*overlap_average(dzA, vals, dz_dst), thr=1.0e-12, &
+                              more="turned normal velocity from the file on the west segment")
+        vals = [(file_value(10.0, e, kz, 0) + 0.5*f, kz=1,2)]
+        call check_real_array(error, OBC%segment(1)%tr_Reg%Tr(1)%t(io,m+jo,:)*US%C_to_degC, &
+                              overlap_average(dzA, vals, dz_dst), thr=1.0e-12, &
+                              more="turned temperature from the file on the west segment")
+        call check_real(error, OBC%segment(1)%SSH(io,m+jo)*US%Z_to_m, file_value(0.2, e, 1, 0) + 0.5*f, &
+                        thr=1.0e-12, more="turned SSH from the file on the west segment")
+        vals = [(file_value(-0.5, e, kz, 0) + 0.5*f, kz=1,2)]
+        call check_real_array(error, OBC%segment(2)%normal_vel(8+io,m+jo,:)*US%L_T_to_m_s, &
+                              su*overlap_average(dzA, vals, dz_dst), thr=1.0e-12, &
+                              more="turned normal velocity from the file on the east segment")
+      enddo
+      do m=1,7
+        e = turned_entry(m, 7, .true., turns, .false.)
+        vals = [(file_value(0.3, e, kz, 0) + 0.5*f, kz=1,2)]
+        call check_real_array(error, OBC%segment(2)%tangential_vel(8+io,m-1+jo,:)*US%L_T_to_m_s, &
+                              sv*overlap_average(dzC, vals, dz_dst), thr=1.0e-12, &
+                              more="turned tangential velocity at the nodes of the east segment")
+      enddo
+      do m=1,8
+        e = turned_entry(m, 9, .false., turns, .true.)
+        vals = [(file_value(0.7, e, kz, 0) + 0.5*f, kz=1,2)]
+        call check_real_array(error, OBC%segment(3)%normal_vel(m+io,2+jo,:)*US%L_T_to_m_s, &
+                              sv*overlap_average(dzA, vals, dz_dst), thr=1.0e-12, &
+                              more="turned normal velocity from the file on the south segment")
+        vals = [(file_value(34.0, e, kz, 0) + 0.5*f, kz=1,2)]
+        call check_real_array(error, OBC%segment(3)%tr_Reg%Tr(2)%t(m+io,2+jo,:)*US%S_to_ppt, &
+                              overlap_average(dzA, vals, dz_dst), thr=1.0e-12, &
+                              more="turned salinity from the file on the south segment")
+        vals = [(file_value(-0.2, e, kz, 0) + 0.5*f, kz=1,2)]
+        call check_real_array(error, OBC%segment(4)%normal_vel(m+io,4+jo,:)*US%L_T_to_m_s, &
+                              sv*overlap_average(dzE, vals, dz_dst), thr=1.0e-12, &
+                              more="turned normal velocity from the file on the north segment")
+      enddo
+      do m=1,9
+        e = turned_entry(m, 9, .false., turns, .false.)
+        vals = [(file_value(1.0e-5, e, kz, 0) + 0.5*f, kz=1,2)]
+        call check_real_array(error, OBC%segment(3)%tangential_grad(m-1+io,2+jo,:)*US%s_to_T, &
+                              sg*overlap_average(dzD, vals, dz_dst), thr=1.0e-12, &
+                              more="turned tangential gradient at the nodes of the south segment")
+      enddo
+    end associate
+    fx%G%HI%turns = 0
+    call end_obc_state(fx, st)
+  enddo
+  call remove_file("obc_turn.nc")
+end subroutine test_file_data_turned
 
 !> A tracer from outside the model, "dye", has its properties set by set_obgc_segments_props (a source file that is
 !! not used, a variable name, and factors of 2 and 3 for the inward and outward length scales of the reservoirs), and
