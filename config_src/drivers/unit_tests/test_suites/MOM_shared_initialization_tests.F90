@@ -27,7 +27,7 @@ use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_
 use netcdf, only : nf90_create, nf90_def_dim, nf90_def_var, nf90_put_att, nf90_put_var, nf90_enddef, nf90_close
 use netcdf, only : NF90_CLOBBER, NF90_DOUBLE, NF90_INT
 use testdrive, only : error_type, new_unittest, unittest_type
-use MOM_testdrive_utils, only : check, check_real, check_real_array
+use MOM_testdrive_utils, only : check, check_real, check_real_array, remove_file
 
 implicit none ; private
 
@@ -767,6 +767,16 @@ subroutine test_geometry_file(error)
   dG%dx_Cv(i0+3,j0+1) = 0.25*dG%dxCv(i0+3,j0+1)
   call write_ocean_geometry_file(dG, fx%PF, "./", fx%US, geom_file="test_geometry")
   call check(error, file_exists("./test_geometry.nc"), .true., more="the geometry file was written")
+  ! Without a name for the file, it is called ocean_geometry
+  call remove_file("./ocean_geometry.nc")
+  call write_ocean_geometry_file(dG, fx%PF, "./", fx%US)
+  call check(error, file_exists("./ocean_geometry.nc"), .true., more="the geometry file has the default name")
+  allocate(a(dG%isd:dG%ied, dG%jsd:dG%jed), source=0.0)
+  call MOM_read_data("./ocean_geometry.nc", "D", a, dG%Domain)
+  call check_real(error, a(dG%isc+1,dG%jsc+1), dG%bathyT(dG%isc+1,dG%jsc+1)*fx%US%Z_to_m, &
+                  thr=1.0e-12*a(dG%isc+1,dG%jsc+1), more="depth in the file of the default name")
+  deallocate(a)
+  call remove_file("./ocean_geometry.nc")
 
   allocate(a(dG%isd:dG%ied, dG%jsd:dG%jed), source=0.0)
   call MOM_read_data("./test_geometry.nc", "D", a, dG%Domain)
