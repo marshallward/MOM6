@@ -1042,7 +1042,7 @@ end subroutine average_with_filter
 !> The common part of the tests of a standing gravity wave in the zonal direction, which compares the solver
 !! with the 2 x 2 recurrence
 subroutine standing_wave(error, name, extra, be, project, filtered, cont_mode, tol, averaging, dyn_frac, dgeo_de, &
-                         pf_amp)
+                         pf_amp, nonblocking)
   type(error_type), allocatable, intent(inout) :: error !< All failures, if any
   character(len=*), intent(in) :: name     !< A name for the test
   character(len=*), intent(in) :: extra(:) !< Lines of MOM_input text for the test
@@ -1063,6 +1063,8 @@ subroutine standing_wave(error, name, extra, be, project, filtered, cont_mode, t
                                   !! surface height with the scalar self-attraction and loading in the lines [nondim]
   real,    optional, intent(in) :: pf_amp(2) !< If present, the amplitudes of the sea surface height that the pressure
                                   !! force of the baroclinic solver used at the start and end of the step [m]
+  logical, optional, intent(in) :: nonblocking !< If true, the solver starts its halo updates and completes them
+                                  !! later, which must not change the wave
   ! Local variables
   type(test_fixture_type), target :: fx ! The model setup
   type(bt_state) :: st ! The barotropic solver and its state
@@ -1092,6 +1094,7 @@ subroutine standing_wave(error, name, extra, be, project, filtered, cont_mode, t
   call init_bt(fx, st, name, lines)
   gfac = 1.0 ; if (present(dgeo_de)) gfac = dgeo_de
   st%use_sal = present(dgeo_de)
+  if (present(nonblocking)) fx%G%nonblocking_updates = nonblocking
   call start_bt(fx, st)
   is = fx%G%isc ; ie = fx%G%iec ; js = fx%G%jsc ; je = fx%G%jec
   if (cm > 0) call fill_BT_cont(fx, st, cm == 2)
@@ -1182,6 +1185,7 @@ subroutine standing_wave(error, name, extra, be, project, filtered, cont_mode, t
   if (associated(st%uh0)) deallocate(st%uh0, st%vh0, st%u_uh0, st%v_vh0)
   if (associated(st%forces%rigidity_ice_u)) deallocate(st%forces%rigidity_ice_u, st%forces%rigidity_ice_v)
   if (associated(st%eta_PF_start)) deallocate(st%eta_PF_start)
+  if (present(nonblocking)) fx%G%nonblocking_updates = .false.
   call end_bt(fx, st)
 end subroutine standing_wave
 
@@ -1315,6 +1319,15 @@ subroutine test_standing_wave_options(error)
   call standing_wave(error, "bt_wave_visc_rem", [character(len=60) :: 'DT_BT_FILTER = 0.0', &
                      'BT_USE_VISC_REM_U_UH0 = True', 'ADJUST_BT_CONT = True', 'BT_PROJECT_VELOCITY = False'], &
                      0.2, .false., .false., 2)
+  ! Non-blocking halo updates, which start the halo updates and complete them after other work, do not change the
+  ! waves: with the face areas from the depths, with a BT_cont_type, in the non-Boussinesq equations, and with the
+  ! diagnostics posted.
+  call standing_wave(error, "bt_wave_nonblock", [character(len=60) :: 'DT_BT_FILTER = 0.0', &
+                     'BT_PROJECT_VELOCITY = False'], 0.2, .false., .false., nonblocking=.true.)
+  call standing_wave(error, "bt_wave_nonblock_cont", [character(len=60) :: 'DT_BT_FILTER = 0.0', &
+                     'BT_PROJECT_VELOCITY = False'], 0.2, .false., .false., 1, nonblocking=.true., averaging=.true.)
+  call standing_wave(error, "bt_wave_nonblock_nb", [character(len=60) :: 'DT_BT_FILTER = 0.0', &
+                     'BT_PROJECT_VELOCITY = False', 'BOUSSINESQ = False'], 0.2, .false., .false., nonblocking=.true.)
 end subroutine test_standing_wave_options
 
 !> A flow on an f-plane that is in geostrophic balance with a sea surface height that varies in y, which has a
