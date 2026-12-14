@@ -30,7 +30,11 @@ public MOM_calc_varT
 
 !> Describes parameters of the stochastic component of the EOS
 !! correction, described in Stanley et al. JAMES 2020.
+#ifdef MOM6_UNIT_TEST
+type, public :: MOM_stoch_eos_CS ! The components are public only for the unit tests.
+#else
 type, public :: MOM_stoch_eos_CS ; private
+#endif
   real, allocatable :: l2_inv(:,:)  !< One over sum of the T cell side side lengths squared [L-2 ~> m-2]
   real, allocatable :: rgauss(:,:)  !< nondimensional random Gaussian [nondim]
   real      :: tfac = 0.27          !< Nondimensional decorrelation time factor, ~1/3.7 [nondim]
