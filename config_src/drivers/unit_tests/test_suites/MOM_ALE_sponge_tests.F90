@@ -969,6 +969,7 @@ subroutine test_diags(error)
   type(thermo_var_ptrs) :: tv
   real, parameter :: remapped(5) = [1.5, 2.0, 3.0, 4.0, 5.0] ! The target remapped to the model layers [conc]
   real, allocatable, dimension(:,:,:) :: f1_0 ! The initial first tracer [conc]
+  real, allocatable, target, dimension(:,:,:) :: f2 ! A second tracer, which has no units [conc]
   real, allocatable, dimension(:,:,:) :: u_0 ! The initial zonal velocity [L T-1 ~> m s-1]
   real, allocatable, dimension(:,:,:) :: v_0 ! The initial meridional velocity [L T-1 ~> m s-1]
   real, allocatable, dimension(:,:,:) :: f1_on ! The tracer damped with diagnostics [conc]
@@ -988,8 +989,12 @@ subroutine test_diags(error)
   do k=1,5 ; st%tgt(:,:,k) = real(k) ; st%f1(:,:,k) = 10.0 + real(k) ; enddo
   call initialize_ALE_sponge(st%Ir, fx%G, fx%GV, fx%PF, st%CS, st%data_h, 5)
   call set_up_ALE_sponge_field(st%tgt, fx%G, fx%GV, st%f1, st%CS, "f1", sp_unit="K")
+  allocate(f2(fx%G%isd:fx%G%ied,fx%G%jsd:fx%G%jed,5))
+  do k=1,5 ; f2(:,:,k) = 20.0 - real(k) ; enddo
+  call set_up_ALE_sponge_field(st%tgt, fx%G, fx%GV, f2, st%CS, "f2")  ! This field has no units
   call set_up_velocities(fx, st, 5)
   call init_ALE_sponge_diags(fx%Time, fx%G, fx%diag, st%CS, fx%US)
+  call check(error, st%CS%fldno, 2, more="two tracers are damped")
   call check(error, st%CS%id_sp_tendency(1) > 0, more="the tracer tendency is registered")
   call check(error, st%CS%id_sp_u_tendency > 0, more="the u tendency is registered")
   call check(error, st%CS%id_sp_v_tendency > 0, more="the v tendency is registered")
@@ -1003,6 +1008,9 @@ subroutine test_diags(error)
     damp = dt_s * rate_s(i - fx%G%isc + 1, j - fx%G%jsc + 1)
     expect = (10.0 + real(k) + damp*remapped(k)) / (1.0 + damp)
     call check_real(error, f1_on(i,j,k), expect, thr=tol*abs(expect), more="tracer with diagnostics is relaxed")
+    expect = (20.0 - real(k) + damp*remapped(k)) / (1.0 + damp)
+    call check_real(error, f2(i,j,k), expect, thr=tol*abs(expect), &
+                    more="tracer with no units and with diagnostics is relaxed")
   enddo ; enddo ; enddo
 
   st%CS%id_sp_tendency(1) = -1 ; st%CS%id_sp_u_tendency = -1 ; st%CS%id_sp_v_tendency = -1
