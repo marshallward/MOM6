@@ -2149,9 +2149,9 @@ end subroutine test_bbl_obc
 !> At an open boundary the properties of the layers at the velocity point are those of the interior side also when the
 !! stratification limit of the boundary layer uses the densities of the mixed and buffer layers, which is the case
 !! with BBL_USE_EOS false, and, in non-Boussinesq mode, for the specific volumes.  With a column that is 100 m thick
-!! to the interior side of the boundary and 200 m thick to the other, the boundary layer thickness at the boundary is that of
-!! a state in which all columns are as thick as the interior one, and the thickness at the faces of the thick
-!! columns is that of a state in which all columns are thick.  Without the boundary the thickness at the face is
+!! to the interior side of the boundary and 200 m thick to the other, the boundary layer thickness at the boundary
+!! is that of a state in which all columns are as thick as the interior one, and the thickness at the faces of the
+!! thick columns is that of a state in which all columns are thick.  Without the boundary the thickness at the face is
 !! different, as it is between a thin and a thick column.  This is done for a boundary on a zonal face with the
 !! flow across it, with the interior to the west, and for a boundary on a meridional face with the interior to the
 !! north.
