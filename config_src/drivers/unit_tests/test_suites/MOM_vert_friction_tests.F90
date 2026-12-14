@@ -36,6 +36,7 @@ implicit none ; private
 
 public :: collect_tests
 public :: vf_state, vf_setup, vf_finish, vf_fill, vf_coef, vf_run, vf_set_a, ref_solve, rho_ref, set_gprime
+public :: lotw_ref, absf_u, absf_v, ref_hvel
 
 real, parameter :: dt_s = 600.0    !< The time step of the viscosity calculation [s]
 integer, parameter :: nzt = 5      !< The number of layers of the shared grid
