@@ -16,7 +16,7 @@ use MOM_opacity, only : optics_type
 use MOM_open_boundary, only : ocean_OBC_type
 use MOM_restart, only : MOM_restart_CS, restart_init, restart_end
 use MOM_sponge, only : sponge_CS, initialize_sponge, sponge_end
-use MOM_ALE_sponge, only : ALE_sponge_CS
+use MOM_ALE_sponge, only : ALE_sponge_CS, initialize_ALE_sponge, ALE_sponge_end
 use MOM_test_fixture, only : test_fixture_type, test_fixture_init, test_fixture_end
 use MOM_time_manager, only : time_type, set_time
 use MOM_tracer_flow_control, only : tracer_flow_control_CS, call_tracer_register, tracer_flow_control_init
@@ -43,6 +43,8 @@ type :: pkg_type
   type(time_type) :: day !< The model time, to which the packages keep a pointer
   type(forcing) :: fluxes !< The surface fluxes, which are zero unless a test sets them
   type(sponge_CS), pointer :: sponge => NULL() !< The sponge that the packages may register their tracers with
+  type(ALE_sponge_CS), pointer :: ALE_sponge => NULL() !< The ALE sponge that the packages may register their
+                                                       !! tracers with
   type(thermo_var_ptrs) :: tv !< The temperature and salinity, which are uniform
   type(surface) :: sfc !< The surface state, with a temperature of 10 degC and a salinity of 35 ppt
   real, allocatable :: h(:,:,:) !< The layer thicknesses [H ~> m or kg m-2]
@@ -57,7 +59,7 @@ contains
 !> Build the tracer registry and the packages that the parameters select, and initialize their tracers.
 !! The layers are each 200 m thick, the temperature is 10 degC, the salinity is 35 ppt, and the mixed layer is 150 m
 !! deep.  The time is given in seconds.
-subroutine pkg_setup(p, name, params, restart, time_sec, sponge_rate)
+subroutine pkg_setup(p, name, params, restart, time_sec, sponge_rate, ALE_sponge_rate, ALE_sponge_east_km)
   type(pkg_type), target,     intent(inout) :: p         !< The setup to build
   character(len=*),           intent(in)    :: name      !< A name for the test
   character(len=*),           intent(in)    :: params(:) !< Lines of MOM_input text for this test
@@ -65,9 +67,17 @@ subroutine pkg_setup(p, name, params, restart, time_sec, sponge_rate)
   real,             optional, intent(in)    :: time_sec  !< The model time [s], zero by default
   real,             optional, intent(in)    :: sponge_rate !< The inverse of the restoring time of a sponge that
                                                          !! covers the whole domain [s-1], or no sponge if absent
+  real,             optional, intent(in)    :: ALE_sponge_rate !< The inverse of the restoring time of an ALE sponge
+                                                         !! in the eastern part of the domain [s-1], or no ALE
+                                                         !! sponge if absent
+  real,             optional, intent(in)    :: ALE_sponge_east_km !< The distance from the eastern edge of the domain
+                                                         !! over which the ALE sponge applies, by default
+                                                         !! 400 [km]
   ! Local variables
   type(ocean_OBC_type), pointer :: OBC => NULL() ! No open boundaries
-  type(ALE_sponge_CS), pointer :: ALE_sponge_CSp => NULL() ! No ALE sponges
+  real, allocatable :: data_h(:,:,:) ! The thicknesses of the target layers of the ALE sponge [H ~> m or kg m-2]
+  real :: east_km ! The distance from the eastern edge over which the ALE sponge applies [km]
+  integer :: i, j
   real, allocatable :: Iresttime(:,:) ! The inverse of the restoring time of the sponge [T-1 ~> s-1]
   real, allocatable :: eta_ref(:,:,:) ! The interface heights that the sponge restores to [Z ~> m]
   logical :: do_restart ! The restart argument of the initialization
@@ -98,8 +108,19 @@ subroutine pkg_setup(p, name, params, restart, time_sec, sponge_rate)
       do k=1,GV%ke+1 ; eta_ref(:,:,k) = -200.0*US%m_to_Z*real(k-1) ; enddo
       call initialize_sponge(Iresttime, eta_ref, G, p%fx%PF, p%sponge, GV)
     endif
+    if (present(ALE_sponge_rate)) then
+      east_km = 400.0 ; if (present(ALE_sponge_east_km)) east_km = ALE_sponge_east_km
+      if (allocated(Iresttime)) deallocate(Iresttime)
+      allocate(Iresttime(isd:ied,jsd:jed), source=0.0)
+      do j=jsd,jed ; do i=isd,ied
+        if ((G%geoLonT(i,j) >= (G%len_lon - east_km)) .and. (G%geoLonT(i,j) <= G%len_lon)) &
+          Iresttime(i,j) = ALE_sponge_rate*US%T_to_s
+      enddo ; enddo
+      allocate(data_h(isd:ied,jsd:jed,GV%ke), source=200.0*GV%m_to_H)
+      call initialize_ALE_sponge(Iresttime, G, GV, p%fx%PF, p%ALE_sponge, data_h, GV%ke)
+    endif
     call tracer_flow_control_init(do_restart, p%day, G, GV, US, p%h, p%fx%PF, p%fx%diag, OBC, p%CS, &
-                                  p%sponge, ALE_sponge_CSp, p%tv)
+                                  p%sponge, p%ALE_sponge, p%tv)
   end associate
 end subroutine pkg_setup
 
@@ -110,10 +131,9 @@ subroutine pkg_reinit(p, restart)
   logical,                intent(in)    :: restart !< The restart argument of the initialization
   ! Local variables
   type(ocean_OBC_type), pointer :: OBC => NULL() ! No open boundaries
-  type(ALE_sponge_CS), pointer :: ALE_sponge_CSp => NULL() ! No ALE sponges
 
   call tracer_flow_control_init(restart, p%day, p%fx%G, p%fx%GV, p%fx%US, p%h, p%fx%PF, p%fx%diag, OBC, p%CS, &
-                                p%sponge, ALE_sponge_CSp, p%tv)
+                                p%sponge, p%ALE_sponge, p%tv)
 end subroutine pkg_reinit
 
 !> Initialize the tracer registry and the restart control structure of a setup.
@@ -132,6 +152,7 @@ subroutine pkg_end(p)
 
   call tracer_flow_control_end(p%CS)
   if (associated(p%sponge)) call sponge_end(p%sponge)
+  if (associated(p%ALE_sponge)) call ALE_sponge_end(p%ALE_sponge)
   call tracer_registry_end(p%tr_Reg)
   call restart_end(p%restart_CS)
   deallocate(p%fluxes%p_surf_full)

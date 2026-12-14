@@ -18,6 +18,7 @@ module MOM_tracer_packages_tests
 
 use MOM_CFC_cap, only : get_solubility, comp_CFC_schmidt
 use MOM_error_handler, only : MOM_error, FATAL
+use MOM_ALE_sponge, only : apply_ALE_sponge
 use MOM_init_test_files, only : write_lonlatz_file
 use MOM_interpolate, only : time_interp_external_init
 use MOM_time_manager, only : set_calendar_type, GREGORIAN
@@ -53,6 +54,7 @@ subroutine collect_tests(tests)
                  test_mixing), &
     new_unittest("the ISOMIP tracer is injected where the ice shelf melts", test_ISOMIP), &
     new_unittest("the RGC tracer is held at one in the surface layer of the shelf", test_RGC), &
+    new_unittest("the RGC tracer registers with an ALE sponge in the eastern part of the domain", test_RGC_ALE), &
     new_unittest("the boundary impulse tracer is injected in the surface layer for the source time", &
                  test_boundary_impulse), &
     new_unittest("the pseudo-salt tracer starts as the salinity and follows its fluxes", test_pseudo_salt), &
@@ -362,6 +364,35 @@ subroutine test_ISOMIP(error)
   call pkg_surface(p)
   call pkg_end(p)
 end subroutine test_ISOMIP
+
+!> The RGC tracer registers with an ALE sponge that damps it to zero in the eastern 400 km of the domain, where the
+!! restoring rate is one per day.  After a step of one day the tracer is divided by 1 + 1 = 2 there, and it is as it
+!! was elsewhere.
+subroutine test_RGC_ALE(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(pkg_type), target :: p
+  real, allocatable :: tr(:,:,:), expected(:,:,:) ! The tracer and its expected value [kg kg-1]
+  integer :: i, j, k
+
+  call pkg_setup(p, "pkg_RGC_ALE", [character(len=60) :: 'SPONGE = True', 'USE_RGC_TRACER = True', &
+                 'CONT_SHELF_LENGTH = 160.0', 'LENSPONGE = 400.0'], ALE_sponge_rate=1.0/86400.0, &
+                 ALE_sponge_east_km=400.0)
+  call check(error, associated(p%ALE_sponge), more="the ALE sponge is set up")
+  if (associated(p%ALE_sponge)) call check(error, p%ALE_sponge%fldno, 1, more="the RGC tracer is damped by the sponge")
+  tr = pkg_get(p, "tr_RGC1") ; tr(:,:,:) = 0.8 ; call pkg_put(p, "tr_RGC1", tr)
+  if (associated(p%ALE_sponge)) &
+    call apply_ALE_sponge(p%h, p%tv, p%dt, p%fx%G, p%fx%GV, p%fx%US, p%ALE_sponge, p%day)
+  allocate(expected, mold=tr) ; expected(:,:,:) = 0.8
+  do k=1,p%fx%GV%ke ; do j=p%fx%G%jsd,p%fx%G%jed ; do i=p%fx%G%isd,p%fx%G%ied
+    if ((p%fx%G%geoLonT(i,j) >= (p%fx%G%len_lon - 400.0)) .and. (p%fx%G%geoLonT(i,j) <= p%fx%G%len_lon)) &
+      expected(i,j,k) = 0.4
+  enddo ; enddo ; enddo
+  call check(error, any(abs(expected(p%fx%G%isc:p%fx%G%iec,p%fx%G%jsc:p%fx%G%jec,:) - 0.4) < 1.0e-12), .true., &
+             more="the sponge is in the domain")
+  call pkg_check(error, p, pkg_get(p, "tr_RGC1"), expected, more="the RGC tracer is damped in the ALE sponge", &
+                 thr=1.0e-12)
+  call pkg_end(p)
+end subroutine test_RGC_ALE
 
 !> The RGC tracer is one in the surface layer where the longitude is within the 160 km of the continental shelf,
 !! which is the first two columns, and zero elsewhere, and it is set to one there again by each step.
