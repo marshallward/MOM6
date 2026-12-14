@@ -17,6 +17,20 @@
 module MOM_state_initialization_tests
 
 use MOM_ALE, only : ALE_CS, ALE_init, ALE_end
+use adjustment_initialization, only : adjustment_initialize_temperature_salinity
+use baroclinic_zone_initialization, only : baroclinic_zone_init_temperature_salinity
+use benchmark_initialization, only : benchmark_init_temperature_salinity
+use dense_water_initialization, only : dense_water_initialize_TS
+use DOME2d_initialization, only : DOME2d_initialize_temperature_salinity
+use dumbbell_initialization, only : dumbbell_initialize_temperature_salinity
+use ISOMIP_initialization, only : ISOMIP_initialize_temperature_salinity
+use Phillips_initialization, only : Phillips_initialize_velocity
+use Rossby_front_2d_initialization, only : Rossby_front_initialize_thickness, Rossby_front_initialize_velocity
+use Rossby_front_2d_initialization, only : Rossby_front_initialize_temperature_salinity
+use SCM_CVMix_tests, only : SCM_CVMix_tests_TS_init
+use seamount_initialization, only : seamount_initialize_temperature_salinity
+use sloshing_initialization, only : sloshing_initialize_temperature_salinity
+use soliton_initialization, only : soliton_initialize_thickness, soliton_initialize_velocity
 use MOM_init_test_files, only : write_lonlatz_file
 use MOM_EOS, only : EOS_type, EOS_init, calculate_density
 use MOM_ALE_sponge, only : ALE_sponge_CS, get_ALE_sponge_nz_data, get_ALE_sponge_thicknesses
@@ -87,7 +101,11 @@ subroutine collect_tests(tests)
     new_unittest("a layered sponge from a file", test_sponge_layered), &
     new_unittest("an ALE sponge from a file with velocity sponges", test_sponge_ale), &
     new_unittest("the user OBC configurations that only set the time dependence", test_user_OBCs), &
-    new_unittest("the idealized thickness configurations fill the water column", test_ideal_thickness) &
+    new_unittest("the idealized thickness configurations fill the water column", test_ideal_thickness), &
+    new_unittest("the other thickness configurations fill the water column", test_more_thickness), &
+    new_unittest("the temperature and salinity configurations of the test cases", test_more_ts), &
+    new_unittest("the Rossby front and soliton configurations", test_front_soliton), &
+    new_unittest("the Phillips velocity configuration", test_phillips_vel) &
     ]
 end subroutine collect_tests
 
@@ -203,6 +221,233 @@ subroutine test_ideal_thickness(error)
     call test_fixture_end(fx)
   enddo
 end subroutine test_ideal_thickness
+
+!> The thickness configurations that are specific to the test cases of the model (benchmark, Neverworld, seamount,
+!! dumbbell, Phillips, DOME, DOME2D, adjustment2d, ISOMIP, soliton and rossby_front) are reached through
+!! MOM_initialize_state, and each fills the water column with positive thicknesses that add up to the depth of the
+!! ocean, apart from the configurations that give a surface height anomaly, which add up to more than the depth.
+subroutine test_more_thickness(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type) :: fx ! The test fixture
+  type(init_state) :: st ! The state
+  type(ALE_CS), pointer :: ALE_CSp => NULL() ! No ALE
+  character(len=20) :: cfg(9) ! The thickness configurations
+  character(len=60) :: opt(9,3) ! The parameters that each configuration needs
+  real :: htot ! The total thickness of a column [m]
+  real :: rlay_old(5) ! The previous layer densities [R ~> kg m-3]
+  integer :: i, j, k, n, nk_old
+
+  opt(:,:) = '! unused'
+  opt(2,1) = 'INIT_THICKNESS_PROFILE = 100.0, 200.0, 300.0, 200.0, 200.0'
+  opt(8,1:3) = [character(len=60) :: 'ADJUSTMENT_WIDTH = 400.0', 'DELTA_S_STRAT = 2.0', 'ADJUSTMENT_DELTAS = 1.0']
+  opt(3,1:2) = [character(len=60) :: 'TS_RANGE_S_LIGHT = 33.0', 'TS_RANGE_S_DENSE = 35.0']
+  opt(5,1:2) = [character(len=60) :: 'JET_WIDTH = 100.0', 'JET_HEIGHT = 100.0']
+  cfg = [character(len=20) :: "benchmark", "Neverworld", "seamount", "dumbbell", "phillips", "DOME", "DOME2D", &
+                               "adjustment2d", "ISOMIP"]
+  do n=1,size(cfg)
+    call start_test(fx, "state_more_"//trim(cfg(n)), [character(len=100) :: &
+        'THICKNESS_CONFIG = "'//trim(cfg(n))//'"', 'TS_CONFIG = "linear"', 'T_TOP = 20.0', 'T_RANGE = 10.0', &
+        'S_TOP = 35.0', 'S_RANGE = 2.0', 'VELOCITY_CONFIG = "zero"', opt(n,1), opt(n,2), opt(n,3)])
+    rlay_old(:) = fx%GV%Rlay(:) ; nk_old = fx%GV%nk_rho_varies
+    fx%GV%Rlay(:) = [1023.0, 1023.4, 1023.8, 1024.2, 1024.6] * fx%US%kg_m3_to_R ; fx%GV%nk_rho_varies = 0
+    call run_init(fx, st, ALE_CSp)
+    fx%GV%Rlay(:) = rlay_old(:) ; fx%GV%nk_rho_varies = nk_old
+    do j=fx%G%jsc,fx%G%jec ; do i=fx%G%isc,fx%G%iec
+      htot = 0.0
+      do k=1,fx%GV%ke ; htot = htot + st%h(i,j,k) * fx%GV%H_to_m ; enddo
+      call check_real(error, htot, fx%G%bathyT(i,j) * fx%US%Z_to_m, thr=1.0e-5, rel=.true., &
+                      more="the thicknesses fill the column, "//trim(cfg(n)))
+      call check(error, minval(st%h(i,j,:)) >= 0.0, .true., more="no negative thickness, "//trim(cfg(n)))
+    enddo ; enddo
+    call end_init(st)
+    call test_fixture_end(fx)
+  enddo
+end subroutine test_more_thickness
+
+!> The temperature and salinity configurations of the test cases, set in MOM_initialize_state on a uniform
+!! thickness of 200 m per layer, are the fields that the routines of the configurations give when they are called
+!! with these thicknesses.  The value of every point is changed from the sentinel of the initial state.
+subroutine test_more_ts(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type) :: fx ! The test fixture
+  type(init_state) :: st ! The state
+  type(ALE_CS), pointer :: ALE_CSp => NULL() ! No ALE
+  character(len=20) :: cfg(10) ! The configurations of temperature and salinity
+  character(len=60) :: opt(10,3) ! The parameters that each configuration needs
+  real, allocatable :: T(:,:,:) ! The temperature that the routine of the configuration gives [C ~> degC]
+  real, allocatable :: S(:,:,:) ! The salinity that the routine of the configuration gives [S ~> ppt]
+  real, allocatable :: dz(:,:,:) ! The layer thicknesses of the uniform configuration [Z ~> m]
+  real, allocatable :: depth(:,:) ! The depth of the ocean [Z ~> m]
+  real :: rlay_old(5) ! The previous layer densities [R ~> kg m-3]
+  integer :: i, j, k, n, nk_old
+
+  opt(:,:) = '! unused'
+  opt(2,1:3) = [character(len=60) :: 'ADJUSTMENT_WIDTH = 400.0', 'DELTA_S_STRAT = 2.0', 'ADJUSTMENT_DELTAS = 1.0']
+  opt(6,1:2) = [character(len=60) :: 'TS_RANGE_S_LIGHT = 33.0', 'TS_RANGE_S_DENSE = 35.0']
+  cfg = [character(len=20) :: "DOME2D", "adjustment2d", "baroclinic_zone", "sloshing", "seamount", "dumbbell", &
+                               "SCM_CVMix_tests", "dense", "benchmark", "ISOMIP"]
+  do n=1,size(cfg)
+    call start_test(fx, "state_more_ts_"//trim(cfg(n)), [character(len=100) :: &
+        'THICKNESS_CONFIG = "uniform"', 'TS_CONFIG = "'//trim(cfg(n))//'"', 'VELOCITY_CONFIG = "zero"', &
+        'SLOSHING_IC_AMPLITUDE = 10.0', 'S_REF = 35.0', 'T_REF = 10.0', 'USE_REGRIDDING = True', 'REGRIDDING_COORDINATE_MODE = "ZSTAR"', &
+        opt(n,1), opt(n,2), opt(n,3)])
+    allocate(T(fx%G%isd:fx%G%ied, fx%G%jsd:fx%G%jed, fx%GV%ke), source=-99.0)
+    allocate(S(fx%G%isd:fx%G%ied, fx%G%jsd:fx%G%jed, fx%GV%ke), source=-99.0)
+    allocate(dz(fx%G%isd:fx%G%ied, fx%G%jsd:fx%G%jed, fx%GV%ke), source=200.0*fx%US%m_to_Z)
+    allocate(depth(fx%G%isd:fx%G%ied, fx%G%jsd:fx%G%jed), source=1000.0*fx%US%m_to_Z)
+    rlay_old(:) = fx%GV%Rlay(:) ; nk_old = fx%GV%nk_rho_varies
+    fx%GV%Rlay(:) = [1023.0, 1023.4, 1023.8, 1024.2, 1024.6] * fx%US%kg_m3_to_R ; fx%GV%nk_rho_varies = 0
+    call run_init(fx, st, ALE_CSp)
+    select case (trim(cfg(n)))
+      case ("DOME2D") ; call DOME2d_initialize_temperature_salinity(T, S, dz, fx%G, fx%GV, fx%US, fx%PF, .false.)
+      case ("adjustment2d") ; call adjustment_initialize_temperature_salinity(T, S, dz, depth, fx%G, fx%GV, &
+                                                                              fx%US, fx%PF, .false.)
+      case ("baroclinic_zone") ; call baroclinic_zone_init_temperature_salinity(T, S, dz, depth, fx%G, fx%GV, &
+                                                                                fx%US, fx%PF, .false.)
+      case ("sloshing") ; call sloshing_initialize_temperature_salinity(T, S, dz, fx%G, fx%GV, fx%US, fx%PF, .false.)
+      case ("seamount") ; call seamount_initialize_temperature_salinity(T, S, dz, fx%G, fx%GV, fx%US, fx%PF, .false.)
+      case ("dumbbell") ; call dumbbell_initialize_temperature_salinity(T, S, dz, fx%G, fx%GV, fx%US, fx%PF, .false.)
+      case ("SCM_CVMix_tests") ; call SCM_CVMix_tests_TS_init(T, S, dz, fx%G, fx%GV, fx%US, fx%PF, .false.)
+      case ("dense") ; call dense_water_initialize_TS(fx%G, fx%GV, fx%US, fx%PF, T, S, dz, .false.)
+      case ("benchmark") ; call benchmark_init_temperature_salinity(T, S, fx%G, fx%GV, fx%US, fx%PF, st%EOS, 0.0, &
+                                                                     .false.)
+      case ("ISOMIP") ; call ISOMIP_initialize_temperature_salinity(T, S, dz, depth, fx%G, fx%GV, fx%US, fx%PF, &
+                                                                    st%EOS, .false.)
+    end select
+    fx%GV%Rlay(:) = rlay_old(:) ; fx%GV%nk_rho_varies = nk_old
+    do k=1,fx%GV%ke ; do j=fx%G%jsc,fx%G%jec ; do i=fx%G%isc,fx%G%iec
+      call check_real(error, st%tv%T(i,j,k) * fx%US%C_to_degC, T(i,j,k) * fx%US%C_to_degC, thr=1.0e-12, &
+                      more="temperature of "//trim(cfg(n)))
+      call check_real(error, st%tv%S(i,j,k) * fx%US%S_to_ppt, S(i,j,k) * fx%US%S_to_ppt, thr=1.0e-12, &
+                      more="salinity of "//trim(cfg(n)))
+    enddo ; enddo ; enddo
+    call check(error, minval(st%tv%T(fx%G%isc:fx%G%iec,fx%G%jsc:fx%G%jec,:)) > -90.0*fx%US%degC_to_C, .true., &
+               more="every temperature is set, "//trim(cfg(n)))
+    call check(error, minval(st%tv%S(fx%G%isc:fx%G%iec,fx%G%jsc:fx%G%jec,:)) > -90.0*fx%US%ppt_to_S, .true., &
+               more="every salinity is set, "//trim(cfg(n)))
+    call end_init(st)
+    deallocate(T, S, dz, depth)
+    call test_fixture_end(fx)
+  enddo
+end subroutine test_more_ts
+
+!> Check that the velocities in the computational domain of an initialized state are the same as given arrays
+subroutine check_uv_same(error, fx, st, u, v, more)
+  type(error_type), allocatable, intent(inout) :: error !< All failures, if any
+  type(test_fixture_type), intent(in) :: fx !< The test fixture
+  type(init_state),        intent(in) :: st !< The initialized state
+  real,                    intent(in) :: u(:,:,:) !< The expected zonal velocity [L T-1 ~> m s-1]
+  real,                    intent(in) :: v(:,:,:) !< The expected meridional velocity [L T-1 ~> m s-1]
+  character(len=*),        intent(in) :: more !< A label for the check
+  ! Local variables
+  integer :: i, j, k ! Loop indices
+
+  do k=1,fx%GV%ke
+    do j=fx%G%jsc,fx%G%jec ; do i=fx%G%IscB,fx%G%IecB
+      call check_real(error, st%u(i,j,k) * fx%US%L_T_to_m_s, &
+                      u(i-fx%G%IsdB+1,j-fx%G%jsd+1,k) * fx%US%L_T_to_m_s, thr=1.0e-12, more="u, "//more)
+    enddo ; enddo
+    do j=fx%G%JscB,fx%G%JecB ; do i=fx%G%isc,fx%G%iec
+      call check_real(error, st%v(i,j,k) * fx%US%L_T_to_m_s, &
+                      v(i-fx%G%isd+1,j-fx%G%JsdB+1,k) * fx%US%L_T_to_m_s, thr=1.0e-12, more="v, "//more)
+    enddo ; enddo
+  enddo
+end subroutine check_uv_same
+
+!> The Rossby front thicknesses, temperature and salinity, and velocities, set in MOM_initialize_state, are those
+!! of the routines of the configuration, and the soliton thicknesses and velocities are those of its routines.
+subroutine test_front_soliton(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type) :: fx ! The test fixture
+  type(init_state) :: st ! The state
+  type(ALE_CS), pointer :: ALE_CSp => NULL() ! No ALE
+  real, allocatable :: h(:,:,:) ! The thicknesses of the routine of the configuration [H ~> m or kg m-2]
+  real, allocatable :: dz(:,:,:) ! The thicknesses of the routine of the configuration [Z ~> m]
+  real, allocatable :: T(:,:,:) ! The temperature of the routine of the configuration [C ~> degC]
+  real, allocatable :: S(:,:,:) ! The salinity of the routine of the configuration [S ~> ppt]
+  real, allocatable :: u(:,:,:) ! The zonal velocity of the routine of the configuration [L T-1 ~> m s-1]
+  real, allocatable :: v(:,:,:) ! The meridional velocity of the routine of the configuration [L T-1 ~> m s-1]
+  real, allocatable :: depth(:,:) ! The depth of the ocean [Z ~> m]
+  real, allocatable :: f_old(:,:) ! The Coriolis parameter of the shared grid [T-1 ~> s-1]
+  integer :: i, j, k
+
+  call start_test(fx, "state_rossby", [character(len=100) :: 'THICKNESS_CONFIG = "rossby_front"', &
+      'TS_CONFIG = "rossby_front"', 'VELOCITY_CONFIG = "rossby_front"', 'T_RANGE = 20.0', 'T_REF = 10.0', &
+      'S_REF = 34.0'])
+  allocate(h(fx%G%isd:fx%G%ied, fx%G%jsd:fx%G%jed, fx%GV%ke), source=-99.0)
+  allocate(T, S, mold=h) ; T(:,:,:) = -99.0 ; S(:,:,:) = -99.0
+  allocate(u(fx%G%IsdB:fx%G%IedB, fx%G%jsd:fx%G%jed, fx%GV%ke), source=-99.0)
+  allocate(v(fx%G%isd:fx%G%ied, fx%G%JsdB:fx%G%JedB, fx%GV%ke), source=-99.0)
+  f_old = fx%G%CoriolisBu(:,:) ; fx%G%CoriolisBu(:,:) = 1.0e-4 * fx%US%T_to_s
+  call run_init(fx, st, ALE_CSp)
+  call Rossby_front_initialize_thickness(h, fx%G, fx%GV, fx%US, fx%PF, .false.)
+  do k=1,fx%GV%ke ; do j=fx%G%jsc,fx%G%jec ; do i=fx%G%isc,fx%G%iec
+    call check_real(error, st%h(i,j,k) * fx%GV%H_to_m, h(i,j,k) * fx%GV%H_to_m, thr=1.0e-12, more="Rossby h")
+  enddo ; enddo ; enddo
+  h(:,:,:) = st%h(:,:,:) ! The velocity needs the thicknesses in the halos, which MOM_initialize_state fills
+  call Rossby_front_initialize_temperature_salinity(T, S, h, fx%G, fx%GV, fx%US, fx%PF, .false.)
+  call Rossby_front_initialize_velocity(u, v, h, fx%G, fx%GV, fx%US, fx%PF, .false.)
+  do k=1,fx%GV%ke ; do j=fx%G%jsc,fx%G%jec ; do i=fx%G%isc,fx%G%iec
+    call check_real(error, st%tv%T(i,j,k) * fx%US%C_to_degC, T(i,j,k) * fx%US%C_to_degC, thr=1.0e-12, more="Rossby T")
+    call check_real(error, st%tv%S(i,j,k) * fx%US%S_to_ppt, S(i,j,k) * fx%US%S_to_ppt, thr=1.0e-12, more="Rossby S")
+  enddo ; enddo ; enddo
+  fx%G%CoriolisBu(:,:) = f_old(:,:)
+  call check(error, maxval(abs(st%u(fx%G%IscB:fx%G%IecB,fx%G%jsc:fx%G%jec,:))) > 0.0, .true., &
+             more="the Rossby front has a zonal flow")
+  do k=1,fx%GV%ke
+    do j=fx%G%jsc,fx%G%jec ; do i=fx%G%IscB,fx%G%IecB
+      call check_real(error, st%u(i,j,k) * fx%US%L_T_to_m_s, u(i,j,k) * fx%US%L_T_to_m_s, thr=1.0e-12, &
+                      more="Rossby u")
+    enddo ; enddo
+  enddo
+  call end_init(st)
+  deallocate(h, T, S, u, v)
+  call test_fixture_end(fx)
+
+  call start_test(fx, "state_soliton", [character(len=100) :: 'THICKNESS_CONFIG = "soliton"', &
+      'TS_CONFIG = "linear"', 'T_TOP = 20.0', 'T_RANGE = 10.0', 'S_TOP = 35.0', 'S_RANGE = 2.0', &
+      'VELOCITY_CONFIG = "soliton"', 'BETA = 1.0e-9'])
+  allocate(dz(fx%G%isd:fx%G%ied, fx%G%jsd:fx%G%jed, fx%GV%ke), source=-99.0)
+  allocate(depth(fx%G%isd:fx%G%ied, fx%G%jsd:fx%G%jed), source=1000.0*fx%US%m_to_Z)
+  allocate(u(fx%G%IsdB:fx%G%IedB, fx%G%jsd:fx%G%jed, fx%GV%ke), source=-99.0)
+  allocate(v(fx%G%isd:fx%G%ied, fx%G%JsdB:fx%G%JedB, fx%GV%ke), source=-99.0)
+  call run_init(fx, st, ALE_CSp)
+  call soliton_initialize_thickness(dz, depth, fx%G, fx%GV, fx%US, fx%PF, .false.)
+  call soliton_initialize_velocity(u, v, fx%G, fx%GV, fx%US, fx%PF, .false.)
+  if (fx%GV%Boussinesq) then
+    do k=1,fx%GV%ke ; do j=fx%G%jsc,fx%G%jec ; do i=fx%G%isc,fx%G%iec
+      call check_real(error, st%h(i,j,k) * fx%GV%H_to_m, dz(i,j,k) * fx%US%Z_to_m, thr=1.0e-12, more="soliton h")
+    enddo ; enddo ; enddo
+  endif
+  call check_uv_same(error, fx, st, u, v, "soliton")
+  call end_init(st)
+  deallocate(dz, depth, u, v)
+  call test_fixture_end(fx)
+end subroutine test_front_soliton
+
+!> The Phillips velocity configuration of MOM_initialize_state is the velocity of the Phillips routine.
+subroutine test_phillips_vel(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  type(test_fixture_type) :: fx ! The test fixture
+  type(init_state) :: st ! The state
+  type(ALE_CS), pointer :: ALE_CSp => NULL() ! No ALE
+  real, allocatable :: u(:,:,:) ! The zonal velocity of the routine of the configuration [L T-1 ~> m s-1]
+  real, allocatable :: v(:,:,:) ! The meridional velocity of the routine of the configuration [L T-1 ~> m s-1]
+
+  call start_test(fx, "state_phillips_v", [character(len=100) :: 'THICKNESS_CONFIG = "uniform"', &
+      'TS_CONFIG = "linear"', 'T_TOP = 20.0', 'T_RANGE = 10.0', 'S_TOP = 35.0', 'S_RANGE = 2.0', &
+      'VELOCITY_CONFIG = "phillips"', 'JET_WIDTH = 100.0', 'JET_HEIGHT = 100.0', 'VELOCITY_IC_PERTURB_AMP = 0.002'])
+  allocate(u(fx%G%IsdB:fx%G%IedB, fx%G%jsd:fx%G%jed, fx%GV%ke), source=-99.0)
+  allocate(v(fx%G%isd:fx%G%ied, fx%G%JsdB:fx%G%JedB, fx%GV%ke), source=-99.0)
+  call run_init(fx, st, ALE_CSp)
+  call Phillips_initialize_velocity(u, v, fx%G, fx%GV, fx%US, fx%PF, .false.)
+  call check_uv_same(error, fx, st, u, v, "Phillips")
+  call check(error, maxval(abs(st%u(fx%G%IscB:fx%G%IecB,fx%G%jsc:fx%G%jec,:))) > 0.0, .true., &
+             more="the Phillips perturbation is not zero")
+  call end_init(st)
+  deallocate(u, v)
+  call test_fixture_end(fx)
+end subroutine test_phillips_vel
 
 !> Release the state
 subroutine end_init(st)
