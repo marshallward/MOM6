@@ -21,7 +21,7 @@ use testdrive, only : error_type, new_unittest, unittest_type
 
 implicit none ; private
 
-public :: collect_tests
+public :: collect_tests, collect_tests_nonbous, collect_tests_one_buffer, collect_tests_one_buffer_nonbous
 
 contains
 
@@ -32,9 +32,65 @@ subroutine collect_tests(tests)
   tests = [ new_unittest("bulk mixed layer diagnostics are correct and do not change the results", test_diags) ]
 end subroutine collect_tests
 
+!> Collect the test of the diagnostics with the non-Boussinesq energetics, which is run by its own program because the
+!! diagnostics can be registered only once in a program
+subroutine collect_tests_nonbous(tests)
+  type(unittest_type), allocatable, intent(out) :: tests(:) !< Named tests
+
+  tests = [ new_unittest("diagnostics with the non-Boussinesq energetics", test_diags_nonbous) ]
+end subroutine collect_tests_nonbous
+
+!> Collect the test of the diagnostics with one buffer layer, for the program with the Boussinesq energetics
+subroutine collect_tests_one_buffer(tests)
+  type(unittest_type), allocatable, intent(out) :: tests(:) !< Named tests
+
+  tests = [ new_unittest("diagnostics with one buffer layer", test_diags_one_buffer) ]
+end subroutine collect_tests_one_buffer
+
+!> Collect the test of the diagnostics with one buffer layer, for the program with the non-Boussinesq energetics
+subroutine collect_tests_one_buffer_nonbous(tests)
+  type(unittest_type), allocatable, intent(out) :: tests(:) !< Named tests
+
+  tests = [ new_unittest("diagnostics with one buffer layer and the non-Boussinesq energetics", &
+                         test_diags_one_buffer_nonbous) ]
+end subroutine collect_tests_one_buffer_nonbous
+
 !> Run the bulk mixed layer with all diagnostics for several forcings, and again without them
 subroutine test_diags(error)
   type(error_type), allocatable, intent(out) :: error !< All failures, if any
+
+  call run_diags(error, 'BML_NONBOUSINESQ = False', "bml_diags", 2)
+end subroutine test_diags
+
+!> The same test as test_diags with the non-Boussinesq energetics, which accumulate the terms of the budget of the
+!! turbulent kinetic energy and the potential energy that detrainment changes in terms of specific volumes.
+subroutine test_diags_nonbous(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+
+  call run_diags(error, 'BML_NONBOUSINESQ = True', "bml_diags_nb", 2)
+end subroutine test_diags_nonbous
+
+!> The same test as test_diags with one buffer layer, which uses a different routine to detrain water into the
+!! interior layers and the buffer layer
+subroutine test_diags_one_buffer(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+
+  call run_diags(error, 'BML_NONBOUSINESQ = False', "bml_diags_b1", 1)
+end subroutine test_diags_one_buffer
+
+!> The same test as test_diags with one buffer layer and the non-Boussinesq energetics
+subroutine test_diags_one_buffer_nonbous(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+
+  call run_diags(error, 'BML_NONBOUSINESQ = True', "bml_diags_b1nb", 1)
+end subroutine test_diags_one_buffer_nonbous
+
+!> Run the cases of the test of the diagnostics with one more parameter line
+subroutine run_diags(error, extra, name, nkbl)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  character(len=*), intent(in) :: extra !< A line of the parameter file
+  character(len=*), intent(in) :: name !< The name of the test
+  integer,          intent(in) :: nkbl !< The number of buffer layers
   type(test_fixture_type), target :: fx ! The model setup
   type(bml_case), target :: bc ! The case
   type(optics_type), pointer :: optp ! A pointer to the optics
@@ -49,8 +105,8 @@ subroutine test_diags(error)
   logical :: two_calls ! If true, the diagnostics are accumulated over two calls
   character(len=60) :: label ! A description of the case
 
-  call test_fixture_init(fx, "bml_diags", [ character(len=60) :: base_lines ])
-  call set_up_case(fx, bc, 2, 2)
+  call test_fixture_init(fx, name, [ character(len=60) :: base_lines, extra ])
+  call set_up_case(fx, bc, 2, nkbl)
   optp => bc%optics
   is = fx%G%isc ; js = fx%G%jsc
   to_mks = fx%GV%H_to_m * fx%US%Z_to_m**2 * fx%US%s_to_T**3
@@ -68,11 +124,13 @@ subroutine test_diags(error)
   allocate(ea_on, mold=bc%st%ea) ; allocate(eb_on, mold=bc%st%eb)
   ustar0 = [0.0, 0.01, 0.03, 0.08] ; cool0 = [0.0, 0.0, 30.0, 150.0]
 
-  do n=1,4
+  do n=1,5
     two_calls = (n == 4)
     write(label, '("case ",i1)') n
     ustar = ustar0 ; cool = cool0
     if (n == 1) then ; ustar = 0.0 ; cool = 0.0 ; endif
+    ! Case 5 has heating with a weak wind, so that the mixed layers become thinner and detrain into the buffer layers.
+    if (n == 5) then ; ustar = [0.0, 0.005, 0.01, 0.002] ; cool = [-50.0, -100.0, -200.0, -400.0] ; endif
     call reset_case(fx, bc)
     ! Case 1 has no forcing, and cases 2 and 3 have wind and cooling.  Case 4 is case 3 in two calls.
     do i=1,4
@@ -119,6 +177,13 @@ subroutine test_diags(error)
                  more="case 1: without forcing all the TKE terms are negligible")
     endif
 
+    if ((n == 5) .and. (nkbl == 1)) then
+      call check(error, sum(abs(bc%CS%diag_PE_detrain)) > 0.0, .true., &
+                 more="case 5: heating with a weak wind detrains water, which changes the potential energy")
+      call check(error, sum(abs(bc%CS%diag_PE_detrain2)) > 0.0, .true., &
+                 more="case 5: the second diagnostic of the potential energy of detrainment is not zero")
+    endif
+
     ! Run again with the diagnostics off.
     call reset_case(fx, bc)
     do i=1,4
@@ -144,7 +209,7 @@ subroutine test_diags(error)
 
   call tear_down_case(fx, bc)
   call test_fixture_end(fx)
-end subroutine test_diags
+end subroutine run_diags
 
 !> Run the bulk mixed layer once with the time step, or twice with a diagnostic time step that is twice the time step
 subroutine run_with_diags(fx, bc, optp, two_calls)
