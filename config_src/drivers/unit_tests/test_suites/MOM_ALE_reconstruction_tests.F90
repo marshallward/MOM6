@@ -81,7 +81,8 @@ subroutine collect_tests(tests)
     new_unittest("interpolation to target values in a linear profile", test_grid_linear), &
     new_unittest("interpolation to target values in a smooth profile", test_grid_smooth), &
     new_unittest("interpolation to out-of-range and discontinuous targets", test_grid_ranges), &
-    new_unittest("interpolation answer dates agree", test_grid_answer_dates) ]
+    new_unittest("interpolation answer dates agree", test_grid_answer_dates), &
+    new_unittest("PQM of random columns is conservative and monotonic", test_pqm_random) ]
 end subroutine collect_tests
 
 !> Set up the interface positions of a column from the cell widths
@@ -428,6 +429,95 @@ subroutine test_pqm_quartic(error)
     call check_real(error, sum(abs(coef(nz,2:5))), 0.0, more="PQM last boundary cell is constant", thr=1.0e-11)
   enddo
 end subroutine test_pqm_quartic
+
+!> Reconstruct many columns of pseudo-random data (from a fixed linear congruential generator) with the quartic
+!! reconstruction, with its edge values and slopes from the implicit fourth and third order estimates.  In every cell
+!! the polynomial has the mean of the cell, and where the data of the cell and the cells next to it are monotonic the
+!! polynomial is monotonic and between the means of the neighbors, so that the limiter has removed any overshoots and
+!! inflection points.  The columns have cells of different thicknesses and flat segments.
+subroutine test_pqm_random(error)
+  type(error_type), allocatable, intent(out) :: error !< All failures, if any
+  integer, parameter :: n = 8 ! The number of cells
+  real :: h(n), u(n) ! The cell widths [H] and means [A]
+  real :: edge(n,2), slope(n,2), coef(n,5) ! The edge values [A], slopes [A H-1] and polynomial coefficients [A]
+  real :: x, dudx, uk, u_lo, u_hi, mean_err, dmin, dmax, ulo_all, uhi_all ! Work values
+  real :: seed ! The state of the pseudo-random number generator [nondim]
+  real :: edge_b(n,2), slope_b(n,2), coef_b(n,5) ! Copies for the boundary extrapolation [A], [A H-1], [A]
+  integer :: nbad_bnd ! The number of boundary cells that do not have the cell mean
+  integer :: ic, k, m, nbad_mean, nbad_mono, nbad_range, ncheck ! Counters
+  logical :: monotonic ! True if the data around a cell are monotonic
+
+  seed = 0.3141592
+  nbad_mean = 0 ; nbad_mono = 0 ; nbad_range = 0 ; ncheck = 0 ; nbad_bnd = 0
+  do ic = 1, 3000
+    do k = 1, n
+      h(k) = 0.3 + 1.7*rand() ! Widths between 0.3 and 2
+    enddo
+    u(1) = 10.0*rand()
+    do k = 2, n
+      if (rand() < 0.2) then
+        u(k) = u(k-1) ! A flat segment
+      else
+        u(k) = u(k-1) + merge(1.0, -1.0, ic > 1500) * 3.0 * rand()**2
+      endif
+    enddo
+    if (mod(ic, 3) == 0) u(4) = u(4) - 4.0*rand() ! A local extremum in some of the columns
+    call edge_values_implicit_h4(n, h, u, edge, h_neglect, answer_date=99991231)
+    call edge_slopes_implicit_h3(n, h, u, slope, h_neglect, answer_date=99991231)
+    call PQM_reconstruction(n, h, u, edge, slope, coef, h_neglect, answer_date=99991231)
+    ! The boundary cells, with either extrapolation, also have the mean of the cell 
+    edge_b = edge ; slope_b = slope ; coef_b = coef
+    call PQM_boundary_extrapolation(n, h, u, edge_b, coef_b)
+    call check_boundary_means(coef_b)
+    edge_b = edge ; slope_b = slope ; coef_b = coef
+    call PQM_boundary_extrapolation_v1(n, h, u, edge_b, slope_b, coef_b, h_neglect)
+    call check_boundary_means(coef_b)
+    do k = 2, n-1
+      mean_err = abs(coef(k,1) + coef(k,2)/2.0 + coef(k,3)/3.0 + coef(k,4)/4.0 + coef(k,5)/5.0 - u(k))
+      if (mean_err > 1.0e-10*(1.0 + abs(u(k)))) nbad_mean = nbad_mean + 1
+      monotonic = ((u(k-1) <= u(k)) .and. (u(k) <= u(k+1))) .or. ((u(k-1) >= u(k)) .and. (u(k) >= u(k+1)))
+      if (.not.monotonic) cycle
+      ncheck = ncheck + 1
+      u_lo = min(u(k-1), u(k+1)) ; u_hi = max(u(k-1), u(k+1))
+      dmin = 0.0 ; dmax = 0.0
+      ulo_all = huge(1.0) ; uhi_all = -huge(1.0)
+      do m = 0, 40
+        x = real(m) / 40.0
+        uk = coef(k,1) + x*(coef(k,2) + x*(coef(k,3) + x*(coef(k,4) + x*coef(k,5))))
+        dudx = coef(k,2) + x*(2.0*coef(k,3) + x*(3.0*coef(k,4) + x*4.0*coef(k,5)))
+        dmin = min(dmin, dudx) ; dmax = max(dmax, dudx)
+        ulo_all = min(ulo_all, uk) ; uhi_all = max(uhi_all, uk)
+      enddo
+      if ((u(k+1) >= u(k-1)) .and. (dmin < -1.0e-10*(1.0 + abs(u(k))))) nbad_mono = nbad_mono + 1
+      if ((u(k+1) <= u(k-1)) .and. (dmax > 1.0e-10*(1.0 + abs(u(k))))) nbad_mono = nbad_mono + 1
+      if ((ulo_all < u_lo - 1.0e-10*(1.0 + abs(u(k)))) .or. (uhi_all > u_hi + 1.0e-10*(1.0 + abs(u(k))))) &
+        nbad_range = nbad_range + 1
+    enddo
+  enddo
+  call check(error, nbad_mean, 0, more="the polynomials of random columns have the means of the cells")
+  call check(error, nbad_bnd, 0, more="the boundary cells of random columns have the means of the cells")
+  call check(error, nbad_mono, 0, more="the polynomials of monotonic random data are monotonic")
+  call check(error, nbad_range, 0, more="the polynomials of monotonic random data stay between their neighbors")
+  call check(error, ncheck > 10000, .true., more="many monotonic cells are checked")
+
+contains
+
+  !> Count the boundary cells whose polynomials do not have the means of the cells
+  subroutine check_boundary_means(c)
+    real, intent(in) :: c(n,5) !< The polynomial coefficients [A]
+    integer :: kb ! A boundary cell
+    do kb = 1, n, n-1
+      if (abs(c(kb,1) + c(kb,2)/2.0 + c(kb,3)/3.0 + c(kb,4)/4.0 + c(kb,5)/5.0 - u(kb)) > &
+          1.0e-10*(1.0 + abs(u(kb)))) nbad_bnd = nbad_bnd + 1
+    enddo
+  end subroutine check_boundary_means
+
+  !> A pseudo-random number between 0 and 1 [nondim]
+  real function rand()
+    seed = modulo(seed * 997.0 + 0.6180339887, 1.0)
+    rand = seed
+  end function rand
+end subroutine test_pqm_random
 
 !> PQM leaves constant data constant
 subroutine test_pqm_constant(error)
