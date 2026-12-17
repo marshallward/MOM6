@@ -30,6 +30,18 @@ The dedicated power kernel instead:
    evaluation and final scaling. The public exponential's arithmetic is
    unchanged when the optional residual is absent.
 
+The logarithm polynomial is evaluated in paired groups to shorten its
+dependency chain. A split ``log(2)`` constant makes the leading product
+with the integer binary exponent exact, avoiding another compensated
+multiplication. The tiny argument residual is corrected using a degree-4
+geometric reciprocal instead of division; its contribution to logarithm
+error is below ``1e-28`` over the reduced interval.
+
+Positive finite inputs go directly to the arithmetic kernel. Exceptional
+inputs and negative-base parity checks are handled separately. A single
+fraction-field test bypasses the individual square/root shortcut checks
+for ordinary non-power-of-two exponents.
+
 ``MOM_pow_log_data`` supplies the extra logarithm table tails. Its Python
 generator uses 100-digit Decimal arithmetic and the exact binary64 values
 of the existing logarithm table. Regenerate it if that table changes::
@@ -47,13 +59,21 @@ large exponents near one and logarithm table boundaries, and a 3-ULP bound
 on a broader grid that also exercises the nested-root shortcuts. These
 tested bounds are regression thresholds, not a proof for every input.
 Additional tests cover subnormal inputs and results and range limits.
+The cube shortcut has its own 100,000-point, 1-ULP accuracy test, including
+negative bases and checks immediately around the shortcut's range boundaries.
 
 Fast paths avoid unnecessary transcendental evaluations:
 
 * Exponents zero and one preserve the corresponding exact identities.
 * Exponents two and minus one use direct multiplication and division.
-  Other integral exponents use the compensated general path: repeated
-  multiplication can accumulate substantially more rounding error.
+* Exponent three uses two compensated multiplications for base magnitudes
+  between ``2**(-300)`` and ``2**300``. This keeps the intermediate products
+  and their nonzero residual terms normal; the final addition includes the
+  rounding errors from both multiplications. Outside that interval, the
+  general kernel handles scaling and subnormal results. Negative bases
+  use the same magnitude calculation with sign restoration.
+  Other integral exponents use the compensated general path: ordinary
+  repeated multiplication can accumulate substantially more rounding error.
 * Exponents with magnitude 1/2, 1/4, or 1/8 use one, two, or three square
   roots, followed by a reciprocal for negative exponents. Each square
   root is correctly rounded, but the composed operation need not be.
@@ -82,9 +102,12 @@ Special values
 * For infinite exponents, the result depends on whether ``abs(a)`` is
   below, equal to, or above one. ``(-1)**(+/-Inf)`` is one.
 
-The general path bounds the exponential argument before multiplying very
-large exponents, avoiding a spurious multiplication overflow when the
-requested power should underflow instead.
+The general path handles exponent magnitudes at least ``2**64`` before
+forming the product. For every positive binary64 base except one,
+``abs(log(base)) > 2**(-54)``, so these exponents necessarily overflow or
+underflow. Smaller exponents cannot overflow the intermediate product.
+This avoids a spurious multiplication overflow for a power that should
+underflow, without a division in the ordinary range check.
 
 Reproducibility and testing
 ---------------------------

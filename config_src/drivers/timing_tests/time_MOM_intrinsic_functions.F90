@@ -290,7 +290,7 @@ print '("log adjusted slowdown factor:", t30, f8.2, "x")', &
 
 call time_power('general exponents', 0)
 call time_power('eighth roots', 1)
-call time_power('small integer powers', 2)
+call time_power('cubes (exponent 3)', 2)
 
 deallocate(x, x_log, val)
 
@@ -299,7 +299,7 @@ contains
 !> Compare power implementations on general, root, and integral-power inputs.
 subroutine time_power(label, category)
   character(len=*), intent(in) :: label !< Input category label
-  integer, intent(in) :: category !< General (0), root (1), or integer (2)
+  integer, intent(in) :: category !< General (0), root (1), or cube (2)
   real :: powers(npts), results(npts)
     ! Exponents and results [nondim]
   real, volatile :: checksum, sx, sy, sb
@@ -309,15 +309,17 @@ subroutine time_power(label, category)
   integer(kind=int64) :: start, finish
     ! Clock counts
   integer :: method, iteration, k
-  character(len=25), parameter :: names(4) = &
-      [character(len=25) :: 'intrinsic **', 'pow_repro', 'exp_repro(b*log_repro(a))', 'sqrt(sqrt(sqrt(a)))']
+  character(len=25), parameter :: names(5) = &
+      [character(len=25) :: 'intrinsic **', 'pow_repro', 'exp_repro(b*log_repro(a))', &
+                           'sqrt(sqrt(sqrt(a)))', '(a*a)*a (uncompensated)']
 
   powers(:) = 0.37 + (0.01 * x(:))
   if (category == 1) powers(:) = 0.125
   if (category == 2) powers(:) = 3.
   print '(/,a,a)', '=== power timing: ', label
-  do method=1,4
+  do method=1,5
     if (method == 4 .and. category /= 1) cycle
+    if (method == 5 .and. category /= 2) cycle
     do iteration=-2,niter
       if (iteration == 1) call system_clock(count=start)
       select case (method)
@@ -329,6 +331,8 @@ subroutine time_power(label, category)
         results(:) = exp_repro(powers(:) * log_repro(x_log(:)))
       case (4)
         results(:) = sqrt(sqrt(sqrt(x_log(:))))
+      case (5)
+        results(:) = (x_log(:) * x_log(:)) * x_log(:)
       end select
       checksum = results(1 + mod(abs(iteration), npts))
     enddo
@@ -350,6 +354,8 @@ subroutine time_power(label, category)
           sy = exp_repro(sb * log_repro(sx))
         case (4)
           sy = sqrt(sqrt(sqrt(sx)))
+        case (5)
+          sy = (sx * sx) * sx
         end select
         sx = sx + (1.e-7 * (sy - 1.))
         if (sx > 1.5) sx = sx - 0.5

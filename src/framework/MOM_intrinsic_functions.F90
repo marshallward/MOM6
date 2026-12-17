@@ -39,7 +39,7 @@ interface
 
   !> Reproducible real power, implemented in submodule MOM_pow.
   !! Uses a compensated logarithm, product, and exponential with explicit
-  !! special cases and fast paths for squares, reciprocals and repeated roots.
+  !! special cases and fast paths for squares, cubes, reciprocals and repeated roots.
   !! Results are near roundoff accuracy, but are not guaranteed correctly rounded.
   !! Requires IEEE binary64 default real, round-to-nearest, gradual underflow,
   !! and compiler options preserving parentheses and disabling contraction.

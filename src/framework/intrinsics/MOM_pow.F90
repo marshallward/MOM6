@@ -18,22 +18,27 @@ contains
 !! require integral exponents; otherwise invalid is raised and NaN returned.
 !! Signed zero and infinity results are negative only for negative bases and
 !! odd integral exponents. Zero to a negative finite power raises divide by zero.
-!! Squares use multiplication; +/-2**(-n), n=1,2,3, use nested sqrt.
+!! Squares and moderate cubes use multiplication; +/-2**(-n), n=1,2,3, use nested sqrt.
 !! Repeated roots need not be correctly rounded as a single power operation.
 module procedure pow_repro
   integer(kind=int_rsize) :: ab, bb, ax, bx
     ! Input bit patterns and their unsigned magnitudes
   logical :: odd_power
     ! Whether b is an odd integer
-  real :: base, power, log_base, log_tail, product, product_tail
-    ! Positive base, exponent magnitude, logarithm and product high/low parts [nondim]
-  real, parameter :: exp_limit = 2. * maxexponent(real_mold) * ln2
-    ! Exponential argument safely beyond overflow and underflow limits [nondim]
+  real :: base
+    ! Positive base magnitude [nondim]
 
   ab = transfer(a, int_mold)
   bb = transfer(b, int_mold)
   ax = iand(ab, not(signmask))
   bx = iand(bb, not(signmask))
+
+  ! The ordinary positive, finite case needs none of the sign, parity, NaN,
+  ! or infinity handling below. Keep that work off its arithmetic path.
+  if (ab > 0_int_rsize .and. ab < expmask .and. bx < expmask) then
+    p = pow_positive(a, b)
+    return
+  endif
 
   ! Quiet signaling NaNs before identities, without comparing NaNs as reals.
   if (ax > expmask) then
@@ -84,34 +89,71 @@ module procedure pow_repro
     endif
   endif
 
-  power = abs(b)
-  if (power == 1.) then
-    p = base
-    if (b < 0.) p = 1. / base
-  else if (b == 2.) then
-    p = base * base
-  else if (power == 0.5 .or. power == 0.25 .or. power == 0.125) then
-    p = sqrt(base)
-    if (power <= 0.25) p = sqrt(p)
-    if (power == 0.125) p = sqrt(p)
-    if (b < 0.) p = 1. / p
-  else
-    call pow_log_extended(base, log_base, log_tail)
-    ! Avoid overflow in b*log(base), which would otherwise give spurious
-    ! overflow for a power that should instead underflow.
-    if (power > 1.) then
-      if (abs(log_base) > exp_limit / power) then
-        p = exp_repro(sign(exp_limit, b) * sign(1., log_base))
-        if (odd_power) p = -p
-        return
-      endif
-    endif
-    call pow_two_product(b, log_base, product, product_tail)
-    product_tail = product_tail + b * log_tail
-    p = exp_repro_extended(product, product_tail)
-  endif
+  p = pow_positive(base, b)
   if (odd_power) p = -p
 end procedure pow_repro
+
+!> Power kernel for positive finite bases and finite exponents.
+pure function pow_positive(base, b) result(p)
+  real, intent(in) :: base, b !< Base and exponent [nondim]
+  real :: p !< Power of the positive base [nondim]
+  real :: power, log_base, log_tail, product, product_tail
+    ! Exponent magnitude, logarithm and product high/low parts [nondim]
+  real :: square, square_tail
+    ! Leading and residual parts of the base squared for the cube shortcut [nondim]
+  integer(kind=int_rsize) :: bx
+    ! Exponent magnitude bit pattern
+  real, parameter :: exp_limit = 2. * maxexponent(real_mold) * ln2
+    !< Exponential argument safely beyond overflow and underflow limits [nondim]
+  real, parameter :: large_power = 2.**64
+    !< Exponent magnitude guaranteeing saturation for any binary64 base except one [nondim]
+
+  if (b == 0. .or. base == 1.) then
+    p = 1.
+    return
+  endif
+  power = abs(b)
+  bx = transfer(power, int_mold)
+  ! Binary powers share a fraction-field test. Cubes take a separate path,
+  ! keeping their range checks off both the general and nested-root paths.
+  if (iand(bx, expstep - 1) == 0_int_rsize) then
+    if (power == 1.) then
+      p = base
+      if (b < 0.) p = 1. / base
+      return
+    else if (b == 2.) then
+      p = base * base
+      return
+    else if (power >= 0.125 .and. power <= 0.5) then
+      p = sqrt(base)
+      if (power <= 0.25) p = sqrt(p)
+      if (power == 0.125) p = sqrt(p)
+      if (b < 0.) p = 1. / p
+      return
+    endif
+  else if (transfer(b, int_mold) == transfer(3., int_mold)) then
+    ! This range keeps the cube and all nonzero compensation products normal.
+    ! Outside it the general kernel handles scaling and subnormal rounding.
+    if (base >= 2.**(-300) .and. base <= 2.**300) then
+      call pow_two_product(base, base, square, square_tail)
+      call pow_two_product(square, base, product, product_tail)
+      p = product + (product_tail + base * square_tail)
+      return
+    endif
+  endif
+  ! The smallest nonzero |log(base)| is greater than 2**(-54). Thus at
+  ! |b| >= 2**64 the exponential is safely beyond both range limits.
+  ! Below that threshold b*log(base) cannot overflow, so this replaces
+  ! the input-dependent division previously used to guard the product.
+  if (power >= large_power) then
+    p = exp_repro(sign(exp_limit, b) * sign(1., base - 1.))
+    return
+  endif
+  call pow_log_extended(base, log_base, log_tail)
+  call pow_two_product(b, log_base, product, product_tail)
+  product_tail = product_tail + b * log_tail
+  p = exp_repro_extended(product, product_tail)
+end function pow_positive
 
 !> Positive finite logarithm with a low-order residual for power evaluation.
 !! Table reduction follows log_repro, but retains the product residual and
@@ -120,16 +162,14 @@ end procedure pow_repro
 pure subroutine pow_log_extended(x, hi, lo)
   real, intent(in) :: x !< Positive finite input [nondim]
   real, intent(out) :: hi, lo !< High/low logarithm [nondim]
-  real, parameter :: log2_hi = 0.693147180559945309417232121458176568
-    !< Rounded natural logarithm of two [nondim]
-  real, parameter :: log2_lo = 2.319046813846299558417771099e-17
-    !< Residual of the rounded natural logarithm of two [nondim]
   integer(kind=int_rsize) :: xb, frac
     ! Normalized input and fraction bit patterns
   integer :: k, idiv
     ! Binary exponent and table index
   real :: z, r, rlo, r2, r2lo, tail, t, tlo, w, wlo
     ! Reduced input, powers, polynomial tail and compensated sums [nondim]
+  real :: r4, p01, p23, p45, p67
+    ! Fourth power and paired polynomial terms [nondim]
 
   if (abs(x - 1.) < 0.00390625) then
     r = x - 1. ! Exact subtraction near one.
@@ -153,8 +193,10 @@ pure subroutine pow_log_extended(x, hi, lo)
     idiv = int(shiftr(frac, expbit - binbits))
     call pow_two_product(z, inv_c(idiv), w, rlo)
     r = w - 1. ! Exact by Sterbenz's lemma; rlo retains product rounding.
-    call pow_two_product(real(k), log2_hi, t, tlo)
-    tlo = tlo + (real(k) * log2_lo + log_c_tail(idiv))
+    ! ln2_hi has only 32 significant bits, so k*ln2_hi is exact for every
+    ! binary64 input exponent (-1074 through 1023). No split product needed.
+    t = real(k) * ln2_hi
+    tlo = real(k) * ln2_lo + log_c_tail(idiv)
     call pow_two_sum(t, log_c(idiv), w, wlo)
     t = w
     tlo = tlo + wlo
@@ -165,10 +207,17 @@ pure subroutine pow_log_extended(x, hi, lo)
   ! Compensating the leading two terms makes ordinary binary64 evaluation
   ! sufficient for the small cubic-and-higher tail.
   call pow_two_product(r, r, r2, r2lo)
-  tail = (r * r2) * ((1./3.) + r * ((-1./4.) + r * ((1./5.) + &
-      r * ((-1./6.) + r * ((1./7.) + r * ((-1./8.) + r * ((1./9.) - r / 10.)))))))
+  r4 = r2 * r2
+  p01 = (1./3.) - r * (1./4.)
+  p23 = (1./5.) - r * (1./6.)
+  p45 = (1./7.) - r * (1./8.)
+  p67 = (1./9.) - r * (1./10.)
+  tail = (r * r2) * ((p01 + r2 * p23) + r4 * (p45 + r2 * p67))
   call pow_two_sum(r, -0.5 * r2, w, wlo)
-  wlo = wlo + ((tail - 0.5 * r2lo) + rlo / (1. + r))
+  ! Degree-4 geometric reciprocal: its error is below 1e-12 on this interval.
+  ! It multiplies a product residual of at most 2**(-53), so the resulting
+  ! log error is below 1e-28, without a division on the dependency chain.
+  wlo = wlo + ((tail - 0.5 * r2lo) + rlo * ((1. - r) + r2 * ((1. - r) + r2)))
   call pow_two_sum(t, w, hi, lo)
   lo = lo + (tlo + wlo)
   ! Normalize the pair before multiplying by a potentially large exponent.

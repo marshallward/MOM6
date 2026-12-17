@@ -270,11 +270,11 @@ end subroutine test_pow_accuracy_comparison
 !> Stress large exponents near one and both sides of logarithm table boundaries.
 subroutine test_pow_compensation
   integer, parameter :: npts = 6000
-  real :: a, b, p, max_ulp
-    ! Base, exponent, result and maximum ULP error [nondim]
+  real :: a, b, p, max_ulp, tol
+    ! Base, exponent, result, maximum ULP error and absolute tolerance [nondim]
   real(kind=realq) :: ref, ulp_error
     ! Quad reference and error in binary64 ULPs [nondim]
-  integer :: i, j
+  integer :: i, j, k
 
   max_ulp = 0.
   do i=1,npts
@@ -306,7 +306,65 @@ subroutine test_pow_compensation
     enddo
   enddo
   print '(2x,a,f12.8)', 'pow_repro near-one/table-boundary max ULP error: ', max_ulp
+
+  ! The saturation shortcut must work at both neighbors of one, for both
+  ! signs of b. Include smaller exponents for which the result is still finite.
+  do i=62,64
+    do j=-1,1,2
+      a = nearest(1., real(j))
+      do k=-1,1,2
+        b = real(k) * (2.**i)
+        ref = real(a, realq)**real(b, realq)
+        p = pow_repro(a, b)
+        if (ref > real(huge(1.), realq)) then
+          call assert(p > huge(1.), 'pow_repro near-one large exponent should overflow')
+        else if (ref < 0.5_realq * real(nearest(0., 1.), realq)) then
+          call assert(p == 0., 'pow_repro near-one large exponent should underflow')
+        else
+          tol = 2. * max(spacing(real(ref)), nearest(0., 1.))
+          call assert(abs(real(p, realq) - ref) <= real(tol, realq), &
+              'pow_repro near-one large finite result exceeds 2 ULP')
+        endif
+      enddo
+    enddo
+  enddo ! saturation boundary tests
 end subroutine test_pow_compensation
+
+!> Check compensated cubes over their fast range and at scaling boundaries.
+subroutine test_pow_cubes
+  integer, parameter :: npts = 100000
+  real :: a, p, max_ulp, boundaries(6)
+    ! Base, result, maximum error, and neighbors of shortcut endpoints [nondim]
+  real(kind=realq) :: ref, ulp_error
+    ! Quad cube reference and error in binary64 ULPs [nondim]
+  integer :: i
+
+  max_ulp = 0.
+  do i=1,npts
+    a = scale(1. + real(mod(i * 7919, npts)) / real(npts), mod(i, 601) - 300)
+    if (mod(i, 2) == 0) a = -a
+    p = pow_repro(a, 3.)
+    ref = real(a, realq)**3
+    ulp_error = abs(real(p, realq) - ref) / real(spacing(real(ref)), realq)
+    max_ulp = max(max_ulp, real(ulp_error))
+    call assert(ulp_error <= 1._realq, 'pow_repro cube error exceeds 1 ULP')
+  enddo
+  boundaries(:) = [nearest(2.**(-300), -1.), 2.**(-300), nearest(2.**(-300), 1.), &
+                   nearest(2.**300, -1.), 2.**300, nearest(2.**300, 1.)]
+  do i=1,size(boundaries)
+    a = boundaries(i)
+    p = pow_repro(a, 3.)
+    ref = real(a, realq)**3
+    ulp_error = abs(real(p, realq) - ref) / real(spacing(real(ref)), realq)
+    call assert(ulp_error <= 1._realq, 'pow_repro cube shortcut boundary exceeds 1 ULP')
+  enddo
+  call assert(pow_repro(2.**341, 3.) == 2.**1023, 'pow_repro large finite cube')
+  call assert(pow_repro(2.**342, 3.) > huge(1.), 'pow_repro cube overflow')
+  call assert(pow_repro(2.**(-358), 3.) == nearest(0., 1.), 'pow_repro smallest subnormal cube')
+  p = pow_repro(-2.**(-359), 3.)
+  call assert(p == 0. .and. ieee_is_negative(p), 'pow_repro negative cube underflow sign')
+  print '(2x,a,i0,a,f12.8)', 'pow_repro tested ', npts, ' cubes; max ULP error: ', max_ulp
+end subroutine test_pow_cubes
 
 !> Report power errors and both inputs at each maximum using a quad reference.
 !! Intrinsic accuracy is informational; the reproducible implementation must
@@ -364,6 +422,7 @@ subroutine add_pow_repro_tests(suite)
     call suite%add(test_pow_accuracy, 'test_pow_accuracy')
     call suite%add(test_pow_accuracy_comparison, 'test_pow_accuracy_comparison')
     call suite%add(test_pow_compensation, 'test_pow_compensation')
+    call suite%add(test_pow_cubes, 'test_pow_cubes')
     call suite%add(test_pow_range, 'test_pow_range')
   endif
 end subroutine add_pow_repro_tests
