@@ -1296,8 +1296,8 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
       do concurrent (j=js:je) DO_LOCALITY(local(k))
         do k=1,nz
           do concurrent (I=is-1:ie)
-        uhbt(I,j) = uhbt(I,j) + uh0(I,j,k)
-        ubt(I,j) = ubt(I,j) + wt_u(I,j,k) * u_uh0(I,j,k)
+            uhbt(I,j) = uhbt(I,j) + uh0(I,j,k)
+            ubt(I,j) = ubt(I,j) + wt_u(I,j,k) * u_uh0(I,j,k)
           enddo
         enddo
       enddo
@@ -1305,8 +1305,8 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
       do concurrent (J=js-1:je) DO_LOCALITY(local(k))
         do k=1,nz
           do concurrent (i=is:ie)
-        vhbt(i,J) = vhbt(i,J) + vh0(i,J,k)
-        vbt(i,J) = vbt(i,J) + wt_v(i,J,k) * v_vh0(i,J,k)
+            vhbt(i,J) = vhbt(i,J) + vh0(i,J,k)
+            vbt(i,J) = vbt(i,J) + wt_v(i,J,k) * v_vh0(i,J,k)
           enddo
         enddo
       enddo
@@ -1314,8 +1314,8 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
       do concurrent (j=js:je) DO_LOCALITY(local(k))
         do k=1,nz
           do concurrent (I=is-1:ie)
-        uhbt(I,j) = uhbt(I,j) + uh0(I,j,k)
-        ubt(I,j) = ubt(I,j) + CS%frhatu(I,j,k) * u_uh0(I,j,k)
+            uhbt(I,j) = uhbt(I,j) + uh0(I,j,k)
+            ubt(I,j) = ubt(I,j) + CS%frhatu(I,j,k) * u_uh0(I,j,k)
           enddo
         enddo
       enddo
@@ -1323,8 +1323,8 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
       do concurrent (J=js-1:je) DO_LOCALITY(local(k))
         do k=1,nz
           do concurrent (i=is:ie)
-        vhbt(i,J) = vhbt(i,J) + vh0(i,J,k)
-        vbt(i,J) = vbt(i,J) + CS%frhatv(i,J,k) * v_vh0(i,J,k)
+            vhbt(i,J) = vhbt(i,J) + vh0(i,J,k)
+            vbt(i,J) = vbt(i,J) + CS%frhatv(i,J,k) * v_vh0(i,J,k)
           enddo
         enddo
       enddo
@@ -1492,7 +1492,7 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
   do concurrent (j=js:je) DO_LOCALITY(local(k))
     do k=1,nz
       do concurrent (I=Isq:Ieq)
-    BT_force_u(I,j) = BT_force_u(I,j) + wt_u(I,j,k) * bc_accel_u(I,j,k)
+        BT_force_u(I,j) = BT_force_u(I,j) + wt_u(I,j,k) * bc_accel_u(I,j,k)
       enddo
     enddo
   enddo
@@ -1500,7 +1500,7 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
   do concurrent (J=Jsq:Jeq) DO_LOCALITY(local(k))
     do k=1,nz
       do concurrent (i=is:ie)
-    BT_force_v(i,J) = BT_force_v(i,J) + wt_v(i,J,k) * bc_accel_v(i,J,k)
+        BT_force_v(i,J) = BT_force_v(i,J) + wt_v(i,J,k) * bc_accel_v(i,J,k)
       enddo
     enddo
   enddo
@@ -1668,7 +1668,7 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
   do concurrent (j=js:je) DO_LOCALITY(local(k))
     do k=1,nz
       do concurrent (I=is-1:ie)
-    av_rem_u(I,j) = av_rem_u(I,j) + CS%frhatu(I,j,k) * visc_rem_u(I,j,k)
+        av_rem_u(I,j) = av_rem_u(I,j) + CS%frhatu(I,j,k) * visc_rem_u(I,j,k)
       enddo
     enddo
   enddo
@@ -1676,7 +1676,7 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
   do concurrent (J=js-1:je) DO_LOCALITY(local(k))
     do k=1,nz
       do concurrent (i=is:ie)
-    av_rem_v(i,J) = av_rem_v(i,J) + CS%frhatv(i,J,k) * visc_rem_v(i,J,k)
+        av_rem_v(i,J) = av_rem_v(i,J) + CS%frhatv(i,J,k) * visc_rem_v(i,J,k)
       enddo
     enddo
   enddo
@@ -2083,7 +2083,7 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
 
   if (find_etaav) then
     do concurrent (j=js:je, i=is:ie)
-    etaav(i,j) = eta_sum(i,j) * I_sum_wt_accel
+      etaav(i,j) = eta_sum(i,j) * I_sum_wt_accel
     enddo
     !$omp target update from(etaav) if (.not.offload_halos)
   endif
@@ -2173,12 +2173,12 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
 
     if ((CS%id_LDu_bt > 0) .or. (associated(ADp%bt_lwd_u))) then
       do concurrent (j=js:je, I=is-1:ie)
-      LDu_avg(I,j) = LDu_avg(I,j) - Drag_u(I,j)
+        LDu_avg(I,j) = LDu_avg(I,j) - Drag_u(I,j)
       enddo
     endif
     if ((CS%id_LDv_bt > 0) .or. (associated(ADp%bt_lwd_v))) then
       do concurrent (J=js-1:je, i=is:ie)
-      LDv_avg(i,J) = LDv_avg(i,J) - Drag_v(i,J)
+        LDv_avg(i,J) = LDv_avg(i,J) - Drag_v(i,J)
       enddo
     endif
     !$omp target exit data map(release: Drag_u, Drag_v)
@@ -3796,15 +3796,15 @@ subroutine btloop_update_v(dtbt, ubt, vbt, v_accel_bt, &
 
   ! The bracket bug only applies if v is second, use ioff to check.
   if (use_bracket_bug) then
-   do concurrent (J=Js_v:Je_v, i=is_v:ie_v)
-     Cor_v(i,J) = -1.0*(((f_4_v(1,i,J) * ubt(I-1,j)) + (f_4_v(2,i,J) * ubt(I,j))) + &
-             ((f_4_v(4,i,J) * ubt(I,j+1)) + (f_4_v(3,i,J) * ubt(I-1,j+1)))) - Cor_ref_v(i,J)
-   enddo
+    do concurrent (J=Js_v:Je_v, i=is_v:ie_v)
+      Cor_v(i,J) = -1.0*(((f_4_v(1,i,J) * ubt(I-1,j)) + (f_4_v(2,i,J) * ubt(I,j))) + &
+              ((f_4_v(4,i,J) * ubt(I,j+1)) + (f_4_v(3,i,J) * ubt(I-1,j+1)))) - Cor_ref_v(i,J)
+    enddo
   else
-   do concurrent (J=Js_v:Je_v, i=is_v:ie_v)
-     Cor_v(i,J) = -1.0*(((f_4_v(1,i,J) * ubt(I-1,j)) + (f_4_v(4,i,J) * ubt(I,j+1))) + &
-             ((f_4_v(2,i,J) * ubt(I,j)) + (f_4_v(3,i,J) * ubt(I-1,j+1)))) - Cor_ref_v(i,J)
-   enddo
+    do concurrent (J=Js_v:Je_v, i=is_v:ie_v)
+      Cor_v(i,J) = -1.0*(((f_4_v(1,i,J) * ubt(I-1,j)) + (f_4_v(4,i,J) * ubt(I,j+1))) + &
+              ((f_4_v(2,i,J) * ubt(I,j)) + (f_4_v(3,i,J) * ubt(I-1,j+1)))) - Cor_ref_v(i,J)
+    enddo
   endif
 
   ! This updates the v-velocity, except at OBC points.

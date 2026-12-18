@@ -610,10 +610,10 @@ subroutine step_MOM_dyn_split_RK2b(u_av, v_av, h, tv, visc, Time_local, dt, forc
 ! u_bc_accel = CAu + PFu + diffu(u[n-1])
   call cpu_clock_begin(id_clock_btforce)
   do concurrent (k=1:nz, j=js:je, I=Isq:Ieq)
-      u_bc_accel(I,j,k) = (CS%CAu_pred(I,j,k) + CS%PFu(I,j,k)) + CS%diffu(I,j,k)
+    u_bc_accel(I,j,k) = (CS%CAu_pred(I,j,k) + CS%PFu(I,j,k)) + CS%diffu(I,j,k)
   enddo
   do concurrent (k=1:nz, J=Jsq:Jeq, i=is:ie)
-      v_bc_accel(i,J,k) = (CS%CAv_pred(i,J,k) + CS%PFv(i,J,k)) + CS%diffv(i,J,k)
+    v_bc_accel(i,J,k) = (CS%CAv_pred(i,J,k) + CS%PFv(i,J,k)) + CS%diffv(i,J,k)
   enddo
   if (associated(CS%OBC)) then
     !$omp target update from(u_bc_accel, v_bc_accel)
@@ -638,10 +638,10 @@ subroutine step_MOM_dyn_split_RK2b(u_av, v_av, h, tv, visc, Time_local, dt, forc
 
   call cpu_clock_begin(id_clock_vertvisc)
   do concurrent (k=1:nz, j=js:je, I=Isq:Ieq)
-      up(I,j,k) = G%mask2dCu(I,j) * (u_av(I,j,k) + dt * u_bc_accel(I,j,k))
+    up(I,j,k) = G%mask2dCu(I,j) * (u_av(I,j,k) + dt * u_bc_accel(I,j,k))
   enddo
   do concurrent (k=1:nz, J=Jsq:Jeq, i=is:ie)
-      vp(i,J,k) = G%mask2dCv(i,J) * (v_av(i,J,k) + dt * v_bc_accel(i,J,k))
+    vp(i,J,k) = G%mask2dCv(i,J) * (v_av(i,J,k) + dt * v_bc_accel(i,J,k))
   enddo
 
   call enable_averages(dt, Time_local, CS%diag)
@@ -948,10 +948,10 @@ subroutine step_MOM_dyn_split_RK2b(u_av, v_av, h, tv, visc, Time_local, dt, forc
 ! u_bc_accel = CAu + PFu + diffu(u[n-1])
   call cpu_clock_begin(id_clock_btforce)
   do concurrent (k=1:nz, j=js:je, I=Isq:Ieq)
-      u_bc_accel(I,j,k) = (CS%Cau(I,j,k) + CS%PFu(I,j,k)) + CS%diffu(I,j,k)
+    u_bc_accel(I,j,k) = (CS%Cau(I,j,k) + CS%PFu(I,j,k)) + CS%diffu(I,j,k)
   enddo
   do concurrent (k=1:nz, J=Jsq:Jeq, i=is:ie)
-      v_bc_accel(i,J,k) = (CS%Cav(i,J,k) + CS%PFv(i,J,k)) + CS%diffv(i,J,k)
+    v_bc_accel(i,J,k) = (CS%Cav(i,J,k) + CS%PFv(i,J,k)) + CS%diffv(i,J,k)
   enddo
   if (associated(CS%OBC)) then
     !$omp target update from(u_bc_accel, v_bc_accel)
@@ -1112,10 +1112,10 @@ subroutine step_MOM_dyn_split_RK2b(u_av, v_av, h, tv, visc, Time_local, dt, forc
   endif
 
   do concurrent (k=1:nz, j=js-2:je+2, I=Isq-2:Ieq+2)
-      uhtr(I,j,k) = uhtr(I,j,k) + uh(I,j,k)*dt
+    uhtr(I,j,k) = uhtr(I,j,k) + uh(I,j,k)*dt
   enddo
   do concurrent (k=1:nz, J=Jsq-2:Jeq+2, i=is-2:ie+2)
-      vhtr(i,J,k) = vhtr(i,J,k) + vh(i,J,k)*dt
+    vhtr(i,J,k) = vhtr(i,J,k) + vh(i,J,k)*dt
   enddo
 
   if (associated(CS%OBC)) then

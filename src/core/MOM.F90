@@ -1178,8 +1178,8 @@ subroutine step_MOM(forces_in, fluxes_in, sfc_state, Time_start, time_int_in, CS
     if (do_dyn) then
       if (associated(forces%p_surf_SSH)) then
         !$omp target data map(to: forces%p_surf_SSH)
-      call adjust_ssh_for_p_atm(CS%tv, G, GV, US, CS%ave_ssh_ibc, forces%p_surf_SSH, &
-                                CS%calc_rho_for_sea_lev)
+        call adjust_ssh_for_p_atm(CS%tv, G, GV, US, CS%ave_ssh_ibc, forces%p_surf_SSH, &
+                                  CS%calc_rho_for_sea_lev)
         !$omp end target data
       endif
     elseif (do_thermo) then
@@ -2461,8 +2461,8 @@ subroutine step_offline(forces, fluxes, sfc_state, Time_start, time_interval, CS
 
   if (associated(forces%p_surf_SSH)) then
     !$omp target data map(tofrom: CS%ave_ssh_ibc) map(to: forces%p_surf_SSH)
-  call adjust_ssh_for_p_atm(CS%tv, G, GV, US, CS%ave_ssh_ibc, forces%p_surf_SSH, &
-                            CS%calc_rho_for_sea_lev)
+    call adjust_ssh_for_p_atm(CS%tv, G, GV, US, CS%ave_ssh_ibc, forces%p_surf_SSH, &
+                              CS%calc_rho_for_sea_lev)
     !$omp end target data
   endif
   !$omp target update to(CS%h)

@@ -857,131 +857,133 @@ subroutine horizontal_viscosity_block(u, v, h, uh, vh, diffu, diffv, MEKE, VarMi
       !$omp target update from(dvdx, dudy, h_u, h_v)
       !$omp target update from(dvdx_smooth, dudy_smooth) if (CS%use_Leithy .and. apply_OBC_strain)
       do n=1,OBC%number_of_segments
-      J = OBC%segment(n)%HI%JsdB ; I = OBC%segment(n)%HI%IsdB
-      if (apply_OBC_strain) then
-        if (OBC%segment(n)%is_N_or_S .and. (J >= Js_vort) .and. (J <= Je_vort)) then
-          do kk=1,kke ; do I=max(OBC%segment(n)%HI%IsdB,Is_vort),min(OBC%segment(n)%HI%IedB,Ie_vort)
-            k = ksb + kk - 1
+        J = OBC%segment(n)%HI%JsdB ; I = OBC%segment(n)%HI%IsdB
+        if (apply_OBC_strain) then
+          if (OBC%segment(n)%is_N_or_S .and. (J >= Js_vort) .and. (J <= Je_vort)) then
+            do kk=1,kke ; do I=max(OBC%segment(n)%HI%IsdB,Is_vort),min(OBC%segment(n)%HI%IedB,Ie_vort)
+              k = ksb + kk - 1
 
-            select case (OBC%strain_config)
-              case (OBC_STRAIN_ZERO)
-                dvdx(I,J,kk) = 0. ; dudy(I,J,kk) = 0.
-              case (OBC_STRAIN_FREESLIP)
-                dudy(I,J,kk) = 0.
-              case (OBC_STRAIN_COMPUTED)
-                if (OBC%segment(n)%direction == OBC_DIRECTION_N) then
-                  dudy(I,J,kk) = 2.0*CS%DX_dyBu(I,J)* &
-                              (OBC%segment(n)%tangential_vel(I,J,k) - u(I,j,k))*G%IdxCu(I,j)
-                else
-                  dudy(I,J,kk) = 2.0*CS%DX_dyBu(I,J)* &
-                              (u(I,j+1,k) - OBC%segment(n)%tangential_vel(I,J,k))*G%IdxCu(I,j+1)
-                endif
-              case (OBC_STRAIN_SPECIFIED)
-                if (OBC%segment(n)%direction == OBC_DIRECTION_N) then
-                  dudy(I,J,kk) = CS%DX_dyBu(I,J)*OBC%segment(n)%tangential_grad(I,J,k)*G%IdxCu(I,j)*G%dxBu(I,J)
-                else
-                  dudy(I,J,kk) = CS%DX_dyBu(I,J)*OBC%segment(n)%tangential_grad(I,J,k)*G%IdxCu(I,j+1)*G%dxBu(I,J)
-                endif
-            end select
-            if (CS%use_Leithy) then
-              dvdx_smooth(I,J,kk) = dvdx(I,J,kk)
-              dudy_smooth(I,J,kk) = dudy(I,J,kk)
-            endif
-          enddo ; enddo
-        elseif (OBC%segment(n)%is_E_or_W .and. (I >= is_vort) .and. (I <= ie_vort)) then
-          do kk=1,kke ; do J=max(OBC%segment(n)%HI%JsdB,js_vort),min(OBC%segment(n)%HI%JedB,je_vort)
-            k = ksb + kk - 1
+              select case (OBC%strain_config)
+                case (OBC_STRAIN_ZERO)
+                  dvdx(I,J,kk) = 0. ; dudy(I,J,kk) = 0.
+                case (OBC_STRAIN_FREESLIP)
+                  dudy(I,J,kk) = 0.
+                case (OBC_STRAIN_COMPUTED)
+                  if (OBC%segment(n)%direction == OBC_DIRECTION_N) then
+                    dudy(I,J,kk) = 2.0*CS%DX_dyBu(I,J)* &
+                                (OBC%segment(n)%tangential_vel(I,J,k) - u(I,j,k))*G%IdxCu(I,j)
+                  else
+                    dudy(I,J,kk) = 2.0*CS%DX_dyBu(I,J)* &
+                                (u(I,j+1,k) - OBC%segment(n)%tangential_vel(I,J,k))*G%IdxCu(I,j+1)
+                  endif
+                case (OBC_STRAIN_SPECIFIED)
+                  if (OBC%segment(n)%direction == OBC_DIRECTION_N) then
+                    dudy(I,J,kk) = CS%DX_dyBu(I,J)*OBC%segment(n)%tangential_grad(I,J,k)*G%IdxCu(I,j)*G%dxBu(I,J)
+                  else
+                    dudy(I,J,kk) = CS%DX_dyBu(I,J)*OBC%segment(n)%tangential_grad(I,J,k)*G%IdxCu(I,j+1)*G%dxBu(I,J)
+                  endif
+              end select
+              if (CS%use_Leithy) then
+                dvdx_smooth(I,J,kk) = dvdx(I,J,kk)
+                dudy_smooth(I,J,kk) = dudy(I,J,kk)
+              endif
+            enddo ; enddo
+          elseif (OBC%segment(n)%is_E_or_W .and. (I >= is_vort) .and. (I <= ie_vort)) then
+            do kk=1,kke ; do J=max(OBC%segment(n)%HI%JsdB,js_vort),min(OBC%segment(n)%HI%JedB,je_vort)
+              k = ksb + kk - 1
 
-            select case (OBC%strain_config)
-              case (OBC_STRAIN_ZERO)
-                dvdx(I,J,kk) = 0. ; dudy(I,J,kk) = 0.
-              case (OBC_STRAIN_FREESLIP)
-                dvdx(I,J,kk) = 0.
-              case (OBC_STRAIN_COMPUTED)
-                if (OBC%segment(n)%direction == OBC_DIRECTION_E) then
-                  dvdx(I,J,kk) = 2.0*CS%DY_dxBu(I,J)* &
-                              (OBC%segment(n)%tangential_vel(I,J,k) - v(i,J,k))*G%IdyCv(i,J)
-                else
-                  dvdx(I,J,kk) = 2.0*CS%DY_dxBu(I,J)* &
-                              (v(i+1,J,k) - OBC%segment(n)%tangential_vel(I,J,k))*G%IdyCv(i+1,J)
-                endif
-              case (OBC_STRAIN_SPECIFIED)
-                if (OBC%segment(n)%direction == OBC_DIRECTION_E) then
-                  dvdx(I,J,kk) = CS%DY_dxBu(I,J)*OBC%segment(n)%tangential_grad(I,J,k)*G%IdyCv(i,J)*G%dxBu(I,J)
-                else
-                  dvdx(I,J,kk) = CS%DY_dxBu(I,J)*OBC%segment(n)%tangential_grad(I,J,k)*G%IdyCv(i+1,J)*G%dxBu(I,J)
-                endif
-            end select
-            if (CS%use_Leithy) then
-              dvdx_smooth(I,J,kk) = dvdx(I,J,kk)
-              dudy_smooth(I,J,kk) = dudy(I,J,kk)
-            endif
-          enddo ; enddo
+              select case (OBC%strain_config)
+                case (OBC_STRAIN_ZERO)
+                  dvdx(I,J,kk) = 0. ; dudy(I,J,kk) = 0.
+                case (OBC_STRAIN_FREESLIP)
+                  dvdx(I,J,kk) = 0.
+                case (OBC_STRAIN_COMPUTED)
+                  if (OBC%segment(n)%direction == OBC_DIRECTION_E) then
+                    dvdx(I,J,kk) = 2.0*CS%DY_dxBu(I,J)* &
+                                (OBC%segment(n)%tangential_vel(I,J,k) - v(i,J,k))*G%IdyCv(i,J)
+                  else
+                    dvdx(I,J,kk) = 2.0*CS%DY_dxBu(I,J)* &
+                                (v(i+1,J,k) - OBC%segment(n)%tangential_vel(I,J,k))*G%IdyCv(i+1,J)
+                  endif
+                case (OBC_STRAIN_SPECIFIED)
+                  if (OBC%segment(n)%direction == OBC_DIRECTION_E) then
+                    dvdx(I,J,kk) = CS%DY_dxBu(I,J)*OBC%segment(n)%tangential_grad(I,J,k)*G%IdyCv(i,J)*G%dxBu(I,J)
+                  else
+                    dvdx(I,J,kk) = CS%DY_dxBu(I,J)*OBC%segment(n)%tangential_grad(I,J,k)*G%IdyCv(i+1,J)*G%dxBu(I,J)
+                  endif
+              end select
+              if (CS%use_Leithy) then
+                dvdx_smooth(I,J,kk) = dvdx(I,J,kk)
+                dudy_smooth(I,J,kk) = dudy(I,J,kk)
+              endif
+            enddo ; enddo
+          endif
         endif
-      endif
 
-      if (OBC%segment(n)%direction == OBC_DIRECTION_N) then
-        ! There are extra wide halos here to accommodate the cross-corner-point
-        ! OBC projections, but they might not be necessary if the accelerations
-        ! are always zeroed out at OBC points, in which case the i-loop below
-        ! becomes do i=is-1,ie+1. -RWH
-        if ((J >= js-2) .and. (J <= Jeq+1)) then
-          do kk=1,kke ; do i=max(is-2,OBC%segment(n)%HI%isd),min(ie+2,OBC%segment(n)%HI%ied)
-            k = ksb + kk - 1
-            h_v(i,J,kk) = h(i,j,k)
-          enddo ; enddo
+        if (OBC%segment(n)%direction == OBC_DIRECTION_N) then
+          ! There are extra wide halos here to accommodate the cross-corner-point
+          ! OBC projections, but they might not be necessary if the accelerations
+          ! are always zeroed out at OBC points, in which case the i-loop below
+          ! becomes do i=is-1,ie+1. -RWH
+          if ((J >= js-2) .and. (J <= Jeq+1)) then
+            do kk=1,kke ; do i=max(is-2,OBC%segment(n)%HI%isd),min(ie+2,OBC%segment(n)%HI%ied)
+              k = ksb + kk - 1
+              h_v(i,J,kk) = h(i,j,k)
+            enddo ; enddo
+          endif
+        elseif (OBC%segment(n)%direction == OBC_DIRECTION_S) then
+          if ((J >= js-2) .and. (J <= Jeq+1)) then
+            do kk=1,kke ; do i=max(is-2,OBC%segment(n)%HI%isd),min(ie+2,OBC%segment(n)%HI%ied)
+              k = ksb + kk - 1
+              h_v(i,J,kk) = h(i,j+1,k)
+            enddo ; enddo
+          endif
+        elseif (OBC%segment(n)%direction == OBC_DIRECTION_E) then
+          if ((I >= is-2) .and. (I <= Ieq+1)) then
+            do kk=1,kke ; do j=max(js-2,OBC%segment(n)%HI%jsd),min(je+2,OBC%segment(n)%HI%jed)
+              k = ksb + kk - 1
+              h_u(I,j,kk) = h(i,j,k)
+            enddo ; enddo
+          endif
+        elseif (OBC%segment(n)%direction == OBC_DIRECTION_W) then
+          if ((I >= is-2) .and. (I <= Ieq+1)) then
+            do kk=1,kke ; do j=max(js-2,OBC%segment(n)%HI%jsd),min(je+2,OBC%segment(n)%HI%jed)
+              k = ksb + kk - 1
+              h_u(I,j,kk) = h(i+1,j,k)
+            enddo ; enddo
+          endif
         endif
-      elseif (OBC%segment(n)%direction == OBC_DIRECTION_S) then
-        if ((J >= js-2) .and. (J <= Jeq+1)) then
-          do kk=1,kke ; do i=max(is-2,OBC%segment(n)%HI%isd),min(ie+2,OBC%segment(n)%HI%ied)
-            k = ksb + kk - 1
-            h_v(i,J,kk) = h(i,j+1,k)
-          enddo ; enddo
-        endif
-      elseif (OBC%segment(n)%direction == OBC_DIRECTION_E) then
-        if ((I >= is-2) .and. (I <= Ieq+1)) then
-          do kk=1,kke ; do j=max(js-2,OBC%segment(n)%HI%jsd),min(je+2,OBC%segment(n)%HI%jed)
-            k = ksb + kk - 1
-            h_u(I,j,kk) = h(i,j,k)
-          enddo ; enddo
-        endif
-      elseif (OBC%segment(n)%direction == OBC_DIRECTION_W) then
-        if ((I >= is-2) .and. (I <= Ieq+1)) then
-          do kk=1,kke ; do j=max(js-2,OBC%segment(n)%HI%jsd),min(je+2,OBC%segment(n)%HI%jed)
-            k = ksb + kk - 1
-            h_u(I,j,kk) = h(i+1,j,k)
-          enddo ; enddo
-        endif
-      endif
-    enddo ; endif
+      enddo
+    endif
     ! Now project thicknesses across corner points on OBCs.
-    if (apply_OBC) then ; do n=1,OBC%number_of_segments
-      J = OBC%segment(n)%HI%JsdB ; I = OBC%segment(n)%HI%IsdB
-      if (OBC%segment(n)%direction == OBC_DIRECTION_N) then
-        if ((J >= js-2) .and. (J <= je)) then
-          do kk=1,kke ; do I=max(is-2,OBC%segment(n)%HI%IsdB),min(Ieq+1,OBC%segment(n)%HI%IedB)
-            h_u(I,j+1,kk) = h_u(I,j,kk)
-          enddo ; enddo
+    if (apply_OBC) then
+      do n=1,OBC%number_of_segments
+        J = OBC%segment(n)%HI%JsdB ; I = OBC%segment(n)%HI%IsdB
+        if (OBC%segment(n)%direction == OBC_DIRECTION_N) then
+          if ((J >= js-2) .and. (J <= je)) then
+            do kk=1,kke ; do I=max(is-2,OBC%segment(n)%HI%IsdB),min(Ieq+1,OBC%segment(n)%HI%IedB)
+              h_u(I,j+1,kk) = h_u(I,j,kk)
+            enddo ; enddo
+          endif
+        elseif (OBC%segment(n)%direction == OBC_DIRECTION_S) then
+          if ((J >= js-1) .and. (J <= je+1)) then
+            do kk=1,kke ; do I=max(is-2,OBC%segment(n)%HI%isd),min(Ieq+1,OBC%segment(n)%HI%ied)
+              h_u(I,j,kk) = h_u(I,j+1,kk)
+            enddo ; enddo
+          endif
+        elseif (OBC%segment(n)%direction == OBC_DIRECTION_E) then
+          if ((I >= is-2) .and. (I <= ie)) then
+            do kk=1,kke ; do J=max(js-2,OBC%segment(n)%HI%jsd),min(Jeq+1,OBC%segment(n)%HI%jed)
+              h_v(i+1,J,kk) = h_v(i,J,kk)
+            enddo ; enddo
+          endif
+        elseif (OBC%segment(n)%direction == OBC_DIRECTION_W) then
+          if ((I >= is-1) .and. (I <= ie+1)) then
+            do kk=1,kke ; do J=max(js-2,OBC%segment(n)%HI%jsd),min(Jeq+1,OBC%segment(n)%HI%jed)
+              h_v(i,J,kk) = h_v(i+1,J,kk)
+            enddo ; enddo
+          endif
         endif
-      elseif (OBC%segment(n)%direction == OBC_DIRECTION_S) then
-        if ((J >= js-1) .and. (J <= je+1)) then
-          do kk=1,kke ; do I=max(is-2,OBC%segment(n)%HI%isd),min(Ieq+1,OBC%segment(n)%HI%ied)
-            h_u(I,j,kk) = h_u(I,j+1,kk)
-          enddo ; enddo
-        endif
-      elseif (OBC%segment(n)%direction == OBC_DIRECTION_E) then
-        if ((I >= is-2) .and. (I <= ie)) then
-          do kk=1,kke ; do J=max(js-2,OBC%segment(n)%HI%jsd),min(Jeq+1,OBC%segment(n)%HI%jed)
-            h_v(i+1,J,kk) = h_v(i,J,kk)
-          enddo ; enddo
-        endif
-      elseif (OBC%segment(n)%direction == OBC_DIRECTION_W) then
-        if ((I >= is-1) .and. (I <= ie+1)) then
-          do kk=1,kke ; do J=max(js-2,OBC%segment(n)%HI%jsd),min(Jeq+1,OBC%segment(n)%HI%jed)
-            h_v(i,J,kk) = h_v(i+1,J,kk)
-          enddo ; enddo
-        endif
-      endif
       enddo
       !$omp target update to(dvdx, dudy, h_u, h_v)
       !$omp target update to(dvdx_smooth, dudy_smooth) if (CS%use_Leithy .and. apply_OBC_strain)
@@ -1338,17 +1340,17 @@ subroutine horizontal_viscosity_block(u, v, h, uh, vh, diffu, diffv, MEKE, VarMi
       endif
 
       if (CS%EY24_EBT_BS) then
-          do concurrent (kk=1:kke, j=js_Kh:je_Kh, i=is_Kh:ie_Kh) DO_LOCALITY(local(k, tmp))
-            k = ksb + kk - 1
+        do concurrent (kk=1:kke, j=js_Kh:je_Kh, i=is_Kh:ie_Kh) DO_LOCALITY(local(k, tmp))
+          k = ksb + kk - 1
 
-            tmp = CS%KS_coef * hrat_min(i,j,kk) * CS%Ah_Max_xx_KS(i,j)
-            visc_limit_h(i,j,k) = tmp
-            visc_limit_h_frac(i,j,k) = Ah(i,j,kk) / (CS%KS_coef * hrat_min(i,j,kk) * CS%Ah_Max_xx_KS(i,j))
-            if (Ah(i,j,kk) >= tmp) then
-              visc_limit_h_flag(i,j,k) = 1.
-            endif
-          enddo
-          !$omp target update from(visc_limit_h_flag(:,:,ksb:keb))
+          tmp = CS%KS_coef * hrat_min(i,j,kk) * CS%Ah_Max_xx_KS(i,j)
+          visc_limit_h(i,j,k) = tmp
+          visc_limit_h_frac(i,j,k) = Ah(i,j,kk) / (CS%KS_coef * hrat_min(i,j,kk) * CS%Ah_Max_xx_KS(i,j))
+          if (Ah(i,j,kk) >= tmp) then
+            visc_limit_h_flag(i,j,k) = 1.
+          endif
+        enddo
+        !$omp target update from(visc_limit_h_flag(:,:,ksb:keb))
       endif
 
       if ((CS%id_Ah_h>0) .or. CS%debug .or. CS%use_Leithy) then
@@ -1583,7 +1585,7 @@ subroutine horizontal_viscosity_block(u, v, h, uh, vh, diffu, diffv, MEKE, VarMi
       if (CS%anisotropic) then
         ! *Add* the shear component of anisotropic viscosity
         do concurrent (kk=1:kke, J=js-1:Jeq, I=is-1:Ieq)
-            Kh(I,J,kk) = Kh(I,J,kk) + CS%Kh_aniso * CS%n1n2_q(I,J)**2
+          Kh(I,J,kk) = Kh(I,J,kk) + CS%Kh_aniso * CS%n1n2_q(I,J)**2
         enddo
       endif
 
@@ -1727,17 +1729,17 @@ subroutine horizontal_viscosity_block(u, v, h, uh, vh, diffu, diffv, MEKE, VarMi
       endif
 
       if (CS%EY24_EBT_BS) then
-          do concurrent (kk=1:kke, J=js-1:Jeq, I=is-1:Ieq) DO_LOCALITY(local(k, tmp))
-            k = ksb + kk - 1
+        do concurrent (kk=1:kke, J=js-1:Jeq, I=is-1:Ieq) DO_LOCALITY(local(k, tmp))
+          k = ksb + kk - 1
 
-            tmp = CS%KS_coef * hrat_min(I,J,kk) * CS%Ah_Max_xy_KS(I,J)
-            visc_limit_q(I,J,k) = tmp
-            visc_limit_q_frac(i,j,k) = Ah(i,j,kk) / (CS%KS_coef * hrat_min(i,j,kk) * CS%Ah_Max_xy_KS(i,j))
-            if (Ah(I,J,kk) >= tmp) then
-              visc_limit_q_flag(I,J,k) = 1.
-            endif
-          enddo
-          !$omp target update from(visc_limit_q_flag(:,:,ksb:keb))
+          tmp = CS%KS_coef * hrat_min(I,J,kk) * CS%Ah_Max_xy_KS(I,J)
+          visc_limit_q(I,J,k) = tmp
+          visc_limit_q_frac(i,j,k) = Ah(i,j,kk) / (CS%KS_coef * hrat_min(i,j,kk) * CS%Ah_Max_xy_KS(i,j))
+          if (Ah(I,J,kk) >= tmp) then
+            visc_limit_q_flag(I,J,k) = 1.
+          endif
+        enddo
+        !$omp target update from(visc_limit_q_flag(:,:,ksb:keb))
       endif
 
       ! Leith+E doesn't recompute Ah at q points, it just interpolates it from h to q points
@@ -2028,55 +2030,55 @@ subroutine horizontal_viscosity_block(u, v, h, uh, vh, diffu, diffv, MEKE, VarMi
     if (CS%use_GME) then
       if (CS%FrictWork_bug) then
         do concurrent (kk=1:kke, j=js:je, i=is:ie) DO_LOCALITY(local(k))
-        ! Diagnose   str_xx_GME*d_x u - str_yy_GME*d_y v + str_xy_GME*(d_y u + d_x v)
-        ! This is the old formulation that includes energy diffusion
-        k = ksb + kk - 1
-        FrictWork_GME(i,j,k) = H_to_RZ * ( &
-                ((str_xx_GME(i,j,kk)*(u(I,j,k)-u(I-1,j,k))*G%IdxT(i,j))    &
-               - (str_xx_GME(i,j,kk)*(v(i,J,k)-v(i,J-1,k))*G%IdyT(i,j)))   &
-              + 0.25*(( (str_xy_GME(I,J,kk) *                              &
-                         (((u(I,j+1,k)-u(I,j,k))*G%IdyBu(I,J))          &
-                        + ((v(i+1,J,k)-v(i,J,k))*G%IdxBu(I,J))))        &
-                      + (str_xy_GME(I-1,J-1,kk) *                          &
-                         (((u(I-1,j,k)-u(I-1,j-1,k))*G%IdyBu(I-1,J-1))  &
-                        + ((v(i,J-1,k)-v(i-1,J-1,k))*G%IdxBu(I-1,J-1)))) ) &
-                    + ( (str_xy_GME(I-1,J,kk) *                            &
-                         (((u(I-1,j+1,k)-u(I-1,j,k))*G%IdyBu(I-1,J))    &
-                        + ((v(i,J,k)-v(i-1,J,k))*G%IdxBu(I-1,J))))      &
-                      + (str_xy_GME(I,J-1,kk) *                            &
-                         (((u(I,j,k)-u(I,j-1,k))*G%IdyBu(I,J-1))        &
-                        + ((v(i+1,J-1,k)-v(i,J-1,k))*G%IdxBu(I,J-1)))) ) ) )
+          ! Diagnose   str_xx_GME*d_x u - str_yy_GME*d_y v + str_xy_GME*(d_y u + d_x v)
+          ! This is the old formulation that includes energy diffusion
+          k = ksb + kk - 1
+          FrictWork_GME(i,j,k) = H_to_RZ * ( &
+                  ((str_xx_GME(i,j,kk)*(u(I,j,k)-u(I-1,j,k))*G%IdxT(i,j))    &
+                 - (str_xx_GME(i,j,kk)*(v(i,J,k)-v(i,J-1,k))*G%IdyT(i,j)))   &
+                + 0.25*(( (str_xy_GME(I,J,kk) *                              &
+                           (((u(I,j+1,k)-u(I,j,k))*G%IdyBu(I,J))          &
+                          + ((v(i+1,J,k)-v(i,J,k))*G%IdxBu(I,J))))        &
+                        + (str_xy_GME(I-1,J-1,kk) *                          &
+                           (((u(I-1,j,k)-u(I-1,j-1,k))*G%IdyBu(I-1,J-1))  &
+                          + ((v(i,J-1,k)-v(i-1,J-1,k))*G%IdxBu(I-1,J-1)))) ) &
+                      + ( (str_xy_GME(I-1,J,kk) *                            &
+                           (((u(I-1,j+1,k)-u(I-1,j,k))*G%IdyBu(I-1,J))    &
+                          + ((v(i,J,k)-v(i-1,J,k))*G%IdxBu(I-1,J))))      &
+                        + (str_xy_GME(I,J-1,kk) *                            &
+                           (((u(I,j,k)-u(I,j-1,k))*G%IdyBu(I,J-1))        &
+                          + ((v(i+1,J-1,k)-v(i,J-1,k))*G%IdxBu(I,J-1)))) ) ) )
         enddo
       else
         do concurrent (kk=1:kke, j=js:je, i=is:ie) DO_LOCALITY(local(k))
-        k = ksb + kk - 1
-        FrictWork_GME(i,j,k) = H_to_RZ * G%IareaT(i,j) * ( &
-            ((str_xx_GME(i,j,kk)*CS%dy2h(i,j) * ( &
-                  (uh(I,j,k)*G%dxCu(I,j)*G%IdyCu(I,j)*G%IareaCu(I,j)/(h_u(I,j,kk)+h_neglect)) &
-                - (uh(I-1,j,k)*G%dxCu(I-1,j)*G%IdyCu(I-1,j)*G%IareaCu(I-1,j)/(h_u(I-1,j,kk)+h_neglect)) ) ) &
-           - (str_xx_GME(i,j,kk)*CS%dx2h(i,j) * ( &
-                  (vh(i,J,k)*G%dyCv(i,J)*G%IdxCv(i,J)*G%IareaCv(i,J)/(h_v(i,J,kk)+h_neglect)) &
-                - (vh(i,J-1,k)*G%dyCv(i,J-1)*G%IdxCv(i,J-1)*G%IareaCv(i,J-1)/(h_v(i,J-1,kk)+h_neglect)) ) )) &
-       + (0.25*(((str_xy_GME(I,J,kk)*(                                     &
-                     (CS%dx2q(I,J)*((uh(I,j+1,k)*G%IareaCu(I,j+1)/(h_u(I,j+1,kk)+h_neglect)) &
-                                  - (uh(I,j,k)*G%IareaCu(I,j)/(h_u(I,j,kk)+h_neglect))))            &
-                   + (CS%dy2q(I,J)*((vh(i+1,J,k)*G%IareaCv(i+1,J)/(h_v(i+1,J,kk)+h_neglect)) &
-                                  - (vh(i,J,k)*G%IareaCv(i,J)/(h_v(i,J,kk)+h_neglect)))) ))          &
-                +(str_xy_GME(I-1,J-1,kk)*(                                 &
-                     (CS%dx2q(I-1,J-1)*((uh(I-1,j,k)*G%IareaCu(I-1,j)/(h_u(I-1,j,kk)+h_neglect)) &
-                                      - (uh(I-1,j-1,k)*G%IareaCu(I-1,j-1)/(h_u(I-1,j-1,kk)+h_neglect))))    &
-                   + (CS%dy2q(I-1,J-1)*((vh(i,J-1,k)*G%IareaCv(i,J-1)/(h_v(i,J-1,kk)+h_neglect)) &
-                                      - (vh(i-1,J-1,k)*G%IareaCv(i-1,J-1)/(h_v(i-1,J-1,kk)+h_neglect)))) )) ) &
-               +((str_xy_GME(I-1,J,kk)*(                                   &
-                     (CS%dx2q(I-1,J)*((uh(I-1,j+1,k)*G%IareaCu(I-1,j+1)/(h_u(I-1,j+1,kk)+h_neglect)) &
-                                    - (uh(I-1,j,k)*G%IareaCu(I-1,j)/(h_u(I-1,j,kk)+h_neglect))))      &
-                   + (CS%dy2q(I-1,J)*((vh(i,J,k)*G%IareaCv(i,J)/(h_v(i,J,kk)+h_neglect)) &
-                                    - (vh(i-1,J,k)*G%IareaCv(i-1,J)/(h_v(i-1,J,kk)+h_neglect)))) ))        &
-                +(str_xy_GME(I,J-1,kk)*(                                   &
-                      (CS%dx2q(I,J-1)*((uh(I,j,k)*G%IareaCu(I,j)/(h_u(I,j,kk)+h_neglect)) &
-                                     - (uh(I,j-1,k)*G%IareaCu(I,j-1)/(h_u(I,j-1,kk)+h_neglect))))          &
-                    + (CS%dy2q(I,J-1)*((vh(i+1,J-1,k)*G%IareaCv(i+1,J-1)/(h_v(i+1,J-1,kk)+h_neglect)) &
-                                     - (vh(i,J-1,k)*G%IareaCv(i,J-1)/(h_v(i,J-1,kk)+h_neglect)))) )) ) )) )
+          k = ksb + kk - 1
+          FrictWork_GME(i,j,k) = H_to_RZ * G%IareaT(i,j) * ( &
+              ((str_xx_GME(i,j,kk)*CS%dy2h(i,j) * ( &
+                    (uh(I,j,k)*G%dxCu(I,j)*G%IdyCu(I,j)*G%IareaCu(I,j)/(h_u(I,j,kk)+h_neglect)) &
+                  - (uh(I-1,j,k)*G%dxCu(I-1,j)*G%IdyCu(I-1,j)*G%IareaCu(I-1,j)/(h_u(I-1,j,kk)+h_neglect)) ) ) &
+             - (str_xx_GME(i,j,kk)*CS%dx2h(i,j) * ( &
+                    (vh(i,J,k)*G%dyCv(i,J)*G%IdxCv(i,J)*G%IareaCv(i,J)/(h_v(i,J,kk)+h_neglect)) &
+                  - (vh(i,J-1,k)*G%dyCv(i,J-1)*G%IdxCv(i,J-1)*G%IareaCv(i,J-1)/(h_v(i,J-1,kk)+h_neglect)) ) )) &
+         + (0.25*(((str_xy_GME(I,J,kk)*(                                     &
+                       (CS%dx2q(I,J)*((uh(I,j+1,k)*G%IareaCu(I,j+1)/(h_u(I,j+1,kk)+h_neglect)) &
+                                    - (uh(I,j,k)*G%IareaCu(I,j)/(h_u(I,j,kk)+h_neglect))))            &
+                     + (CS%dy2q(I,J)*((vh(i+1,J,k)*G%IareaCv(i+1,J)/(h_v(i+1,J,kk)+h_neglect)) &
+                                    - (vh(i,J,k)*G%IareaCv(i,J)/(h_v(i,J,kk)+h_neglect)))) ))          &
+                  +(str_xy_GME(I-1,J-1,kk)*(                                 &
+                       (CS%dx2q(I-1,J-1)*((uh(I-1,j,k)*G%IareaCu(I-1,j)/(h_u(I-1,j,kk)+h_neglect)) &
+                                        - (uh(I-1,j-1,k)*G%IareaCu(I-1,j-1)/(h_u(I-1,j-1,kk)+h_neglect))))    &
+                     + (CS%dy2q(I-1,J-1)*((vh(i,J-1,k)*G%IareaCv(i,J-1)/(h_v(i,J-1,kk)+h_neglect)) &
+                                        - (vh(i-1,J-1,k)*G%IareaCv(i-1,J-1)/(h_v(i-1,J-1,kk)+h_neglect)))) )) ) &
+                 +((str_xy_GME(I-1,J,kk)*(                                   &
+                       (CS%dx2q(I-1,J)*((uh(I-1,j+1,k)*G%IareaCu(I-1,j+1)/(h_u(I-1,j+1,kk)+h_neglect)) &
+                                      - (uh(I-1,j,k)*G%IareaCu(I-1,j)/(h_u(I-1,j,kk)+h_neglect))))      &
+                     + (CS%dy2q(I-1,J)*((vh(i,J,k)*G%IareaCv(i,J)/(h_v(i,J,kk)+h_neglect)) &
+                                      - (vh(i-1,J,k)*G%IareaCv(i-1,J)/(h_v(i-1,J,kk)+h_neglect)))) ))        &
+                  +(str_xy_GME(I,J-1,kk)*(                                   &
+                        (CS%dx2q(I,J-1)*((uh(I,j,k)*G%IareaCu(I,j)/(h_u(I,j,kk)+h_neglect)) &
+                                       - (uh(I,j-1,k)*G%IareaCu(I,j-1)/(h_u(I,j-1,kk)+h_neglect))))          &
+                      + (CS%dy2q(I,J-1)*((vh(i+1,J-1,k)*G%IareaCv(i+1,J-1)/(h_v(i+1,J-1,kk)+h_neglect)) &
+                                       - (vh(i,J-1,k)*G%IareaCv(i,J-1)/(h_v(i,J-1,kk)+h_neglect)))) )) ) )) )
         enddo
       endif
       !$omp target update from(FrictWork_GME(:,:,ksb:keb))

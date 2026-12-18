@@ -602,11 +602,11 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
 ! u_bc_accel = CAu + PFu + diffu(u[n-1])
   call cpu_clock_begin(id_clock_btforce)
   do concurrent (k=1:nz, j=js:je, I=Isq:Ieq)
-      u_bc_accel(I,j,k) = (CS%CAu_pred(I,j,k) + CS%PFu(I,j,k)) + CS%diffu(I,j,k)
+    u_bc_accel(I,j,k) = (CS%CAu_pred(I,j,k) + CS%PFu(I,j,k)) + CS%diffu(I,j,k)
   enddo
 
   do concurrent (k=1:nz, J=Jsq:Jeq, i=is:ie)
-      v_bc_accel(i,J,k) = (CS%CAv_pred(i,J,k) + CS%PFv(i,J,k)) + CS%diffv(i,J,k)
+    v_bc_accel(i,J,k) = (CS%CAv_pred(i,J,k) + CS%PFv(i,J,k)) + CS%diffv(i,J,k)
   enddo
   if (associated(CS%OBC)) then
     !$omp target update from(u_bc_accel, v_bc_accel)
@@ -632,11 +632,11 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
 
   call cpu_clock_begin(id_clock_vertvisc)
   do concurrent (k=1:nz, j=js:je, I=Isq:Ieq)
-      up(I,j,k) = G%mask2dCu(I,j) * (u_inst(I,j,k) + dt * u_bc_accel(I,j,k))
+    up(I,j,k) = G%mask2dCu(I,j) * (u_inst(I,j,k) + dt * u_bc_accel(I,j,k))
   enddo
 
   do concurrent (k=1:nz, J=Jsq:Jeq, i=is:ie)
-      vp(i,J,k) = G%mask2dCv(i,J) * (v_inst(i,J,k) + dt * v_bc_accel(i,J,k))
+    vp(i,J,k) = G%mask2dCv(i,J) * (v_inst(i,J,k) + dt * v_bc_accel(i,J,k))
   enddo
 
   call enable_averages(dt, Time_local, CS%diag)
@@ -739,13 +739,13 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
   call cpu_clock_begin(id_clock_mom_update)
 
   do concurrent (k=1:nz, J=Jsq:Jeq, i=is:ie)
-      vp(i,J,k) = G%mask2dCv(i,J) * (v_inst(i,J,k) + dt_pred * &
-                      (v_bc_accel(i,J,k) + CS%v_accel_bt(i,J,k)))
+    vp(i,J,k) = G%mask2dCv(i,J) * (v_inst(i,J,k) + dt_pred * &
+                    (v_bc_accel(i,J,k) + CS%v_accel_bt(i,J,k)))
   enddo
 
   do concurrent (k=1:nz, j=js:je, I=Isq:Ieq)
-      up(I,j,k) = G%mask2dCu(I,j) * (u_inst(I,j,k) + dt_pred * &
-                      (u_bc_accel(I,j,k) + CS%u_accel_bt(I,j,k)))
+    up(I,j,k) = G%mask2dCu(I,j) * (u_inst(I,j,k) + dt_pred * &
+                    (u_bc_accel(I,j,k) + CS%u_accel_bt(I,j,k)))
   enddo
   call cpu_clock_end(id_clock_mom_update)
 
@@ -974,11 +974,11 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
 ! u_bc_accel = CAu + PFu + diffu(u[n-1])
   call cpu_clock_begin(id_clock_btforce)
   do concurrent (k=1:nz, j=js:je, I=Isq:Ieq)
-      u_bc_accel(I,j,k) = (CS%Cau(I,j,k) + CS%PFu(I,j,k)) + CS%diffu(I,j,k)
+    u_bc_accel(I,j,k) = (CS%Cau(I,j,k) + CS%PFu(I,j,k)) + CS%diffu(I,j,k)
   enddo
 
   do concurrent (k=1:nz, J=Jsq:Jeq, i=is:ie)
-      v_bc_accel(i,J,k) = (CS%Cav(i,J,k) + CS%PFv(i,J,k)) + CS%diffv(i,J,k)
+    v_bc_accel(i,J,k) = (CS%Cav(i,J,k) + CS%PFv(i,J,k)) + CS%diffv(i,J,k)
   enddo
   if (associated(CS%OBC)) then
     !$omp target update from(u_bc_accel, v_bc_accel)
@@ -1040,13 +1040,13 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
   ! u = u + dt*( u_bc_accel + u_accel_bt )
   call cpu_clock_begin(id_clock_mom_update)
   do concurrent (k=1:nz, j=js:je, I=Isq:Ieq)
-      u_inst(I,j,k) = G%mask2dCu(I,j) * (u_inst(I,j,k) + dt * &
-                      (u_bc_accel(I,j,k) + CS%u_accel_bt(I,j,k)))
+    u_inst(I,j,k) = G%mask2dCu(I,j) * (u_inst(I,j,k) + dt * &
+                    (u_bc_accel(I,j,k) + CS%u_accel_bt(I,j,k)))
   enddo
 
   do concurrent (k=1:nz, J=Jsq:Jeq, i=is:ie)
-      v_inst(i,J,k) = G%mask2dCv(i,J) * (v_inst(i,J,k) + dt * &
-                      (v_bc_accel(i,J,k) + CS%v_accel_bt(i,J,k)))
+    v_inst(i,J,k) = G%mask2dCv(i,J) * (v_inst(i,J,k) + dt * &
+                    (v_bc_accel(i,J,k) + CS%v_accel_bt(i,J,k)))
   enddo
   call cpu_clock_end(id_clock_mom_update)
 

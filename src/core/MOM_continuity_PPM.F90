@@ -1565,31 +1565,31 @@ subroutine zonal_flux_adjust(u, h_in, h_W, h_E, uhbt, uh_tot_0, duhdu_tot_0, &
       I = IsbB + II - 1
       j = jsb + jj - 1
 
-        if ((dt * min(G%IareaT(i,j),G%IareaT(i+1,j))*abs(uh_err(II,jj)) > tol_eta) .or. &
-            (better_iter .and. ((abs(uh_err(II,jj)) > tol_vel * duhdu_tot(II,jj)) .or. &
-                                   (abs(uh_err(II,jj)) > uh_err_best(II,jj))) )) then
-        !   Use Newton's method, provided it stays bounded.  Otherwise bisect
-        ! the value with the appropriate bound.
-          ddu = -uh_err(II,jj) / duhdu_tot(II,jj)
-          du_prev = du(II,jj)
-          du(II,jj) = du(II,jj) + ddu
-          if (abs(ddu) < 1.0e-15*abs(du(II,jj))) then
-            do_ij(II,jj) = .false. ! ddu is small enough to quit.
-          elseif (ddu > 0.0) then
-            if (du(II,jj) >= du_max(II,jj)) then
-              du(II,jj) = 0.5*(du_prev + du_max(II,jj))
-              if (du_max(II,jj) - du_prev < 1.0e-15*abs(du(II,jj))) do_ij(II,jj) = .false.
-            endif
-          else ! ddu < 0.0
-            if (du(II,jj) <= du_min(II,jj)) then
-              du(II,jj) = 0.5*(du_prev + du_min(II,jj))
-              if (du_prev - du_min(II,jj) < 1.0e-15*abs(du(II,jj))) do_ij(II,jj) = .false.
-            endif
+      if ((dt * min(G%IareaT(i,j),G%IareaT(i+1,j))*abs(uh_err(II,jj)) > tol_eta) .or. &
+          (better_iter .and. ((abs(uh_err(II,jj)) > tol_vel * duhdu_tot(II,jj)) .or. &
+                                 (abs(uh_err(II,jj)) > uh_err_best(II,jj))) )) then
+      !   Use Newton's method, provided it stays bounded.  Otherwise bisect
+      ! the value with the appropriate bound.
+        ddu = -uh_err(II,jj) / duhdu_tot(II,jj)
+        du_prev = du(II,jj)
+        du(II,jj) = du(II,jj) + ddu
+        if (abs(ddu) < 1.0e-15*abs(du(II,jj))) then
+          do_ij(II,jj) = .false. ! ddu is small enough to quit.
+        elseif (ddu > 0.0) then
+          if (du(II,jj) >= du_max(II,jj)) then
+            du(II,jj) = 0.5*(du_prev + du_max(II,jj))
+            if (du_max(II,jj) - du_prev < 1.0e-15*abs(du(II,jj))) do_ij(II,jj) = .false.
           endif
-          if (do_ij(II,jj)) domore = .true.
-        else
-          do_ij(II,jj) = .false.
+        else ! ddu < 0.0
+          if (du(II,jj) <= du_min(II,jj)) then
+            du(II,jj) = 0.5*(du_prev + du_min(II,jj))
+            if (du_prev - du_min(II,jj) < 1.0e-15*abs(du(II,jj))) do_ij(II,jj) = .false.
+          endif
         endif
+        if (do_ij(II,jj)) domore = .true.
+      else
+        do_ij(II,jj) = .false.
+      endif
     enddo
 
     if (.not.domore) exit
@@ -2719,31 +2719,31 @@ subroutine meridional_flux_adjust(v, h_in, h_S, h_N, vhbt, vh_tot_0, dvhdv_tot_0
       i = isb + ii - 1
       J = JsbB + JJ - 1
 
-        if ((dt * min(G%IareaT(i,j),G%IareaT(i,j+1))*abs(vh_err(ii,JJ)) > tol_eta) .or. &
-            (better_iter .and. ((abs(vh_err(ii,JJ)) > tol_vel * dvhdv_tot(ii,JJ)) .or. &
-                                   (abs(vh_err(ii,JJ)) > vh_err_best(ii,JJ))) )) then
-          !   Use Newton's method, provided it stays bounded.  Otherwise bisect
-          ! the value with the appropriate bound.
-          ddv = -vh_err(ii,JJ) / dvhdv_tot(ii,JJ)
-          dv_prev = dv(ii,JJ)
-          dv(ii,JJ) = dv(ii,JJ) + ddv
-          if (abs(ddv) < 1.0e-15*abs(dv(ii,JJ))) then
-            do_ij(ii,JJ) = .false. ! ddv is small enough to quit.
-          elseif (ddv > 0.0) then
-            if (dv(ii,JJ) >= dv_max(ii,JJ)) then
-              dv(ii,JJ) = 0.5*(dv_prev + dv_max(ii,JJ))
-              if (dv_max(ii,JJ) - dv_prev < 1.0e-15*abs(dv(ii,JJ))) do_ij(ii,JJ) = .false.
-            endif
-          else ! dvv(i,J) < 0.0
-            if (dv(ii,JJ) <= dv_min(ii,JJ)) then
-              dv(ii,JJ) = 0.5*(dv_prev + dv_min(ii,JJ))
-              if (dv_prev - dv_min(ii,JJ) < 1.0e-15*abs(dv(ii,JJ))) do_ij(ii,JJ) = .false.
-            endif
+      if ((dt * min(G%IareaT(i,j),G%IareaT(i,j+1))*abs(vh_err(ii,JJ)) > tol_eta) .or. &
+          (better_iter .and. ((abs(vh_err(ii,JJ)) > tol_vel * dvhdv_tot(ii,JJ)) .or. &
+                                 (abs(vh_err(ii,JJ)) > vh_err_best(ii,JJ))) )) then
+        !   Use Newton's method, provided it stays bounded.  Otherwise bisect
+        ! the value with the appropriate bound.
+        ddv = -vh_err(ii,JJ) / dvhdv_tot(ii,JJ)
+        dv_prev = dv(ii,JJ)
+        dv(ii,JJ) = dv(ii,JJ) + ddv
+        if (abs(ddv) < 1.0e-15*abs(dv(ii,JJ))) then
+          do_ij(ii,JJ) = .false. ! ddv is small enough to quit.
+        elseif (ddv > 0.0) then
+          if (dv(ii,JJ) >= dv_max(ii,JJ)) then
+            dv(ii,JJ) = 0.5*(dv_prev + dv_max(ii,JJ))
+            if (dv_max(ii,JJ) - dv_prev < 1.0e-15*abs(dv(ii,JJ))) do_ij(ii,JJ) = .false.
           endif
-          if (do_ij(ii,JJ)) domore = .true.
-        else
-          do_ij(ii,JJ) = .false.
+        else ! dvv(i,J) < 0.0
+          if (dv(ii,JJ) <= dv_min(ii,JJ)) then
+            dv(ii,JJ) = 0.5*(dv_prev + dv_min(ii,JJ))
+            if (dv_prev - dv_min(ii,JJ) < 1.0e-15*abs(dv(ii,JJ))) do_ij(ii,JJ) = .false.
+          endif
         endif
+        if (do_ij(ii,JJ)) domore = .true.
+      else
+        do_ij(ii,JJ) = .false.
+      endif
     enddo
 
     if (.not.domore) exit

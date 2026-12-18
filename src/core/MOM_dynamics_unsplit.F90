@@ -306,19 +306,19 @@ subroutine step_MOM_dyn_unsplit(u, v, h, tv, visc, Time_local, dt, forces, &
 ! u = u + dt diffu
   call cpu_clock_begin(id_clock_mom_update)
   do concurrent (k=1:nz, j=js-cor_stencil:je+cor_stencil, i=is-cor_stencil:ie+cor_stencil)
-      h_av(i,j,k) = (h(i,j,k) + hp(i,j,k)) * 0.5
+    h_av(i,j,k) = (h(i,j,k) + hp(i,j,k)) * 0.5
   enddo
   do concurrent (k=1:nz, j=js:je, I=Isq:Ieq)
-      u(I,j,k) = u(I,j,k) + dt * CS%diffu(I,j,k) * G%mask2dCu(I,j)
+    u(I,j,k) = u(I,j,k) + dt * CS%diffu(I,j,k) * G%mask2dCu(I,j)
   enddo
   do concurrent (k=1:nz, J=Jsq:Jeq, i=is:ie)
-      v(i,J,k) = v(i,J,k) + dt * CS%diffv(i,J,k) * G%mask2dCv(i,J)
+    v(i,J,k) = v(i,J,k) + dt * CS%diffv(i,J,k) * G%mask2dCv(i,J)
   enddo
   do concurrent (k=1:nz, j=js-2:je+2, I=Isq-2:Ieq+2)
-      uhtr(i,j,k) = uhtr(i,j,k) + 0.5*dt*uh(i,j,k)
+    uhtr(i,j,k) = uhtr(i,j,k) + 0.5*dt*uh(i,j,k)
   enddo
   do concurrent (k=1:nz, J=Jsq-2:Jeq+2, i=is-2:ie+2)
-      vhtr(i,j,k) = vhtr(i,j,k) + 0.5*dt*vh(i,j,k)
+    vhtr(i,j,k) = vhtr(i,j,k) + 0.5*dt*vh(i,j,k)
   enddo
   call cpu_clock_end(id_clock_mom_update)
   !$omp target update from(u, v)
@@ -495,13 +495,13 @@ subroutine step_MOM_dyn_unsplit(u, v, h, tv, visc, Time_local, dt, forces, &
 
 ! h_av = (h + hp)/2
   do concurrent (k=1:nz, j=js-cor_stencil:je+cor_stencil, i=is-cor_stencil:ie+cor_stencil)
-      h_av(i,j,k) = 0.5*(h(i,j,k) + hp(i,j,k))
+    h_av(i,j,k) = 0.5*(h(i,j,k) + hp(i,j,k))
   enddo
   do concurrent (k=1:nz, j=js-2:je+2, I=Isq-2:Ieq+2)
-      uhtr(i,j,k) = uhtr(i,j,k) + 0.5*dt*uh(i,j,k)
+    uhtr(i,j,k) = uhtr(i,j,k) + 0.5*dt*uh(i,j,k)
   enddo
   do concurrent (k=1:nz, J=Jsq-2:Jeq+2, i=is-2:ie+2)
-      vhtr(i,j,k) = vhtr(i,j,k) + 0.5*dt*vh(i,j,k)
+    vhtr(i,j,k) = vhtr(i,j,k) + 0.5*dt*vh(i,j,k)
   enddo
 
 ! CAu = -(f+zeta(upp))/h_av vh + d/dx KE(upp)
@@ -553,13 +553,13 @@ subroutine step_MOM_dyn_unsplit(u, v, h, tv, visc, Time_local, dt, forces, &
   endif
 
   do concurrent (j=js:je, i=is:ie)
-  if (GV%Boussinesq) then
+    if (GV%Boussinesq) then
       eta_av(i,j) = -GV%Z_to_H*G%bathyT(i,j)
-  else
+    else
       eta_av(i,j) = 0.0
-  endif
+    endif
     do k=1,nz
-    eta_av(i,j) = eta_av(i,j) + h_av(i,j,k)
+      eta_av(i,j) = eta_av(i,j) + h_av(i,j,k)
     enddo
   enddo
 
