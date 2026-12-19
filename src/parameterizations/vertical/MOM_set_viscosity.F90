@@ -333,7 +333,7 @@ subroutine set_viscous_BBL(u, v, h, tv, visc, G, GV, US, CS, pbv)
   real, parameter :: C1_3 = 1.0/3.0, C1_6 = 1.0/6.0, C1_12 = 1.0/12.0 ! Rational constants [nondim]
   real :: tmp              ! A temporary variable, sometimes in [Z ~> m]
   logical :: use_BBL_EOS, do_i(SZIB_(G),SZJB_(G))
-  integer, dimension(2,2) :: EOSdom ! The computational domain for the equation of state
+  integer, dimension(2) :: EOSdom ! The computational domain for the equation of state
   integer :: i, j, k, is, ie, js, je, Isq, Ieq, Jsq, Jeq, nz, m, n, K2, nkmb, nkml, jstart
   integer :: i_drag ! Index of the drag coefficient used for BBL viscosity.
   integer :: is_OBC, ie_OBC, js_OBC, je_OBC
@@ -411,15 +411,14 @@ subroutine set_viscous_BBL(u, v, h, tv, visc, G, GV, US, CS, pbv)
   !$omp   press, S_EOS, T_EOS, Rml_vel)
 
   if ((nkml>0) .and. .not.use_BBL_EOS) then
-    EOSdom(1,1) = Isq - (G%isd-1) ;  EOSdom(1,2) = G%iec+1 - (G%isd-1)
-    EOSdom(2,1) = Jsq - (G%jsd-1) ;  EOSdom(2,2) = G%jec+1 - (G%jsd-1)
+    EOSdom(1) = Isq - (G%isd-1) ;  EOSdom(2) = G%iec+1 - (G%isd-1)
     do concurrent (j=Jsq:Jeq+1, i=Isq:Ieq+1)
       p_ref(i,j) = tv%P_Ref
     enddo
     !$omp target update from(p_ref(Isq:Ieq+1,Jsq:Jeq+1))
     do k=1,nkmb ; do j=Jsq,Jeq+1
       call calculate_density(tv%T(:,j,k), tv%S(:,j,k), p_ref(:,j), Rml(:,j,k), &
-                             tv%eqn_of_state, EOSdom(1,:))
+                             tv%eqn_of_state, EOSdom)
     enddo ; enddo
     !$omp target update to(Rml)
   endif
@@ -811,12 +810,11 @@ subroutine set_viscous_BBL(u, v, h, tv, visc, G, GV, US, CS, pbv)
     enddo ! end of j loop
 
     if (use_BBL_EOS) then
-      EOSdom(1,1) = is-G%IsdB+1 ; EOSdom(1,2) = ie-G%IsdB+1
-      EOSdom(2,1) = jstart-G%JsdB+1 ; EOSdom(2,2) = Jeq-G%JsdB+1
+      EOSdom(1) = is-G%IsdB+1 ; EOSdom(2) = ie-G%IsdB+1
       !$omp target update from(T_EOS(is:ie,jstart:Jeq), S_EOS(is:ie,jstart:Jeq), press(is:ie,jstart:Jeq))
       do j=jstart,Jeq
         call calculate_density_derivs(T_EOS(:,j), S_EOS(:,j), press(:,j), dR_dT(:,j), dR_dS(:,j), &
-                                      tv%eqn_of_state, EOSdom(1,:))
+                                      tv%eqn_of_state, EOSdom)
       enddo
       !$omp target update to(dR_dT(is:ie,jstart:Jeq), dR_dS(is:ie,jstart:Jeq))
     endif
