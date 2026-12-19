@@ -116,8 +116,10 @@ integer, parameter :: GRADIENT_OBC = 4  !< An integer used to encode a gradient 
 type, public :: barotropic_CS ; private
   real ALLOCABLE_, dimension(NIMEMB_PTR_,NJMEM_,NKMEM_) :: frhatu
           !< The fraction of the total column thickness interpolated to u grid points in each layer [nondim].
+          !! In btcalc, this holds layer thicknesses at u points [H ~> m or kg m-2] until normalization.
   real ALLOCABLE_, dimension(NIMEM_,NJMEMB_PTR_,NKMEM_) :: frhatv
           !< The fraction of the total column thickness interpolated to v grid points in each layer [nondim].
+          !! In btcalc, this holds layer thicknesses at v points [H ~> m or kg m-2] until normalization.
   real ALLOCABLE_, dimension(NIMEMB_PTR_,NJMEM_) :: IDatu
           !< Inverse of the total thickness at u grid points [H-1 ~> m-1 or m2 kg-1].
   real, allocatable, dimension(:,:) :: lin_drag_u
@@ -5096,7 +5098,7 @@ subroutine btcalc(h, G, GV, CS, h_u, h_v, may_use_default, OBC)
     !$omp target update to(CS%frhatu, hatutot)
   endif
 
-  ! Determine the fractional thickness of each layer at the velocity points.
+  ! Normalize the layer thicknesses [H ~> m or kg m-2] in CS%frhatu in place to obtain layer fractions [nondim].
   do concurrent (j=js:je, I=is-1:ie)
     Ihatutot(I,j) = G%mask2dCu(I,j) / (hatutot(I,j) + h_neglect)
   enddo
@@ -5199,7 +5201,7 @@ subroutine btcalc(h, G, GV, CS, h_u, h_v, may_use_default, OBC)
     !$omp target update to(CS%frhatv, hatvtot)
   endif
 
-  ! Determine the fractional thickness of each layer at the velocity points.
+  ! Normalize the layer thicknesses [H ~> m or kg m-2] in CS%frhatv in place to obtain layer fractions [nondim].
   do concurrent (J=js-1:je, i=is:ie)
     Ihatvtot(i,J) = G%mask2dCv(i,J) / (hatvtot(i,J) + h_neglect)
   enddo
